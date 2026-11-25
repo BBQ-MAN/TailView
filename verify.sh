@@ -10,7 +10,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-export PATH="/opt/homebrew/opt/rustup/bin:$PATH"   # 이 Mac의 Homebrew rustup. 다른 곳에선 무해.
+export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"   # 이 Mac의 Homebrew rustup, cargo-deny(~/.cargo/bin). 다른 곳에선 무해.
 export CARGO_TARGET_DIR="$ROOT/target"              # target/은 이 프로젝트 안에만 둔다.
 
 command -v cargo >/dev/null 2>&1 || { echo "cargo 없음: rustup을 설치하라" >&2; exit 2; }
