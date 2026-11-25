@@ -8,6 +8,7 @@
 |------|------|------|------|
 | 단위 테스트 이미지 | 테스트 코드가 메모리에서 생성(`image` 크레이트로 인코딩) | 없음(메모리) | 코드만 |
 | 벤치 입력 | 고정 시드 노이즈+그라디언트, 품질 90 JPEG. `cargo run --release -p tailview-core --example bench_fixtures -- gen` (24 MP·100 MP). 코어 디코드 시간: `... -- decode <파일> [횟수]` | `target/bench-fixtures/` | 안 함 |
+| 압축 벤치(P7·솔리드) | `bench_archive -- gen`이 1400×1000 노이즈 JPEG 200쪽(시드마다 다름, 합계 약 103 MB)을 만들어 `cbz-200.cbz`(zip 저장), `solid-200.7z`(LZMA2 한 블록), `tar-200.tar.gz`·`.tar.xz`·`.tar.zst`로 묶는다. 측정: `bench_archive -- open <파일> [반복]`(목록 → 첫 쪽 디코드, 반복마다 기억한 압축을 비움), `-- page <파일>`(앞에서 뒤로 쪽마다 읽기). 앱: `target/control/release/tailview --control --bench-open <파일>`. 시험의 압축은 모두 `crates/core/src/archive/testgen.rs`가 코드로 만든다(저장소에 바이너리 없음) | `target/bench-fixtures/` | 안 함 |
 | 폴더 목록 벤치(P5) | 빈 파일 N개(한글·숫자·대소문자 섞인 이름, 이미지 90%·그 밖 10%)를 코드로 만든다. `cargo run --release -p tailview-core --example bench_list -- [개수=10000] [반복=21]` | `target/bench-fixtures/list-<개수>/` | 안 함 |
 | 넘김 벤치(P3·P4·P6) | `bench_fixtures -- flip`: `flip-small`(서로 다른 1280×960 JPEG 105장, 시드마다 다름)과 `flip-24mp`(서로 다른 24 MP JPEG 4장 + 하드 링크 101개). 실행은 `scripts/bench-flip.sh` | `target/bench-fixtures/flip-*` | 안 함 |
 | 스크린샷 증거 입력(M2) | `scripts/make_shot_fixtures.py`: 한글 이름(`사진 1·2·10.png`)·자연순 확인용(`img2`·`img10`·`photo`) PNG 6장, 장마다 배경색과 순번 숫자를 코드로 그린다. 실행은 `scripts/shots-flow.sh` | `target/shot-fixtures/` | 안 함 |

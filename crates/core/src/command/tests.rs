@@ -163,6 +163,7 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::SortBy(SortKey::Size),
         Command::ToggleSortOrder,
         Command::ToggleSubfolders,
+        Command::CycleNameEncoding,
         Command::Drop {
             entries: vec![],
             append: false,

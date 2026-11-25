@@ -1,6 +1,7 @@
 //! `Viewer`의 폴더 탐색·프리페치 요구·삭제·놓기·전체 화면. 상태는 `view/mod.rs`의 `Viewer`가 갖고, 여기는 그 위의 동작이다.
 
 use super::Viewer;
+use crate::archive::relabel_entries;
 use crate::cache::{CacheKey, Reservation};
 use crate::collection::{Collection, Entry, FolderCollection, Sort, SortKey};
 use crate::command::Effect;
@@ -26,6 +27,8 @@ const WINDOW: [(isize, Priority); 4] = [
     (-1, Priority::Prev),
     (2, Priority::Other),
 ];
+/// 압축 안 이미지에서만 더하는 창: 두 칸 앞(현재 ±2개).
+const ARCHIVE_EXTRA: [(isize, Priority); 1] = [(-2, Priority::Other)];
 /// 캐시 항목에 거리를 매기는 범위(창보다 조금 넓다).
 const FOCUS: RangeInclusive<isize> = -2..=3;
 /// 창보다 이만큼(논리 픽셀) 넘쳐야 넘친 것으로 본다(부동소수 오차 방지).
@@ -57,6 +60,10 @@ impl Viewer {
     /// 전체 화면 상태.
     pub fn fullscreen(&self) -> &crate::fullscreen::Fullscreen {
         &self.fullscreen
+    }
+    /// 지금 보는 것이 압축 안의 이미지인가.
+    pub fn in_archive(&self) -> bool {
+        matches!(self.source, Some(SourceId::ArchiveEntry { .. }))
     }
     /// 하위 폴더 포함 옵션.
     pub fn includes_subfolders(&self) -> bool {
@@ -159,7 +166,11 @@ impl Viewer {
     /// 것은 빼서 서비스가 끝난 것으로 기억하지 않게 한다(캐시가 내보낸 뒤 다시 요구할 수 있다).
     pub fn demand(&self, screen_max_side: u32) -> Demand {
         let mut items = Vec::new();
-        for (delta, priority) in WINDOW {
+        // 압축 안 이웃은 풀어야 하는 비용이 있어 현재 ±2개·선언 크기 합계 256 MiB까지만 미리 푼다(threat-model M4).
+        let in_archive = matches!(self.source, Some(SourceId::ArchiveEntry { .. }));
+        let extra: &[(isize, Priority)] = if in_archive { &ARCHIVE_EXTRA } else { &[] };
+        let mut archive_bytes = 0u64;
+        for (delta, priority) in WINDOW.iter().chain(extra).copied() {
             let source = if delta == 0 {
                 // 아무것도 없을 때, 또는 원본을 보다 배율을 낮춰 축소본을 놓은 뒤 다시 필요할 때.
                 self.source.clone().filter(|_| {
@@ -171,6 +182,17 @@ impl Viewer {
                 self.list
                     .entry_at_offset(delta)
                     .filter(|e| !self.cache.contains(&Self::key_of(e)))
+                    .filter(|e| {
+                        if !matches!(e.id, SourceId::ArchiveEntry { .. }) {
+                            return true;
+                        }
+                        let total = archive_bytes.saturating_add(e.stamp.len);
+                        let fits = total <= crate::archive::PREFETCH_MAX_BYTES;
+                        if fits {
+                            archive_bytes = total;
+                        }
+                        fits
+                    })
                     .map(|e| e.id.clone())
             };
             if let Some(source) = source {
@@ -440,6 +462,26 @@ impl Viewer {
             descending: !sort.descending,
             ..sort
         })
+    }
+
+    /// 압축 안 이름의 문자 부호를 다음 것으로 바꾸고 목록의 표시 이름·정렬을 다시 만든다. 원 바이트·`SourceId`·캐시 키는
+    /// 그대로라 디코드한 것은 버려지지 않고, 현재 항목도 그대로다.
+    pub(super) fn cycle_name_encoding(&mut self) -> Vec<Effect> {
+        if !self.in_archive() {
+            return Vec::new();
+        }
+        let enc = self.options.name_encoding.next();
+        self.options.name_encoding = enc;
+        let entries = relabel_entries(self.list.entries(), enc);
+        let keep = self
+            .list
+            .current()
+            .and_then(|c| entries.iter().find(|e| e.id == c.id))
+            .cloned();
+        self.list.replace(entries, keep);
+        self.notice = Some(Notice::NameEncoding(enc));
+        self.refresh_focus();
+        vec![Effect::DemandChanged]
     }
 
     /// 하위 폴더 포함을 켜고 끈다: 같은 폴더를 새 옵션으로 다시 스캔하게 한다(현재 파일은 유지).

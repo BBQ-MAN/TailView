@@ -26,6 +26,16 @@ pub enum ErrorKind {
     /// 라이브러리 패닉 등 예상 밖 실패.
     Internal,
     Io,
+    /// 지원하지 않는 압축 형식(RAR·bz2·LZH 등, D-09·D-19·D-20).
+    UnsupportedArchive,
+    /// 암호가 걸린 압축 항목(암호 입력은 지원하지 않는다).
+    EncryptedArchive,
+    /// 압축 항목 수가 상한(100,000)을 넘음.
+    TooManyEntries,
+    /// 압축 안의 압축이 1단계를 넘음.
+    NestedTooDeep,
+    /// 압축 폭탄 의심: 압축률·풀린 크기·한 번 열기 총 풀림량 상한 초과.
+    ArchiveBomb,
 }
 
 impl ErrorKind {
@@ -46,6 +56,11 @@ impl ErrorKind {
             Self::Busy => MsgKey::ReasonBusy,
             Self::Internal => MsgKey::ReasonInternal,
             Self::Io => MsgKey::ReasonIo,
+            Self::UnsupportedArchive => MsgKey::ReasonUnsupportedArchive,
+            Self::EncryptedArchive => MsgKey::ReasonEncrypted,
+            Self::TooManyEntries => MsgKey::ReasonTooManyEntries,
+            Self::NestedTooDeep => MsgKey::ReasonNestedTooDeep,
+            Self::ArchiveBomb => MsgKey::ReasonArchiveBomb,
         }
     }
 }

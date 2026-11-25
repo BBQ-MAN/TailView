@@ -1,5 +1,6 @@
 use super::*;
 use crate::cache::Kind;
+use crate::cancel::CancelToken;
 use crate::decode::{Decoder, Format, ImageInfo};
 use crate::error::ErrorKind;
 use crate::orientation::Orientation;
@@ -879,5 +880,67 @@ fn a_new_generation_cancels_the_running_decode_and_only_the_fresh_result_is_deli
     assert_eq!(
         r.collect(1, 10).iter().map(name_of).collect::<Vec<_>>(),
         vec!["d"]
+    );
+}
+
+#[test]
+fn decodes_images_inside_zip_and_7z_archives_through_the_service() {
+    use crate::archive::testgen::{self as mk, Z};
+    use crate::archive::{ArchiveCollection, NameEncoding};
+    use crate::collection::Collection;
+    let r = rig(cfg(2), Arc::new(crate::decode::ImageDecoder));
+    let (red, blue) = (png(8, 6), png(5, 9));
+    let zip = r.dir.write(
+        "book.cbz",
+        &mk::zip(&[Z::new("a.png", &red), Z::new("b.png", &blue)]),
+    );
+    let sz = r.dir.write(
+        "book.cb7",
+        &mk::sevenz(
+            &[("a.png", red.as_slice()), ("b.png", blue.as_slice())],
+            true,
+        ),
+    );
+    for path in [zip, sz] {
+        let c =
+            ArchiveCollection::open(&path, NameEncoding::Auto, &CancelToken::default()).unwrap();
+        let mut entries = c.entries().to_vec();
+        entries.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        let ids: Vec<SourceId> = entries.iter().map(|e| e.id.clone()).collect();
+        r.demand(&[(&ids[0], Priority::Visible), (&ids[1], Priority::Next)]);
+        let got = r.collect(2, 10);
+        assert_eq!(got.len(), 2, "{path:?}");
+        for o in got {
+            let img = o.result.unwrap();
+            let want = if o.source == ids[0] { (8, 6) } else { (5, 9) };
+            assert_eq!((img.source_width, img.source_height), want, "{path:?}");
+            // 서비스가 돌려주는 지문이 목록의 지문과 같아 캐시 키가 어긋나지 않는다.
+            let e = entries.iter().find(|e| e.id == o.source).unwrap();
+            assert_eq!(o.stamp.as_ref(), Some(&e.stamp));
+        }
+        r.svc.set_demand(Demand::default());
+    }
+}
+
+#[test]
+fn an_archive_entry_that_cannot_be_opened_ends_as_an_error_not_a_hang() {
+    use crate::archive::testgen::{self as mk, Z};
+    use crate::archive::{ArchiveCollection, NameEncoding};
+    use crate::collection::Collection;
+    let r = rig(cfg(1), Arc::new(crate::decode::ImageDecoder));
+    let enc = r.dir.write(
+        "locked.zip",
+        &mk::zip(&[Z {
+            flags: 1,
+            ..Z::new("s.png", b"cipher")
+        }]),
+    );
+    let c = ArchiveCollection::open(&enc, NameEncoding::Auto, &CancelToken::default()).unwrap();
+    let id = c.entries()[0].id.clone();
+    r.demand(&[(&id, Priority::Visible)]);
+    let got = r.collect(1, 10);
+    assert_eq!(
+        got[0].result.as_ref().unwrap_err().kind,
+        ErrorKind::EncryptedArchive
     );
 }

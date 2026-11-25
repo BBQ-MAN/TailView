@@ -43,7 +43,7 @@ impl egui::DroppedFile for Dropped {
     }
 }
 
-fn drop_event(paths: &[PathBuf], mods: egui::Modifiers) -> egui::RawInput {
+pub(super) fn drop_event(paths: &[PathBuf], mods: egui::Modifiers) -> egui::RawInput {
     egui::RawInput {
         dropped_files: paths
             .iter()

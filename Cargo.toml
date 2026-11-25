@@ -21,6 +21,15 @@ serde_json = "1"
 getrandom = "0.4"
 # S3 FIFO TOCTOU(M1 2회차): `O_NONBLOCK` 상수 전용, core가 Unix에서만 쓴다.
 libc = "0.2"
+# M4a 압축 읽기(D-46, tech-candidates 6절). 전부 순수 Rust 코덱만 켠다: zip의 기본 기능(zstd-sys·bzip2·aes)과
+# sevenz-rust2의 기본 기능(bzip2·ppmd·aes256·compress)은 끈다.
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
+sevenz-rust2 = { version = "0.25", default-features = false }
+tar = { version = "0.4.46", default-features = false }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "optimization"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+encoding_rs = "0.8.44"
 # M2: 표시 이름 NFC 정규화(macOS NFD 파일 이름). tech-candidates 6절 판정.
 unicode-normalization = "0.1.26"
 # M2b: 휴지통(UI 전용). 5.4.0 정확히 고정, 올릴 때마다 변경점을 본다(tech-candidates 6절).

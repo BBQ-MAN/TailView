@@ -233,6 +233,7 @@ impl Harness {
 
 mod a11y;
 mod anim;
+mod archive;
 #[cfg(feature = "control")]
 mod bench;
 mod full;

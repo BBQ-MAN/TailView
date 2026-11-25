@@ -21,18 +21,24 @@ use crate::renderer::{
 use crate::system::{self, LaunchSpec, SystemTrash};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tailview_core::{
-    Command, DecodeService, DecodedImage, Demand, ErrorKind, Keymap, Lang, Level, MemoryBudget,
-    MsgKey, Reservation, ServiceConfig, Settings, SourceId, Trasher, Vec2, Viewer, ViewerError,
-    Viewport, Waker, find_first_image, is_image_path, is_rejected_path, text, tr,
+    ArchiveCollection, CancelToken, Command, DecodeService, DecodedImage, Demand, ErrorKind,
+    Keymap, Lang, Level, MemoryBudget, MsgKey, NameEncoding, Reservation, ServiceConfig, Settings,
+    SourceId, Trasher, Vec2, Viewer, ViewerError, Viewport, Waker, archive_hint, find_first_image,
+    is_image_path, is_rejected_path, text, tr,
 };
 
 /// 대화상자가 보여 줄 확장자(코어 디코더가 읽는 형식).
 const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp", "gif"];
+/// 대화상자가 보여 줄 압축 확장자(M4: 열면 안의 첫 이미지가 뜬다). `gz`·`xz`는 `.tar.gz`·`.tar.xz`용.
+const ARCHIVE_EXTENSIONS: &[&str] = &[
+    "zip", "cbz", "7z", "cb7", "tar", "tgz", "txz", "tzst", "zst", "gz", "xz",
+];
 /// `Level::Screen` 축소본 한 변의 상한. 장치 텍스처 한도에 묶이지 않는다: 큰 이미지는 `TileGrid`가 타일로 올리고
 /// (D-40이 D-33의 6144 상한을 대체), 100% 이상 확대는 `Level::Full`이 맡는다. 실제 크기는 창 크기가 정한다
 /// (`screen_side_for_view`).
@@ -62,20 +68,45 @@ const REPEATABLE: &[&str] = &[
 /// 설정이 바뀐 뒤 이만큼 기다렸다가 저장한다(연속 이동 중 매번 쓰지 않는다).
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
 
-/// 경로 해석 결과: 요청한 경로와 실제로 열 파일(또는 오류).
-type Resolved = (PathBuf, Result<PathBuf, ViewerError>);
+/// 경로 해석 결과: 열 파일, 또는 목록이 만들어진 압축 파일.
+enum Target {
+    File(PathBuf),
+    Archive(ArchiveCollection),
+}
 
-/// 폴더면 첫 이미지, 아니면 그대로. `is_dir()`·폴더 읽기가 있어 응답 없는 마운트에서 멈출 수 있으므로
-/// UI 스레드가 아니라 해석 스레드에서 부른다.
-fn resolve_target(path: &Path, last_seen: Option<&str>) -> Result<PathBuf, ViewerError> {
+/// 경로 해석 결과: 요청한 경로와 열 대상(또는 오류).
+type Resolved = (PathBuf, Result<Target, ViewerError>);
+
+/// 진행 중인 경로 해석: 요청 경로, 결과 수신, 취소 표지(새 요청이 오면 이전 것을 취소한다).
+struct Resolving {
+    path: PathBuf,
+    rx: Receiver<Resolved>,
+    cancel: CancelToken,
+}
+
+/// 경로를 해석하는 함수(시험이 바꿔 끼운다).
+type Resolver = fn(&Path, Option<&str>, NameEncoding, &CancelToken) -> Result<Target, ViewerError>;
+
+/// 폴더면 첫 이미지, 압축 파일(확장자 힌트)이면 목록을 만들어 첫 이미지가 뜨게, 아니면 그대로. `is_dir()`·폴더
+/// 읽기·압축 열기가 있어 응답 없는 마운트에서 멈출 수 있으므로 UI 스레드가 아니라 해석 스레드에서 부른다.
+fn resolve_target(
+    path: &Path,
+    last_seen: Option<&str>,
+    names: NameEncoding,
+    cancel: &CancelToken,
+) -> Result<Target, ViewerError> {
     if path.is_dir() {
         // 폴더를 열면 마지막으로 본 파일을 복원한다(#A8). 그 파일이 이미 없거나 이미지가 아니면 첫 이미지.
         let remembered = last_seen
             .map(|n| path.join(n))
             .filter(|p| p.is_file() && is_image_path(p));
-        remembered.map_or_else(|| find_first_image(path), Ok)
+        remembered
+            .map_or_else(|| find_first_image(path), Ok)
+            .map(Target::File)
+    } else if archive_hint(path).is_some() {
+        ArchiveCollection::open(path, names, cancel).map(Target::Archive)
     } else {
-        Ok(path.to_path_buf())
+        Ok(Target::File(path.to_path_buf()))
     }
 }
 
@@ -124,8 +155,9 @@ pub struct ViewerApp {
     upload_failure: UploadFailure,
     /// 해석 스레드가 끝나면 UI를 깨운다.
     wake: Waker,
-    /// 진행 중인 경로 해석(더 새 요청이 오면 이전 것은 버린다).
-    resolving: Option<Receiver<Resolved>>,
+    /// 진행 중인 경로 해석(더 새 요청이 오면 이전 것은 취소하고 버린다: 동시에 하나만 돈다).
+    resolving: Option<Resolving>,
+    resolver: Resolver,
     pending_dialog: bool,
     quit_requested: bool,
     /// 지금까지 열기 대화상자를 요청한 횟수(시험용 관찰값).
@@ -227,6 +259,7 @@ impl ViewerApp {
             upload_failure: UploadFailure::default(),
             wake: waker,
             resolving: None,
+            resolver: resolve_target,
             pending_dialog: false,
             quit_requested: false,
             dialog_requests: 0,
@@ -312,20 +345,31 @@ impl ViewerApp {
             let error = ViewerError::new(ErrorKind::BadPath, "path not allowed");
             return self.fail_open(path, error);
         }
+        // 새 요청이 오면 이전 해석은 취소한다(압축 열기가 10초·최대 2 GiB를 계속 쓰지 않게).
+        if let Some(old) = self.resolving.take() {
+            old.cancel.cancel();
+        }
         let (tx, rx) = mpsc::channel();
         let wake = Arc::clone(&self.wake);
         let requested = path.clone();
         // 경로 조회만 하고(파일 시스템은 만지지 않는다) 해석 스레드가 그 파일이 아직 있는지 본다.
         let remembered = self.settings.last_seen_in(&path).map(str::to_owned);
+        let names = self.viewer.options().name_encoding;
+        let cancel = CancelToken::default();
+        let (token, resolver) = (cancel.clone(), self.resolver);
         let spawned = std::thread::Builder::new()
             .name("tailview-resolve".into())
             .spawn(move || {
-                let resolved = resolve_target(&requested, remembered.as_deref());
+                // 의존 크레이트(zip·7z·tar·디코더)의 패닉은 이 열기만 실패시키고 사용자에게 알린다.
+                let resolved = catch_unwind(AssertUnwindSafe(|| {
+                    resolver(&requested, remembered.as_deref(), names, &token)
+                }))
+                .unwrap_or_else(|_| Err(ViewerError::new(ErrorKind::Internal, "open task failed")));
                 let _ = tx.send((requested, resolved));
                 wake();
             });
         match spawned {
-            Ok(_) => self.resolving = Some(rx),
+            Ok(_) => self.resolving = Some(Resolving { path, rx, cancel }),
             // 스레드를 못 만들면 파일로 보고 그대로 연다(디코드 워커가 오류를 낸다).
             Err(_) => self.run(Command::Open(path)),
         }
@@ -333,25 +377,33 @@ impl ViewerApp {
 
     /// 끝난 경로 해석을 반영한다.
     fn poll_resolved(&mut self) {
-        let Some(rx) = &self.resolving else { return };
-        let (path, target) = match rx.try_recv() {
+        let Some(job) = &self.resolving else { return };
+        let (path, target) = match job.rx.try_recv() {
             Ok(done) => done,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                self.resolving = None;
-                return;
-            }
+            // 결과 없이 스레드가 끝났다: 조용히 넘기지 않고 이유를 보인다.
+            Err(TryRecvError::Disconnected) => (
+                job.path.clone(),
+                Err(ViewerError::new(ErrorKind::Internal, "open task ended")),
+            ),
         };
         self.resolving = None;
         match target {
-            Ok(file) => self.run(Command::Open(file)),
+            Ok(Target::File(file)) => self.run(Command::Open(file)),
+            // 압축은 놓은 묶음처럼 새 목록으로 연다: 정렬된 첫 이미지가 뜬다.
+            Ok(Target::Archive(archive)) => self.run(Command::Drop {
+                entries: archive.into_entries(),
+                append: false,
+            }),
             Err(e) => self.fail_open(path, e),
         }
     }
 
     /// 열기 전에 실패한 경우(예: 이미지 없는 폴더): 배너만 띄우고 낡은 디코드는 취소한다.
     fn fail_open(&mut self, path: PathBuf, error: ViewerError) {
-        self.resolving = None;
+        if let Some(old) = self.resolving.take() {
+            old.cancel.cancel();
+        }
         let _ = self.viewer.execute(Command::Open(path.clone()));
         self.viewer.on_failed(&SourceId::File { path }, error);
         self.service.set_demand(Demand::default());
@@ -563,6 +615,7 @@ impl ViewerApp {
     fn pick_file(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .add_filter(text(self.lang, MsgKey::FilterImages), IMAGE_EXTENSIONS)
+            .add_filter(text(self.lang, MsgKey::FilterArchives), ARCHIVE_EXTENSIONS)
             .pick_file()
     }
 

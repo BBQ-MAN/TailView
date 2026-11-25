@@ -71,10 +71,12 @@ control_check() {
 has_control_marker() { [ "$(strings "$1" | grep -c 'tailview-control')" -gt 0 ]; }
 
 # 기능 없이 빌드하면 제어 채널 코드·의존성이 들어가지 않는다(S1): 의존성 그래프에 serde_json이 없어야 하고,
-# debug·(있으면) release 바이너리 문자열에 제어 채널 표지가 없어야 한다.
+# UI 크레이트가 getrandom 0.4를 직접 쓰지 않아야 하며(토큰용 난수는 `control` 기능 전용; 전이 의존은 허용: M4a에서 zip이 끌어온다,
+# D-49), debug·(있으면) release 바이너리 문자열에 제어 채널 표지가 없어야 한다.
 nocontrol_check() {
   local bad
-  bad="$(cargo tree --locked -p tailview-ui -e normal --prefix none | grep -E '^(serde_json|getrandom v0\.4)' || true)"
+  bad="$(cargo tree --locked -p tailview-ui -e normal --prefix none | grep -E '^serde_json' || true)"
+  bad+="$(cargo tree --locked -p tailview-ui -e normal --depth 1 --prefix none | grep -E '^getrandom v0\.4' || true)"
   if [ -n "$bad" ]; then echo "control 기능 없이 제어 채널 의존성이 들어옴:"; echo "$bad"; return 1; fi
   # 기능을 끈 바이너리에는 제어 채널 문자열이 없어야 한다.
   cargo build --locked -p tailview-ui >/dev/null 2>&1 || return 1

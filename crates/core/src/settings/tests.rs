@@ -432,6 +432,7 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "scrollbars",
                 "title_details",
                 "wheel_percent",
+                "name_encoding",
                 "lang",
                 "dark_mode",
                 "background",
@@ -826,4 +827,32 @@ fn the_settings_dir_variable_wins_on_every_os_and_must_be_absolute() {
     );
     static NONE: &[(&str, &str)] = &[("HOME", "/Users/u")];
     assert_eq!(settings_dir_override(Os::MacOs, &env_of(NONE)), None);
+}
+
+#[test]
+fn the_archive_name_encoding_is_saved_loaded_and_bad_values_fall_back_to_auto() {
+    use crate::archive::NameEncoding;
+    let mut s = Settings::default();
+    assert_eq!(s.view.name_encoding, NameEncoding::Auto);
+    for e in NameEncoding::ALL {
+        s.view.name_encoding = e;
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.view.name_encoding, e);
+        // 뷰어로 오가도 보존된다.
+        assert_eq!(back.view_options().name_encoding, e);
+    }
+    for bad in [
+        "name_encoding = utf-16",
+        "name_encoding =",
+        "name_encoding = CP949 ",
+    ] {
+        let t = format!("version = {SETTINGS_VERSION}\n{bad}\n");
+        let got = Settings::parse(&t).view.name_encoding;
+        assert!(
+            matches!(got, NameEncoding::Auto | NameEncoding::Cp949),
+            "{bad}"
+        );
+    }
+    let t = format!("version = {SETTINGS_VERSION}\nname_encoding = utf-16\n");
+    assert_eq!(Settings::parse(&t).view.name_encoding, NameEncoding::Auto);
 }

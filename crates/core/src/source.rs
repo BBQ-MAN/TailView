@@ -1,10 +1,12 @@
 //! 이미지 소스와 바이트 읽기(threat-model S3). 파일은 한 번 열고 그 핸들에서 검사·읽는다.
 
+use crate::archive::{Archive, ReadCtx, resolve_entry};
 use crate::collection::{NaturalKey, is_image_path};
 use crate::error::{ErrorKind, ViewerError};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// 이미지가 어디서 오는가. 경로는 `PathBuf`(UTF-8 가정 금지).
@@ -13,16 +15,26 @@ pub enum SourceId {
     File {
         path: PathBuf,
     },
-    /// 압축 항목(M4부터). 항목 이름은 원래 바이트로 보존한다.
+    /// 압축 항목(M4부터). 항목 이름은 원래 바이트로 보존하고, `index`는 압축 안 표의 위치라 이름 부호를 바꿔도
+    /// 키가 그대로다. 압축 안의 압축(1단계)이면 `index`·`raw_name`은 바깥 압축의 중첩 압축 항목이고 `inner`가
+    /// 그 안의 이미지다.
     ArchiveEntry {
         archive: PathBuf,
         index: u32,
         raw_name: Vec<u8>,
+        inner: Option<Box<InnerEntry>>,
     },
     Memory {
         id: u64,
         label: String,
     },
+}
+
+/// 중첩 압축 안의 항목.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InnerEntry {
+    pub index: u32,
+    pub raw_name: Vec<u8>,
 }
 
 /// 캐시 키에 들어가는 파일 지문. 파일이 바뀌면 키가 바뀐다.
@@ -32,15 +44,34 @@ pub struct FileStamp {
     pub mtime: Option<SystemTime>,
 }
 
-/// 검사를 통과한 열린 파일 한 개.
+/// 읽을 바이트의 출처: 열린 파일, 또는 압축 안의 항목(요청 때 메모리로 푼다).
+#[derive(Debug)]
+enum Backing {
+    File(File),
+    Archive {
+        archive: Arc<Archive>,
+        index: u32,
+        ctx: ReadCtx,
+    },
+}
+
+/// 검사를 통과한 열린 소스 한 개(파일 또는 압축 항목).
 #[derive(Debug)]
 pub struct OpenSource {
-    file: File,
+    backing: Backing,
     pub stamp: FileStamp,
 }
 
+fn too_large() -> ViewerError {
+    ViewerError::new(ErrorKind::FileTooLarge, "length")
+}
+
+fn no_memory() -> ViewerError {
+    ViewerError::new(ErrorKind::OutOfMemory, "file buffer")
+}
+
 impl OpenSource {
-    /// 읽을 바이트 수(예약량 계산용).
+    /// 읽을 바이트 수(예약량 계산용). 압축 항목은 선언된 풀린 크기.
     pub fn len(&self) -> u64 {
         self.stamp.len
     }
@@ -50,38 +81,70 @@ impl OpenSource {
         self.stamp.len == 0
     }
 
+    /// 압축 쪽(`archive` 모듈)이 파일 핸들을 얻는다. 압축 항목이면 `Internal`(압축 파일 자체는 항상 `File` 소스다).
+    pub(crate) fn into_file(self) -> Result<File, ViewerError> {
+        match self.backing {
+            Backing::File(f) => Ok(f),
+            Backing::Archive { .. } => Err(ViewerError::new(
+                ErrorKind::Internal,
+                "archive entry is not a file",
+            )),
+        }
+    }
+
     /// 검사한 크기만큼만 읽는다(`take`). 큰 버퍼는 `try_reserve_exact`.
     pub fn read_all(self) -> Result<Vec<u8>, ViewerError> {
-        let n = usize::try_from(self.stamp.len)
-            .map_err(|_| ViewerError::new(ErrorKind::FileTooLarge, "length"))?;
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(n)
-            .map_err(|_| ViewerError::new(ErrorKind::OutOfMemory, "file buffer"))?;
-        self.file.take(self.stamp.len).read_to_end(&mut buf)?;
-        Ok(buf)
+        match self.backing {
+            Backing::File(file) => {
+                let n = usize::try_from(self.stamp.len).map_err(|_| too_large())?;
+                let mut buf = Vec::new();
+                buf.try_reserve_exact(n).map_err(|_| no_memory())?;
+                file.take(self.stamp.len).read_to_end(&mut buf)?;
+                Ok(buf)
+            }
+            Backing::Archive {
+                archive,
+                index,
+                ctx,
+            } => archive.read_entry(index, None, &ctx),
+        }
     }
-}
 
-impl OpenSource {
     /// 앞쪽 최대 `max` 바이트(파일이 더 짧으면 전부)만 읽는다. 머리만 보고 예약량을 정할 때 쓴다.
     pub fn read_prefix(&mut self, max: usize) -> Result<Vec<u8>, ViewerError> {
-        let n = usize::try_from(self.stamp.len).map_or(max, |len| len.min(max));
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(n)
-            .map_err(|_| ViewerError::new(ErrorKind::OutOfMemory, "file buffer"))?;
-        (&self.file).take(n as u64).read_to_end(&mut buf)?;
-        Ok(buf)
+        match &self.backing {
+            Backing::File(file) => {
+                let n = usize::try_from(self.stamp.len).map_or(max, |len| len.min(max));
+                let mut buf = Vec::new();
+                buf.try_reserve_exact(n).map_err(|_| no_memory())?;
+                file.take(n as u64).read_to_end(&mut buf)?;
+                Ok(buf)
+            }
+            Backing::Archive {
+                archive,
+                index,
+                ctx,
+            } => archive.read_entry(*index, Some(max), ctx),
+        }
     }
 
-    /// `read_prefix`로 읽은 `head`에 이어 나머지를 읽어 파일 전체(검사한 크기까지)를 돌려준다.
+    /// `read_prefix`로 읽은 `head`에 이어 나머지를 읽어 전체(검사한 크기까지)를 돌려준다.
     pub fn read_rest(self, mut head: Vec<u8>) -> Result<Vec<u8>, ViewerError> {
-        let left = self.stamp.len.saturating_sub(head.len() as u64);
-        let extra = usize::try_from(left)
-            .map_err(|_| ViewerError::new(ErrorKind::FileTooLarge, "length"))?;
-        head.try_reserve_exact(extra)
-            .map_err(|_| ViewerError::new(ErrorKind::OutOfMemory, "file buffer"))?;
-        self.file.take(left).read_to_end(&mut head)?;
-        Ok(head)
+        match self.backing {
+            Backing::File(file) => {
+                let left = self.stamp.len.saturating_sub(head.len() as u64);
+                let extra = usize::try_from(left).map_err(|_| too_large())?;
+                head.try_reserve_exact(extra).map_err(|_| no_memory())?;
+                file.take(left).read_to_end(&mut head)?;
+                Ok(head)
+            }
+            // 압축 항목은 앞부분을 이어 붙이지 않고 한 번에 전부 푼다(솔리드는 캐시에서 나온다).
+            Backing::Archive {
+                archive,
+                index,
+                ctx,
+            } => archive.read_entry(index, None, &ctx),
+        }
     }
 }
 
@@ -156,13 +219,28 @@ pub fn is_rejected_path(path: &Path) -> bool {
 }
 
 impl SourceReader {
-    /// 파일을 열고 일반 파일·크기(≤ `limit`)를 확인한다. FIFO·소켓·장치·디렉터리는 거부.
+    /// 소스를 열고 일반 파일·크기(≤ `limit`)를 확인한다. FIFO·소켓·장치·디렉터리는 거부. 압축 항목은 작업 문맥 없이
+    /// 기본 시간 상한(10초)만 걸린다: 취소가 필요하면 `open_with`.
     pub fn open(&self, id: &SourceId, limit: u64) -> Result<OpenSource, ViewerError> {
-        let SourceId::File { path } = id else {
-            return Err(ViewerError::new(
-                ErrorKind::UnsupportedFormat,
-                "source kind not supported yet",
-            ));
+        self.open_with(id, limit, &ReadCtx::default())
+    }
+
+    /// `open`에 취소·시간·풀림량 문맥을 준다(압축 항목을 풀 때 쓰인다).
+    pub fn open_with(
+        &self,
+        id: &SourceId,
+        limit: u64,
+        ctx: &ReadCtx,
+    ) -> Result<OpenSource, ViewerError> {
+        let path = match id {
+            SourceId::File { path } => path,
+            SourceId::ArchiveEntry { .. } => return open_archive_entry(id, limit, ctx),
+            SourceId::Memory { .. } => {
+                return Err(ViewerError::new(
+                    ErrorKind::UnsupportedFormat,
+                    "source kind not supported yet",
+                ));
+            }
         };
         if is_rejected_path(path) {
             return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));
@@ -188,7 +266,7 @@ impl SourceReader {
             ));
         }
         Ok(OpenSource {
-            file,
+            backing: Backing::File(file),
             stamp: FileStamp {
                 len: meta.len(),
                 mtime: meta.modified().ok(),
@@ -202,6 +280,43 @@ impl SourceReader {
         let stamp = open.stamp.clone();
         Ok((open.read_all()?, stamp))
     }
+}
+
+/// 압축 항목의 지문: 크기는 선언된 풀린 크기, 시각은 압축 파일의 것(압축이 바뀌면 캐시 키가 바뀐다).
+pub fn archive_entry_stamp(archive: &FileStamp, size: u64) -> FileStamp {
+    FileStamp {
+        len: size,
+        mtime: archive.mtime,
+    }
+}
+
+fn open_archive_entry(id: &SourceId, limit: u64, ctx: &ReadCtx) -> Result<OpenSource, ViewerError> {
+    let (archive, index, stamp) = resolve_entry(id, ctx)?;
+    let info = archive
+        .entries()
+        .iter()
+        .find(|e| e.index == index)
+        .ok_or_else(|| ViewerError::new(ErrorKind::NotFound, "no such entry"))?;
+    if info.encrypted {
+        return Err(ViewerError::new(
+            ErrorKind::EncryptedArchive,
+            "entry is encrypted",
+        ));
+    }
+    if info.size > limit {
+        return Err(ViewerError::new(
+            ErrorKind::FileTooLarge,
+            "entry exceeds limit",
+        ));
+    }
+    Ok(OpenSource {
+        stamp: archive_entry_stamp(&stamp, info.size),
+        backing: Backing::Archive {
+            archive,
+            index,
+            ctx: ctx.clone(),
+        },
+    })
 }
 
 const MAX_DIR_ENTRIES: usize = 200_000;

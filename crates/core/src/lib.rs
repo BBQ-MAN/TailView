@@ -2,6 +2,7 @@
 //! (`verify.sh`의 계층 검사가 강제). 기능은 `docs/design/milestones.md` 순서로 채운다.
 
 pub mod animation;
+pub mod archive;
 pub mod cache;
 pub mod cancel;
 pub mod collection;
@@ -27,6 +28,11 @@ pub mod view;
 mod testutil;
 
 pub use animation::{AnimFormat, AnimInfo, Loops, Playback};
+pub use archive::{
+    Archive, ArchiveCollection, ArchiveEntryInfo, ArchiveHint, ArchiveKind, Listing, NameEncoding,
+    ReadCtx, archive_hint, archive_list, archive_read, forget_archives, generated_file_name,
+    relabel_entries,
+};
 pub use cache::{CacheKey, ImageCache, Kind, MemoryBudget, Reservation, ReserveError};
 pub use cancel::CancelToken;
 pub use collection::{
@@ -56,7 +62,10 @@ pub use settings::{
     save_merged as save_settings_merged, save_to as save_settings, settings_dir, settings_dir_for,
     settings_dir_override,
 };
-pub use source::{FileStamp, SourceId, SourceReader, find_first_image, is_rejected_path};
+pub use source::{
+    FileStamp, InnerEntry, SourceId, SourceReader, archive_entry_stamp, find_first_image,
+    is_rejected_path,
+};
 pub use view::{
     Anchor, AnimStatus, BACKGROUNDS, Placement, Rect, Vec2, ViewMode, ViewOptions, ViewState,
     Viewer, Viewport, ZoomMode,

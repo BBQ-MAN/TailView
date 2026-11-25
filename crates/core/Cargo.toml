@@ -11,6 +11,14 @@ publish.workspace = true
 image = { workspace = true }
 fast_image_resize = { workspace = true }
 unicode-normalization = { workspace = true }
+# M4a 압축 읽기(D-46). 목차만 `Read+Seek`로 읽고 항목은 메모리로 푼다(디스크에 풀지 않는다).
+zip = { workspace = true }
+sevenz-rust2 = { workspace = true }
+tar = { workspace = true }
+flate2 = { workspace = true }
+lzma-rust2 = { workspace = true }
+ruzstd = { workspace = true }
+encoding_rs = { workspace = true }
 
 # S3: Unix에서 `O_NONBLOCK` 상수만 쓴다(unsafe 호출 없음). 이미 전이 의존성이던 것을 직접 의존으로 올림.
 [target.'cfg(unix)'.dependencies]
@@ -18,3 +26,8 @@ libc = { workspace = true }
 
 [lints]
 workspace = true
+
+# 시험이 코드로 압축을 만든다(적대적 입력 포함). 인코더 기능은 시험에만 켠다.
+[dev-dependencies]
+sevenz-rust2 = { workspace = true, features = ["compress", "aes256"] }
+lzma-rust2 = { workspace = true, features = ["encoder"] }

@@ -1,5 +1,6 @@
 //! 화면에 잠깐 알리는 일(오류 배너와 다른 것): 삭제 취소·실패, 목록이 잘림. 문장은 문구 표에서 온다.
 
+use crate::archive::NameEncoding;
 use crate::error::ErrorKind;
 use crate::i18n::{Lang, MsgKey, text, tr};
 
@@ -18,6 +19,8 @@ pub enum Notice {
     ScanFailed(ErrorKind),
     /// 설정 파일을 저장하지 못했다(경로·원인은 말하지 않는다). 연속 실패에도 한 번만 알린다.
     SettingsSaveFailed,
+    /// 압축 이름 문자 부호를 바꿨다(지금 부호를 보여 준다).
+    NameEncoding(NameEncoding),
 }
 
 impl Notice {
@@ -42,6 +45,7 @@ impl Notice {
                 &[("reason", text(lang, kind.msg_key()))],
             ),
             Self::SettingsSaveFailed => text(lang, MsgKey::SettingsSaveFailed).to_owned(),
+            Self::NameEncoding(e) => tr(lang, MsgKey::NameEncodingChanged, &[("name", e.label())]),
         }
     }
 }
@@ -59,6 +63,7 @@ mod tests {
             Notice::LaunchFailed(ErrorKind::Io),
             Notice::ScanFailed(ErrorKind::PermissionDenied),
             Notice::SettingsSaveFailed,
+            Notice::NameEncoding(NameEncoding::Cp949),
         ] {
             for lang in [Lang::Ko, Lang::En] {
                 let m = n.message(lang);
@@ -71,6 +76,10 @@ mod tests {
         assert_eq!(
             Notice::DeleteFailed(ErrorKind::PermissionDenied).message(Lang::Ko),
             "삭제하지 못함: 읽을 권한이 없음"
+        );
+        assert_eq!(
+            Notice::NameEncoding(NameEncoding::Cp949).message(Lang::Ko),
+            "압축 이름 문자 부호: CP949"
         );
         assert_eq!(
             Notice::LaunchFailed(ErrorKind::Io).message(Lang::Ko),

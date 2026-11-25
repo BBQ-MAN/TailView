@@ -63,6 +63,8 @@ pub enum Command {
     SortBy(SortKey),
     ToggleSortOrder,
     ToggleSubfolders,
+    /// 압축 안 이름의 문자 부호를 순환한다(자동 → CP949 → Shift_JIS → GBK → Big5 → CP437).
+    CycleNameEncoding,
     /// 놓은 파일들(UI가 `entries_from_paths`로 만든다). `append`는 Shift+놓기.
     Drop {
         entries: Vec<Entry>,
@@ -145,6 +147,7 @@ impl Command {
             Self::SortBy(SortKey::Size) => "list.sort_size",
             Self::ToggleSortOrder => "list.sort_reverse",
             Self::ToggleSubfolders => "list.subfolders",
+            Self::CycleNameEncoding => "list.name_encoding",
             Self::Drop { .. } => "file.drop",
             Self::Delete => "file.delete",
             Self::DeleteConfirm => "file.delete_confirm",
@@ -319,6 +322,9 @@ fn has_file(v: &Viewer) -> bool {
 }
 fn has_folder(v: &Viewer) -> bool {
     v.has_folder()
+}
+fn in_archive(v: &Viewer) -> bool {
+    v.in_archive()
 }
 fn has_animation(v: &Viewer) -> bool {
     v.has_animation()
@@ -902,6 +908,14 @@ pub static COMMANDS: &[CommandDef] = &[
         has_folder,
         false,
         Command::ToggleSubfolders
+    ),
+    row!(
+        "list.name_encoding",
+        CmdNameEncoding,
+        &[chord('k', false, false)],
+        in_archive,
+        false,
+        Command::CycleNameEncoding
     ),
     row!(
         "file.drop",

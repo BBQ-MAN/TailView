@@ -17,17 +17,18 @@
 | 애니메이션 | 프레임 수 과다, 프레임 크기>화면 크기, 지연 0 | M1·M3 |
 | 메타데이터 | EXIF 오프셋 범위 밖·순환, 방향 값 9 이상, ICC 손상·과대 | M1·M7 |
 | 폴더 | 비 UTF-8 이름, 아주 긴 경로, 심볼릭 링크 순환, 읽는 중 삭제, 권한 없음 | M2 (구현: `crates/core/src/collection/scan.rs` 시험. 읽는 중 삭제·중간 취소는 `scan_with`의 `visit` 훅으로 결정적, 항목 수·깊이는 상한을 낮춰 시험, 비 UTF-8 실제 파일은 Linux만) |
-| 압축 | ZIP 폭탄(압축률), 항목 수 과다, `../` 이름, 절대 경로 이름, 같은 이름 중복, 중첩 압축, 암호 걸린 항목, 손상된 중앙 디렉터리 | M4 |
+| 압축 | ZIP 폭탄(압축률), 항목 수 과다, `../` 이름, 절대 경로 이름, 같은 이름 중복, 중첩 압축, 암호 걸린 항목, 손상된 중앙 디렉터리 | M4 (구현: `crates/core/src/archive/tests/hostile.rs`. 코드로 만든 ZIP·7z·TAR·gz·xz·zst: 폭탄(압축률·256 MiB·합계 2 GiB)·항목 수 경계 100,000/100,001·경로 탈출 7종·중복·링크·암호(zip·7z)·잘림·거짓 크기(작게·크게)·7z 사전/블록 선언(손으로 쓴 헤더)·중첩 2단계·취소·마감·결정적 변이 8형식×약 160건) |
 | 거대 정상 이미지 | 256 MP 근처, 텍스처 한도(8192) 넘는 이미지 | M1·M2 |
 
 ## 2. 속성 기반 테스트 (stable)
 
 - 정상 시드 파일을 무작위로 바꿔(비트 뒤집기, 자르기, 덧붙이기) 디코더·압축 목록·EXIF 파서에 넣는다. 성질: 패닉 없음, 시간 상한, 할당 상한.
 - 도구는 라이선스 확인 후 정한다(후보 `proptest`, MIT/Apache-2.0).
+- M4a: 압축은 결정적 변이(자르기 40곳·비트 뒤집기 120번·덧붙이기·앞 지우기, 고정 시드 LCG)를 8형식에 돌린다(`hundreds_of_byte_flips_and_cuts_never_panic_in_any_format`). 목록과 항목 읽기가 패닉 없이 끝나면 통과(결과는 Ok든 Err든 상관없다).
 
 ## 3. 커버리지 퍼징 (nightly, 로컬·주간)
 
-- `cargo-fuzz`(libFuzzer). 대상: `decode_any(&[u8])`, `archive_list(&[u8])`, `exif_parse(&[u8])`.
+- `cargo-fuzz`(libFuzzer). 대상: `decode_any(&[u8])`, `archive_list(&[u8])`, `exif_parse(&[u8])`. M4a에서 코어가 `tailview_core::archive_list(&[u8]) -> Result<Listing>`와 `archive_read(&[u8], index) -> Result<Vec<u8>>` 동기 함수를 내놓았다(`fuzz/`의 퍼저는 아직 없다). 두 함수는 항목 수·풀림량·시간 상한을 그대로 강제하므로 퍼저가 멈추거나 메모리를 터뜨리지 않는다.
 - `fuzz/` 디렉터리, nightly 툴체인을 따로 쓴다(`cargo +nightly fuzz run …`). 기본 툴체인은 stable 유지.
 - 말뭉치는 코드로 생성. `fuzz/corpus`, `fuzz/artifacts`는 커밋하지 않는다. 찾은 크래시는 최소화해 1절 결정적 테스트로 옮긴다.
 - 실행 예산: 대상마다 로컬 30분. CI는 나중에 주간 작업으로(초안에는 넣지 않음).

@@ -229,6 +229,9 @@ impl Settings {
         if let Some(c) = get("checker_dark").and_then(parse_color) {
             s.view.checker_dark = c;
         }
+        if let Some(e) = get("name_encoding").and_then(crate::archive::NameEncoding::parse) {
+            s.view.name_encoding = e;
+        }
         // 휠 속도는 허용 단계 중 가장 가까운 값으로.
         if let Some(v) = num("wheel_percent") {
             let v = u16::try_from(v).unwrap_or(u16::MAX);
@@ -362,6 +365,7 @@ impl Settings {
             line(key, format!("#{r:02x}{g:02x}{b:02x}"));
         }
         line("wheel_percent", v.wheel_percent.to_string());
+        line("name_encoding", v.name_encoding.as_str().to_owned());
         if self.recent_enabled {
             let history = self
                 .recent

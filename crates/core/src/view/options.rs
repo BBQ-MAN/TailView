@@ -3,6 +3,7 @@
 //! 계산·명령은 `Viewer`가 한다. 그리는 일은 UI가 한다.
 
 use super::{MAX_PERCENT, MIN_PERCENT, Vec2, ViewState, Viewer, ZoomMode};
+use crate::archive::NameEncoding;
 use crate::command::Effect;
 
 /// 단계 확대가 거치는 배율(%).
@@ -57,6 +58,8 @@ pub struct ViewOptions {
     pub wheel_percent: u16,
     /// #D2 창 테두리를 숨겼다(저장하지 않는다: 세션 동안만).
     pub borderless: bool,
+    /// #A5 압축 안 이름의 문자 부호(UTF-8이 아닐 때). 압축 파일마다가 아니라 전역 기본 하나(D-47).
+    pub name_encoding: NameEncoding,
 }
 
 impl Default for ViewOptions {
@@ -75,6 +78,7 @@ impl Default for ViewOptions {
             title_details: true,
             wheel_percent: 100,
             borderless: false,
+            name_encoding: NameEncoding::Auto,
         }
     }
 }

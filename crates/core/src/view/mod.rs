@@ -517,6 +517,7 @@ impl Viewer {
             Command::SortBy(key) => return self.sort_by(key),
             Command::ToggleSortOrder => return self.toggle_sort_order(),
             Command::ToggleSubfolders => return self.toggle_subfolders(),
+            Command::CycleNameEncoding => return self.cycle_name_encoding(),
             Command::Drop { entries, append } => return self.drop_files(entries, append),
             Command::Delete => self.ask_delete(),
             Command::DeleteConfirm => return self.confirm_delete(),
@@ -579,6 +580,8 @@ impl Viewer {
 
 #[cfg(test)]
 mod anim_tests;
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod detail_tests;
 #[cfg(test)]

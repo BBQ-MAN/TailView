@@ -62,6 +62,17 @@ fn name_order(a: &(NaturalKey, Entry), b: &(NaturalKey, Entry)) -> Ordering {
     a.0.cmp(&b.0)
         .then_with(|| a.1.display_name.as_bytes().cmp(b.1.display_name.as_bytes()))
         .then_with(|| a.1.path().cmp(&b.1.path()))
+        .then_with(|| archive_position(&a.1.id).cmp(&archive_position(&b.1.id)))
+}
+
+/// 압축 항목의 표 위치(바깥, 안쪽). 이름이 같은 항목끼리도 순서를 정한다.
+fn archive_position(id: &crate::source::SourceId) -> Option<(u32, Option<u32>)> {
+    match id {
+        crate::source::SourceId::ArchiveEntry { index, inner, .. } => {
+            Some((*index, inner.as_ref().map(|i| i.index)))
+        }
+        _ => None,
+    }
 }
 
 fn compare(a: &(NaturalKey, Entry), b: &(NaturalKey, Entry), sort: Sort) -> Ordering {

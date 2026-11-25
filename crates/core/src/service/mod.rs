@@ -1,6 +1,7 @@
 //! 디코드 서비스(architecture.md H3, threat-model S5). 프로세스에 하나. 요청 큐가 아니라 `Demand`를 통째로
 //! 바꾸고, 작업자는 최신 `Demand`에서 우선순위가 높은 것을 꺼낸다. 워커 스택 16 MiB·`catch_unwind`·시간 상한 10초.
 
+use crate::archive::ReadCtx;
 use crate::cache::{Kind, MemoryBudget, Reservation, ReserveError};
 use crate::cancel::CancelToken;
 use crate::decode::{DecodeOptions, Decoder, ImageDecoder, plan};
@@ -292,7 +293,9 @@ impl Inner {
             screen_max_side: job.screen_max_side,
             cancel: job.cancel.clone(),
         };
-        let mut open = SourceReader.open(source, limits.max_file_bytes())?;
+        // 압축 항목을 풀 때도 같은 취소 표지·시간 상한이 걸린다(풀림량 합계는 읽기 하나마다 처음부터).
+        let read_ctx = ReadCtx::new(job.cancel.clone(), deadline);
+        let mut open = SourceReader.open_with(source, limits.max_file_bytes(), &read_ctx)?;
         *stamp = Some(open.stamp.clone());
         job.cancel.check()?;
         let file_len = open.len();
@@ -329,7 +332,8 @@ impl Inner {
                         drop((bytes, reserved));
                         let total = file_len.saturating_add(transient);
                         let reserved = self.reserve_wait(total, &job.cancel, deadline)?;
-                        let again = SourceReader.open(source, limits.max_file_bytes())?;
+                        let again =
+                            SourceReader.open_with(source, limits.max_file_bytes(), &read_ctx)?;
                         if again.stamp != first {
                             return Err(ViewerError::new(
                                 ErrorKind::Io,
