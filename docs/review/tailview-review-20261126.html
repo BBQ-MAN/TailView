@@ -1,0 +1,65 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리뷰(tailview) 검토 보고서 2026-11-26</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.55}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}h3{margin-top:24px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리뷰(tailview) — 사용자 검토 보고서 (2026-11-26, 2회차)</h1>
+<p>대상: 황일현 님. 범위: 기준선 복구(FIX-1) → M4 압축·만화 → M5 웹툰 → M7 메타데이터. 마일스톤마다 로컬 커밋을 쌓았다(<b>push는 하지 않았다</b>, 방침). M6·M8 이후는 예산 판단으로 시작하지 않았다.</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 다음 단계</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">M4·M5·M7을 만들고 각각 평가·리뷰·수정을 거쳐 커밋했다. 마지막 <span class="ok">./verify.sh --windows 통과</span>(자동 테스트 1298개 통과·0 실패·3 무시; 지난 보고서는 821개). 세 마일스톤 모두 <code>awaiting-device</code>다.</p>
+<ul>
+<li><b>기준선 복구(FIX-1):</b> 시작하자마자 verify가 실패했다. 원인 둘: <code>verify.sh</code>의 PATH에 <code>~/.cargo/bin</code>(cargo-deny)이 없었고, 새로 공개된 RUSTSEC-2026-0592(<code>url</code> 2.5.8, 전이 의존)가 deny에 걸렸다. PATH를 고치고 <code>url</code> 2.5.9로 올렸다(D-45).</li>
+<li><b>평가:</b> M4a PASS 7.73, M4b PASS 7.73, M5 PASS 7.43, M7 1회차 <span class="warn">FAIL 7.4</span>(적대 입력 시험 필수 항목: AI 프롬프트 파서가 악성 1 MiB 텍스트에서 41초) → 수정 후 재평가 PASS 8.3. 평가자는 매번 뮤테이션(코드를 일부러 망가뜨려 시험이 잡는지 확인)을 12~48건 돌렸다.</li>
+<li><b>리뷰가 잡은 실제 결함(전부 수정):</b> ZIP·7z 압축률 검사가 헤더의 거짓 압축 크기를 믿음 / tar 긴 이름 머리글이 상한 없이 메모리로 / 솔리드 7z 오류가 다른 요청에 먹혀 10초 타임아웃으로 오진 / 웹툰에서 현재 장이 아닌 장의 업로드 실패가 매 프레임 재시도 / 긴 웹툰 장이 영구히 흐림 / 내장 썸네일이 큰 텍스처로 올라가 wgpu 패닉 가능.</li>
+<li><span class="warn">완전히 막지 못한 것:</span> 7z가 파일 수를 거짓으로 크게 선언하면 라이브러리가 항목 객체를 먼저 만든다. 헤더 상한을 16 MiB로 낮춰 최악 할당을 ≈1.5 GiB로 줄였지만(할당은 실패 처리되어 크래시는 아님) 근본 해결(헤더 최소 파서, 약 200줄)은 이월했다(D-52).</li>
+<li><span class="warn">측정 한계(P9):</span> 이 세션은 창이 화면에 제시되지 않아 웹툰 스크롤 프레임 시간을 판정하지 못했다(작업 CPU p95 0.04 ms, 화면 채움 3 ms, 최대 RSS 423 MiB는 측정). 실기기에서 재야 한다.</li>
+<li><b>이번에 안 한 것:</b> M6(썸네일·폴더 감시·파일 선택창), M8 이후. RAR(D-09)·bz2(D-20)는 결정 대기라 넣지 않았다. M7 #J2(PSD·TIFF·DNG 등 메타)는 해당 포맷이 들어오는 M9 이후. 수정 뒤 M7의 "EXIF 읽을 수 없음" 스크린샷은 다시 찍지 않았다.</li>
+<li>남긴 임시 파일: 평가자 뮤테이션 복사본 <code>/tmp/evalm4b</code>·<code>/tmp/evalm5</code>·<code>/tmp/evalm7</code>(+<code>/tmp/evalscratch</code>·<code>/tmp/evalmut.*</code>, 합계 수 GB). 훅이 <code>rm -rf</code>를 막아 지우지 못했다. 저장소와 무관하니 지워도 된다.</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함, 전부 <code>docs/decisions.md</code>)</h2>
+<table><tr><th>ID</th><th>항목</th><th>채택안 / 추천</th><th>되돌리는 비용</th></tr>
+<tr><td>D-60</td><td>두 쪽 보기 세 가지 해석</td><td>(1) RTL(오른쪽→왼쪽)에서도 방향키 의미는 그대로(→가 다음 쌍). 일본 만화 독자는 반대로 느낄 수 있다 — 추천: 설정 하나 추가 또는 맞춤 상태에서만 반전. (2) 두 쪽 보기는 원본 해상도(Full)를 쓰지 않아 4000 px 넘는 스캔을 200%로 보면 흐리다. (3) 첫 화면은 두 장이 다 디코드될 때까지 기다린다(24 MP에서 단 장 보기 대비 +8%).</td><td>낮음~중간</td></tr>
+<tr><td>D-52</td><td>7z 파일 수 선언(부분 해결)</td><td>헤더 상한 16 MiB(최악 할당 ≈1.5 GiB, 실패 처리). 근본 해결은 최소 헤더 파서 — 추천: M16(압축 확장) 때 함께</td><td>중간</td></tr>
+<tr><td>D-48·D-51</td><td>솔리드 압축 캐시·사전이 <code>MemoryBudget</code> 밖</td><td>압축당 64 MiB·4개 합계 256 MiB로 상한. 큰 압축을 자주 열면 P6 재측정 필요. 추천: 실기기에서 RSS 확인 후 예산 연결</td><td>중간</td></tr>
+<tr><td>D-65·D-61</td><td>웹툰 해석</td><td>현재 장 기준선을 화면 맨 위로(가운데 장이 현재로 느껴질 수 있음), <code>Alt+←/→</code>를 폭 배율에 사용(macOS 단어 이동과 겹침, 앱에 글자 입력 칸이 없어 무해), 회전·뒤집기는 웹툰에서 무시</td><td>낮음(키 표 한 줄)</td></tr>
+<tr><td>D-82</td><td>GPS 지도 열기</td><td><code>Shift+G</code>·버튼을 누르면 정확한 좌표가 openstreetmap.org(외부 브라우저)로 간다. 앱은 네트워크를 부르지 않는다. 추천: 첫 사용 때 한 번 안내 대화 추가(사용자 판단)</td><td>낮음</td></tr>
+<tr><td>D-74</td><td>메타 파서 의존성</td><td>kamadak-exif는 쓰지 않고 EXIF를 자체 파서(약 400줄)로 — S7 상한(IFD 방문·깊이·오프셋 집합)을 강제하려고. quick-xml 0.41.0(MIT)만 추가(이미 전이 의존). serde_json은 코어 금지(verify가 막음)라 JSON도 자체 리더</td><td>낮음</td></tr>
+<tr><td>D-46</td><td>압축 의존성</td><td>zip =9.8.2(MIT, 불안정 API 사용으로 고정), sevenz-rust2 0.25(Apache-2.0), tar, lzma-rust2, ruzstd, encoding_rs — 전부 원 출처 Cargo.toml·LICENSE 확인. 업그레이드 때 <code>archive/zipfile.rs</code> 재검토</td><td>낮음</td></tr>
+<tr><td>D-09</td><td>RAR/CBR</td><td>이번에도 넣지 않음. M16에서 사용자 결정(unrar의 UnRAR 라이선스 수용 여부)</td><td>중간</td></tr>
+<tr><td>D-20</td><td>bzip2-1.0.6 라이선스</td><td>미결 → TBZ·ZIP 안 bzip2는 아직 "지원하지 않는 형식"</td><td>낮음</td></tr>
+<tr><td>이전 보고서에서 이어짐</td><td>D-07 앱 라이선스, D-39 P6 24 MP 메모리 미달, D-42 번들 식별자(임시), D-40·D-41·D-43·D-44</td><td>그대로 대기</td><td>-</td></tr>
+</table>
+
+<h2 id="s3">3. 만든 것 (커밋 5개)</h2>
+<table><tr><th>커밋</th><th>내용</th></tr>
+<tr><td><code>5710807</code></td><td>FIX-1 기준선 verify 복구: deny PATH, url 2.5.9 (D-45)</td></tr>
+<tr><td><code>d5f4389</code></td><td><b>M4a 압축 코어</b> (D-46~D-52): ZIP·CBZ, 7Z·CB7(솔리드 포함), TAR·TGZ·TXZ·TZST·단일 ZSTD. 디스크에 풀지 않고 항목만 메모리로, 중첩 1단계, 매직 바이트 판별, CP949·Shift_JIS 등 코드페이지 자동 판정+<code>k</code> 키로 순환. 상한: 항목 256 MiB·총 2 GiB·항목 수 10만·압축률 1:200·이름 총량 16 MiB·tar 확장 머리글 64 KiB. 솔리드는 백그라운드 이어 풀기(첫 쪽 947→19 ms).</td></tr>
+<tr><td><code>a5e5657</code></td><td><b>M4b 두 쪽 보기</b> (D-53~D-60): 두 쪽·오른쪽→왼쪽·표지 따로·한 장씩 밀기(<code>T</code>·<code>Y</code>·<code>U</code>·<code>J</code>/<code>Shift+J</code>), 가로로 긴 장은 혼자, 두 장 애니메이션 동시 재생(합산 상한). 쪽 배치는 순수 함수+성질 테스트(<code>next(prev(p))==p</code>).</td></tr>
+<tr><td><code>dde85c1</code></td><td><b>M5 웹툰</b> (D-61~D-73): 세로 연속 스크롤, 간격·폭 배율, 가상화(보이는 장 ≤16), 위치 고정(앵커), 헤더만 읽는 크기 조회 스레드, 파일 변경 감지 재디코드, 웹툰에서 애니메이션 재생. 구조 정리: 텍스처 슬롯 풀, <code>ViewMode</code> 단위화, <code>app.rs</code> 1063→665줄. 키 <code>M</code>, <code>Alt+[ ]</code>.</td></tr>
+<tr><td><code>8fc786e</code></td><td><b>M7 메타데이터</b> (D-74~D-82): EXIF·XMP·내장 썸네일, AI 프롬프트(A1111·ComfyUI·NovelAI), GPS 지도 열기, EXIF 요약(<code>X</code>)·정보 창(<code>Shift+X</code>)·복사(<code>Ctrl/Cmd+C</code>), 두 쪽 보기의 두 파일 메타. 메타 서비스는 별도 스레드·데드라인 8 s·캐시 4 MiB.</td></tr></table>
+<p>새 키는 전부 이 앱 키 표에서 빈 키를 골랐고 도움말에 자동 반영된다(경쟁 앱 단축키 복제 없음). 새 명령은 모두 제어 채널 원격 불가.</p>
+
+<h2 id="s4">4. 검증</h2>
+<table><tr><th>항목</th><th>결과</th></tr>
+<tr><td><code>./verify.sh --windows</code></td><td>fmt·clippy·test·gpu·control·deny·policy·layers·nocontrol·build·windows·winctl 모두 ok, 종료 코드 0. 테스트 1298 통과·0 실패·3 무시(마일스톤별 누적: M4a 933 → M4b 1018 → M5 1133 → M7 1298). GPU 시험은 건너뛴 것 0개.</td></tr>
+<tr><td>성능 (Apple M4, release)</td><td><b>P7</b> CBZ(200쪽·103 MB) 열기→첫 쪽 앱 125 ms(목표 300 ms) / 솔리드 7z 127 ms / tar.gz 351 ms(전체 스트림을 읽어야 목록이 나옴, P7은 CBZ 기준) / tar.xz 목록 2.8 s. 두 쪽 보기 24 MP 첫 화면 214 ms(단 장 199), 최대 RSS 792 MiB(단 장 579). <b>P9</b> 웹툰 1000장 3000 px/s 스크롤: 프레임 작업 p95 0.04 ms, 화면 채움 3.2 ms, 최대 RSS 423 MiB(한도 1324), 프레임 간격은 <span class="warn">미판정(캡처 강제 렌더라 오염)</span>. 메타: 24 MP JPEG EXIF 읽기 45 µs, 1 MiB 적대 텍스트 28 ms.</td></tr>
+<tr><td>적대 입력 시험</td><td>압축 폭탄·경로 탈출·항목 수·거짓 선언 크기·암호·링크·중복 이름·중첩 2단계·취소·시간 상한, EXIF 순환·거대 태그 수·값 길이, PNG zTXt 폭탄·XMP 엔티티 폭탄, 바이트 뒤집기·잘라내기 1,200건 이상. 퍼저 본체(<code>fuzz/</code>)는 아직 없고 <code>archive_list</code>·<code>exif_parse</code>류 동기 함수만 노출.</td></tr>
+<tr><td>리뷰</td><td>보안 리뷰 2회(M4a, M7), Rust 리뷰 2회(M4, M5). CRITICAL 0. HIGH 합계 9건 전부 수정(7z 파일 수만 부분 해결). 구조 이월 일부(M4 리뷰 M-1·M-2·M-3·M-6)는 M5에서 처리했고 나머지 LOW는 D-52·D-59·D-73·D-82에 근거와 함께 기록.</td></tr>
+<tr><td>생성자 주의 사항</td><td>구현 에이전트가 쪽 배치·메타 파서 일부를 시험보다 먼저 썼다(red 단계 생략). 평가자 뮤테이션이 보완했다. release 모드에서만 가끔 실패하던 웹툰 재그리기 시험(배경 스레드 waker 잡음)은 상한을 2→10으로 풀었다(폭주 회귀는 30회라 여전히 잡힘).</td></tr></table>
+
+<h2 id="s5">5. 실기기 확인 (개발 끝난 뒤 한 번에, <code>docs/checklists/device-checklist.md</code>)</h2>
+<ul>
+<li><b>M4-01~13:</b> 두 쪽 배치 시각 확인, 실제 만화 CBZ, 7-Zip으로 만든 7z·솔리드, GNU tar, 한글·일본어 코드페이지 이름, 큰 압축 열기, 창 크기 조절, 키 입력.</li>
+<li><b>M5-01~14:</b> 실제 웹툰 폴더, 휠·트랙패드 감각, 창 크기 변경, 고해상도 모니터, GIF 혼합, 작업 중 파일 덮어쓰기, <code>forced_captures == 0</code>일 때 P9 프레임 시간·120초 RSS 추세.</li>
+<li><b>M7-01~08:</b> 실제 카메라 JPEG(MakerNote 큰 파일), Stable Diffusion 이미지, <b>Windows에서 지도 열기</b>(<code>explorer.exe</code>가 <code>&amp;</code>·<code>#</code> 든 URL을 제대로 넘기는지), 클립보드 붙여넣기, 긴 한글 값, 낭독기.</li>
+<li>M1~M3의 기존 실기기 항목(M2B-01~15 등)과 Windows 실행 확인 전부는 여전히 남아 있다.</li></ul>
+
+<h2 id="s6">6. 다음 단계 (추천 순서)</h2>
+<ol>
+<li>위 2절 중 <b>D-60(RTL 방향키)</b>·<b>D-82(GPS 안내)</b>·D-09(RAR)·D-20(bz2)에 답을 주면 바로 반영할 수 있다.</li>
+<li>M6 썸네일·파일 선택창·폴더 감시(새 의존성 notify 라이선스 확인 필요), 또는 M8 파일 관리. 둘 다 M4~M7과 독립이라 순서를 바꿔도 된다.</li>
+<li>실기기 확인을 한 번 돌리고(M1~M7 항목) 실패를 FIX 마일스톤으로.</li>
+<li>push 여부: 커밋 5개(+지난 기준 커밋)가 로컬에만 있다. 요청하면 push한다.</li></ol>
+</body></html>
