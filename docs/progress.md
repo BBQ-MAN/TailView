@@ -1,0 +1,25 @@
+# 진행 표 (꼬리뷰 MVP 작업, 2026-11-18)
+
+끊겨도 이어서 할 수 있게 단계마다 갱신한다. 상태: `todo` / `doing` / `done` / `blocked`.
+
+| # | 단계 | 담당(모델) | 상태 | 메모 |
+|---|------|-----------|------|------|
+| 0 | model-routing.md, progress.md | 직접 | done | |
+| 1 | 이름 바꾸기(D-01) + verify | 직접 | done | verify 통과(2026-11-18) |
+| 2a | bandiview.md v8.05 갱신 | benchmark-researcher(sonnet) | done | 단계 열은 제안(M1~M15 기준). milestones.md가 기준. R-01~R-07 조사 항목 신설 |
+| 2b | tech-candidates.md 갱신(HEIC·RAR·CLIP·HDR) | codec-license-analyst(opus) | done | D-19~D-28 추가. 사용자 결정 대기: D-09 RAR, D-20 bzip2 라이선스, D-21 CLIP |
+| 2c | milestones.md 재작성(inventory 전 항목 추적) | 직접 | done | inventory 91항목 전부 추적(check_inventory.py) |
+| 3 | 설계 검증(architect + security-reviewer) | opus + sonnet | done | 반영: architecture.md 설계 계약, threat-model.md(S1~S10), SKILL 상한, D-29 |
+| 4a | M1a 코어 구현 | tdd-guide(sonnet) | done | 코어 테스트 99개, verify --windows 통과. D-30·D-31(사용자 검토: deny 예외 3개 크레이트)·D-32. 코어 디코드 24MP≈195~250ms, 100MP≈500~650ms(P1 전체는 M1b) | spec: _workspace/gan/M1/spec.md |
+| 4b | M1b UI·제어 채널·벤치 | tdd-guide(sonnet) | done | UI 테스트 기본 50·control 87. P1 24MP 212ms/p95 258, 100MP 928ms, P2 118ms, RSS 빈창 106MiB(캡처 렌더 기준, 창 미제시 한계). D-33 | |
+| 4c | M1 평가·리뷰 | sonnet | done | 평가 2회차 PASS 8.63, 리뷰 지적(HIGH 1·MED 6) 3회차에서 반영, verify 통과(직접 확인). M1 상태 awaiting-device(창 제시·제목·초점 링·대화상자·실화면 벤치는 실기기) |
+| 5a | M2a 코어(목록·정렬·캐시·프리페치·삭제 모델) | tdd-guide(sonnet) | done | 코어 테스트 230, verify --windows 통과, P5 22.2ms(1만 개, 목표 300). D-37(trash 5.4.0 소유자 변경·어제 릴리스 → Cargo.lock 고정). 벤치 픽스처 target/bench-fixtures/list-200000(빈 파일 20만 개)은 삭제 확인 훅에 막혀 남음, 사용자가 지워도 됨 | spec: _workspace/gan/M2/spec.md |
+| 5b | M2b UI(전체 화면·삭제 대화·드롭·bench-flip) | tdd-guide(sonnet) | done | 재개 후 완료. 코어 233·UI 108(control 136). P3 15.7/16.5ms(vsync 양자화), P4 133ms, P5 16~22ms. 스크린샷 _workspace/gan/M2/shots/. 실기기 M2B-01~15 |
+| 5c | M2 평가·리뷰 | sonnet | done | 평가 1회차 PASS 7.58(성능 5.5: P6 24MP RSS 미달). 보안 리뷰 CRITICAL/HIGH 없음·MED 3. 수정 2회차 반영(fixlist-002.md), verify 통과(직접 확인). **P6 24MP 미달은 D-39로 사용자 판단**(RSS 1.8~1.9GiB vs 목표 1324; 앱 예산 합계는 상한 안, macOS 할당자 보유분 의심). M2 상태 awaiting-device |
+| 6a | M3 1차(애니메이션·TileGrid·설정·도움말) | tdd-guide(sonnet) | done | 코어 332·UI ~150, verify --windows 통과. D-40(Full 한 장 상한 S2 예외, 사용자 판단)·D-41. 알려진 결함: APNG "배경 처분 직후 이전 처분"(image 0.25.10, #[ignore] 테스트), 108MP 초과는 Full 상한 밖. 도움말 스크린샷 못 찍음(원격 불가 명령) |
+| 6b | M3 2차(패키징·보기 옵션·성능 재측정·접근성) | tdd-guide(sonnet) | done | #D2 컨트롤 바 자동 숨김은 M15로 이월. 바이너리 19,100,912 B(arm64). D-42·D-43 |
+| 6c | M3 평가·리뷰 | sonnet | done | 평가 1회차 PASS 7.28, rust-reviewer HIGH 2(설정) → 수정 2회차(fixlist-002) 반영, verify --windows 통과(직접 확인). 수정 뒤 재평가는 하지 않음. M3 상태 awaiting-device |
+| 7 | 앱 아이콘(Codex) | 직접 | done | assets/icon-1024.png, .icns/.ico/창 아이콘, exe 아이콘 연결(컴파일 확인), docs/assets.md |
+| 8 | 보고서·체크리스트 | 직접 | done | docs/review/tailview-review-20261119.html, device-checklist 갱신 |
+
+## 메모

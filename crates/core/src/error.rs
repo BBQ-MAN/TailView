@@ -1,0 +1,120 @@
+//! 오류 타입. 화면에는 `ErrorKind`만 문구로 나가고 `detail`(라이브러리 원문)은 "자세히"에만 쓴다.
+
+use crate::i18n::{Lang, MsgKey, text, tr};
+
+/// 실패 종류. 화면 문구는 `msg_key`가 정한다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    NotFound,
+    PermissionDenied,
+    /// FIFO·소켓·장치·디렉터리 등 일반 파일이 아님.
+    NotRegularFile,
+    FileTooLarge,
+    /// UNC·장치 경로 등 기본 거부 경로.
+    BadPath,
+    UnsupportedFormat,
+    /// 손상·잘림·헤더 불일치.
+    Corrupt,
+    /// 한 변·픽셀 수 상한 초과.
+    TooLarge,
+    OutOfMemory,
+    Timeout,
+    Cancelled,
+    /// 멈춘 워커가 너무 많아 디코드를 거부함.
+    Busy,
+    /// 라이브러리 패닉 등 예상 밖 실패.
+    Internal,
+    Io,
+}
+
+impl ErrorKind {
+    /// 이 종류의 화면 문구 키.
+    pub fn msg_key(self) -> MsgKey {
+        match self {
+            Self::NotFound => MsgKey::ReasonNotFound,
+            Self::PermissionDenied => MsgKey::ReasonPermission,
+            Self::NotRegularFile => MsgKey::ReasonNotRegular,
+            Self::FileTooLarge => MsgKey::ReasonFileTooLarge,
+            Self::BadPath => MsgKey::ReasonBadPath,
+            Self::UnsupportedFormat => MsgKey::ReasonUnsupported,
+            Self::Corrupt => MsgKey::ReasonCorrupt,
+            Self::TooLarge => MsgKey::ReasonTooLarge,
+            Self::OutOfMemory => MsgKey::ReasonOutOfMemory,
+            Self::Timeout => MsgKey::ReasonTimeout,
+            Self::Cancelled => MsgKey::ReasonCancelled,
+            Self::Busy => MsgKey::ReasonBusy,
+            Self::Internal => MsgKey::ReasonInternal,
+            Self::Io => MsgKey::ReasonIo,
+        }
+    }
+}
+
+/// 코어의 모든 실패. `detail`에 파일 전체 경로를 넣지 않는다(S10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewerError {
+    pub kind: ErrorKind,
+    pub detail: String,
+}
+
+impl ViewerError {
+    /// 종류와 자세한 원문으로 만든다.
+    pub fn new(kind: ErrorKind, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            detail: detail.into(),
+        }
+    }
+
+    /// 화면용 한 줄: "열 수 없음: <이유>".
+    pub fn message(&self, lang: Lang) -> String {
+        tr(
+            lang,
+            MsgKey::OpenFailed,
+            &[("reason", text(lang, self.kind.msg_key()))],
+        )
+    }
+}
+
+impl std::fmt::Display for ViewerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.detail)
+    }
+}
+
+impl std::error::Error for ViewerError {}
+
+impl From<std::io::Error> for ViewerError {
+    fn from(e: std::io::Error) -> Self {
+        use std::io::ErrorKind as K;
+        let kind = match e.kind() {
+            K::NotFound => ErrorKind::NotFound,
+            K::PermissionDenied => ErrorKind::PermissionDenied,
+            K::OutOfMemory => ErrorKind::OutOfMemory,
+            _ => ErrorKind::Io,
+        };
+        // 원문에 경로가 섞일 수 있어 종류만 남긴다.
+        Self::new(kind, format!("{:?}", e.kind()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_is_open_failed_with_reason_in_both_languages() {
+        let e = ViewerError::new(ErrorKind::OutOfMemory, "raw library text");
+        assert_eq!(e.message(Lang::Ko), "열 수 없음: 메모리 부족");
+        assert!(e.message(Lang::En).starts_with("Cannot open: "));
+        assert!(!e.message(Lang::Ko).contains("raw library text"));
+    }
+
+    #[test]
+    fn io_errors_map_to_kinds_without_leaking_paths() {
+        let nf = std::fs::File::open("/definitely/not/here/secret-name.png").unwrap_err();
+        let e = ViewerError::from(nf);
+        assert_eq!(e.kind, ErrorKind::NotFound);
+        assert!(!e.detail.contains("secret-name"));
+    }
+}

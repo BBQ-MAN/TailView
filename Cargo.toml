@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+# 앱 코드 라이선스는 결정 대기(docs/decisions.md D-07). 정해질 때까지 배포하지 않는다.
+publish = false
+
+[workspace.dependencies]
+tailview-core = { path = "crates/core" }
+# 기본 기능 = wgpu 렌더러(glow 없음), accesskit, default_fonts, system_fonts.
+eframe = "0.37"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+fast_image_resize = "6"
+# M1b(D-32): 파일 대화상자(UI 전용), 제어 채널(`control` 기능, UI 전용).
+rfd = "0.18"
+serde_json = "1"
+getrandom = "0.4"
+# S3 FIFO TOCTOU(M1 2회차): `O_NONBLOCK` 상수 전용, core가 Unix에서만 쓴다.
+libc = "0.2"
+# M2: 표시 이름 NFC 정규화(macOS NFD 파일 이름). tech-candidates 6절 판정.
+unicode-normalization = "0.1.26"
+# M2b: 휴지통(UI 전용). 5.4.0 정확히 고정, 올릴 때마다 변경점을 본다(tech-candidates 6절).
+trash = "=5.4.0"
+# M3 패키징: Windows exe 아이콘 연결(UI 크레이트 build.rs, Windows 호스트 빌드에서만). tech-candidates 6절.
+winresource = { version = "=0.1.34", default-features = false }
+
+# "Never crash": 비테스트 코드에서 unwrap/expect/panic/인덱싱 금지(테스트는 clippy.toml에서 허용).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+dbg_macro = "deny"
+
+# 디버그 빌드에서도 디코더가 쓸 만한 속도로 돈다.
+[profile.dev.package."*"]
+opt-level = 2
+
+# S5: 패닉은 catch_unwind로 그 파일만 실패시켜야 하므로 어떤 프로파일에도 abort를 쓰지 않는다(verify.sh의 policy가 검사).
+[profile.release]
+panic = "unwind"

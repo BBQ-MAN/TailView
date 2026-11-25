@@ -1,0 +1,1100 @@
+//! 명령 표·키 배치. 단축키·메뉴·제어 채널이 모두 이 표의 id로 같은 명령을 부른다.
+
+use crate::collection::{Entry, SortKey};
+use crate::i18n::MsgKey;
+use crate::view::{Anchor, Vec2, ViewMode, Viewer};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// 바뀌지 않는 명령 id(예: `view.zoom_in`). 설정·단축키·제어 채널이 쓴다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CommandId(&'static str);
+
+impl CommandId {
+    /// id 문자열.
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+/// 실행할 명령(인자 포함).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// 경로로 열기(폴더면 첫 이미지는 UI가 `find_first_image`로 고른다).
+    Open(PathBuf),
+    OpenDialog,
+    Close,
+    Quit,
+    Fit,
+    Actual,
+    FitWidth,
+    FitHeight,
+    ZoomIn,
+    ZoomOut,
+    /// 마우스 위치(뷰포트 왼쪽 위 기준 점) 기준 배율 곱하기.
+    ZoomAt {
+        factor: f32,
+        cursor: Vec2,
+    },
+    Pan {
+        delta: Vec2,
+    },
+    /// 방향키 이동: 보는 쪽이 위·아래·왼쪽·오른쪽으로 한 걸음(그림은 반대로 밀린다).
+    PanUp,
+    PanDown,
+    PanLeft,
+    PanRight,
+    /// 오류 배너를 닫는다.
+    DismissError,
+    RotateCw,
+    RotateCcw,
+    FlipH,
+    FlipV,
+    ResetView,
+    /// 폴더 안 이동. 끝에서 멈추고 순환하지 않는다.
+    Next,
+    Prev,
+    First,
+    Last,
+    /// 10장 단위(끝·처음에서 멈춤).
+    NextTen,
+    PrevTen,
+    SortBy(SortKey),
+    ToggleSortOrder,
+    ToggleSubfolders,
+    /// 놓은 파일들(UI가 `entries_from_paths`로 만든다). `append`는 Shift+놓기.
+    Drop {
+        entries: Vec<Entry>,
+        append: bool,
+    },
+    /// 휴지통 삭제: 먼저 확인을 띄운다.
+    Delete,
+    DeleteConfirm,
+    DeleteCancel,
+    ToggleFullscreen,
+    ExitFullscreen,
+    Reveal,
+    NewWindow,
+    /// 애니메이션: 재생·일시정지, 프레임 이동(재생은 멈춘다). 원격 불가.
+    AnimToggle,
+    AnimNext,
+    AnimPrev,
+    AnimFirst,
+    AnimLast,
+    /// 도움말 화면을 열고 닫는다. 열려 있는 동안은 닫기·끝내기만 받는다.
+    HelpToggle,
+    HelpClose,
+    /// 보기 옵션(M3 2차, 모두 원격 불가): #C2 늘리기, #C3 단계·미세 확대, #C4 중앙 기준, #C7 위치·페이지 이동,
+    /// #C8 휠 속도, #D2 테두리, #D3 창 맞추기, #D4 줌 컨트롤·스크롤바, #D5 제목 정보, #D6 다크 모드·배경·격자.
+    ToggleStretch,
+    ZoomInStep,
+    ZoomOutStep,
+    ZoomInFine,
+    ZoomOutFine,
+    ToggleCenterLarge,
+    MoveTo(Anchor),
+    PageDown,
+    PageUp,
+    WheelFaster,
+    WheelSlower,
+    ToggleBorderless,
+    FitWindow,
+    ToggleZoomControls,
+    ToggleScrollbars,
+    ToggleTitleInfo,
+    ToggleDark,
+    CycleBackground,
+    ToggleChecker,
+}
+
+impl Command {
+    /// 이 명령의 표 id.
+    pub fn id(&self) -> CommandId {
+        CommandId(match self {
+            Self::Open(_) => "file.open",
+            Self::OpenDialog => "file.open_dialog",
+            Self::Close => "file.close",
+            Self::Quit => "app.quit",
+            Self::Fit => "view.fit",
+            Self::Actual => "view.actual",
+            Self::FitWidth => "view.fit_width",
+            Self::FitHeight => "view.fit_height",
+            Self::ZoomIn => "view.zoom_in",
+            Self::ZoomOut => "view.zoom_out",
+            Self::ZoomAt { .. } => "view.zoom_at",
+            Self::Pan { .. } => "view.pan",
+            Self::PanUp => "view.pan_up",
+            Self::PanDown => "view.pan_down",
+            Self::PanLeft => "view.pan_left",
+            Self::PanRight => "view.pan_right",
+            Self::DismissError => "ui.dismiss_error",
+            Self::RotateCw => "view.rotate_cw",
+            Self::RotateCcw => "view.rotate_ccw",
+            Self::FlipH => "view.flip_h",
+            Self::FlipV => "view.flip_v",
+            Self::ResetView => "view.reset_view",
+            Self::Next => "nav.next",
+            Self::Prev => "nav.prev",
+            Self::First => "nav.first",
+            Self::Last => "nav.last",
+            Self::NextTen => "nav.next10",
+            Self::PrevTen => "nav.prev10",
+            Self::SortBy(SortKey::Name) => "list.sort_name",
+            Self::SortBy(SortKey::Date) => "list.sort_date",
+            Self::SortBy(SortKey::Size) => "list.sort_size",
+            Self::ToggleSortOrder => "list.sort_reverse",
+            Self::ToggleSubfolders => "list.subfolders",
+            Self::Drop { .. } => "file.drop",
+            Self::Delete => "file.delete",
+            Self::DeleteConfirm => "file.delete_confirm",
+            Self::DeleteCancel => "file.delete_cancel",
+            Self::ToggleFullscreen => "window.fullscreen",
+            Self::ExitFullscreen => "window.fullscreen_exit",
+            Self::Reveal => "file.reveal",
+            Self::NewWindow => "file.new_window",
+            Self::AnimToggle => "anim.toggle",
+            Self::AnimNext => "anim.next",
+            Self::AnimPrev => "anim.prev",
+            Self::AnimFirst => "anim.first",
+            Self::AnimLast => "anim.last",
+            Self::HelpToggle => "ui.help",
+            Self::HelpClose => "ui.help_close",
+            Self::ToggleStretch => "view.stretch",
+            Self::ZoomInStep => "view.zoom_in_step",
+            Self::ZoomOutStep => "view.zoom_out_step",
+            Self::ZoomInFine => "view.zoom_in_fine",
+            Self::ZoomOutFine => "view.zoom_out_fine",
+            Self::ToggleCenterLarge => "view.center_large",
+            Self::MoveTo(a) => match a {
+                Anchor::TopLeft => "view.move_top_left",
+                Anchor::Top => "view.move_top",
+                Anchor::TopRight => "view.move_top_right",
+                Anchor::Left => "view.move_left",
+                Anchor::Center => "view.move_center",
+                Anchor::Right => "view.move_right",
+                Anchor::BottomLeft => "view.move_bottom_left",
+                Anchor::Bottom => "view.move_bottom",
+                Anchor::BottomRight => "view.move_bottom_right",
+            },
+            Self::PageDown => "view.page_down",
+            Self::PageUp => "view.page_up",
+            Self::WheelFaster => "ui.wheel_faster",
+            Self::WheelSlower => "ui.wheel_slower",
+            Self::ToggleBorderless => "window.borderless",
+            Self::FitWindow => "window.fit_to_image",
+            Self::ToggleZoomControls => "ui.zoom_controls",
+            Self::ToggleScrollbars => "ui.scrollbars",
+            Self::ToggleTitleInfo => "ui.title_info",
+            Self::ToggleDark => "ui.dark_mode",
+            Self::CycleBackground => "ui.background",
+            Self::ToggleChecker => "ui.checker",
+        })
+    }
+}
+
+/// UI·OS가 처리할 일.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// 파일 열기 대화상자를 띄운다.
+    ShowOpenDialog,
+    /// 앱을 끝낸다.
+    Quit,
+    /// 디코드 요구가 바뀌었다(`Viewer::demand`를 서비스에 다시 넘긴다).
+    DemandChanged,
+    /// 폴더를 뒤에서 스캔해(`FolderCollection::scan`, 취소 가능) 끝나면 `Viewer::on_scan`에 넘긴다.
+    ScanFolder { dir: PathBuf, recursive: bool },
+    /// 전체 화면을 켜거나 끈다(커서 숨김 적용은 UI, 타이머는 `Viewer::update_cursor`).
+    SetFullscreen(bool),
+    /// 파일 관리자에서 이 파일의 위치를 보여 준다.
+    Reveal(PathBuf),
+    /// 새 프로세스로 `current_exe` + 이 인자로 새 창을 연다(셸 금지).
+    NewWindow(Vec<OsString>),
+    /// 창 안쪽 크기를 바꾼다(논리 픽셀). 화면보다 크지 않게 줄이는 것은 UI.
+    ResizeWindow { width: u32, height: u32 },
+    /// 창 테두리·제목줄을 켜거나 끈다.
+    SetDecorations(bool),
+}
+
+/// 키.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    /// 소문자 글자·숫자·기호(Shift는 `Mods`로).
+    Char(char),
+    Escape,
+    Enter,
+    Space,
+    Backspace,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Delete,
+    /// 기능키 F1~F12.
+    F(u8),
+}
+
+/// 보조키. `primary`는 Windows의 Ctrl, macOS의 Cmd.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Mods {
+    pub primary: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// 키 조합. UI가 egui 키를 이 타입으로 바꿔 넣는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    pub key: Key,
+    pub mods: Mods,
+}
+
+const fn chord(c: char, primary: bool, shift: bool) -> KeyChord {
+    KeyChord {
+        key: Key::Char(c),
+        mods: Mods {
+            primary,
+            shift,
+            alt: false,
+        },
+    }
+}
+
+/// 명령 표의 한 행.
+pub struct CommandDef {
+    pub id: CommandId,
+    pub label: MsgKey,
+    /// 기본 단축키.
+    pub keys: &'static [KeyChord],
+    /// 적용 모드.
+    pub modes: &'static [ViewMode],
+    pub enabled: fn(&Viewer) -> bool,
+    /// 제어 채널에서 실행해도 되는가(허용 목록).
+    pub remote_allowed: bool,
+    /// 인자 없는 기본 호출.
+    pub build: fn() -> Command,
+}
+
+fn always(_: &Viewer) -> bool {
+    true
+}
+fn has_image(v: &Viewer) -> bool {
+    v.image().is_some()
+}
+fn has_source(v: &Viewer) -> bool {
+    v.source().is_some()
+}
+fn can_dismiss(v: &Viewer) -> bool {
+    // 삭제 확인이 떠 있으면 Esc는 확인 취소의 몫이다.
+    (v.error().is_some() || v.notice().is_some()) && v.pending_delete().is_none()
+}
+fn has_next(v: &Viewer) -> bool {
+    v.has_next()
+}
+fn has_prev(v: &Viewer) -> bool {
+    v.has_prev()
+}
+// 방향키 규칙: 이미지가 창보다 크게 보일 때만 그 방향으로 패닝, 아니면 같은 키가 이전·다음이다.
+fn pan_x(v: &Viewer) -> bool {
+    v.pannable_x()
+}
+fn pan_y(v: &Viewer) -> bool {
+    v.pannable_y()
+}
+fn can_delete(v: &Viewer) -> bool {
+    v.can_delete()
+}
+fn delete_pending(v: &Viewer) -> bool {
+    v.pending_delete().is_some()
+}
+fn in_fullscreen(v: &Viewer) -> bool {
+    v.fullscreen().is_active() && v.pending_delete().is_none()
+}
+fn has_file(v: &Viewer) -> bool {
+    matches!(v.source(), Some(crate::source::SourceId::File { .. }))
+}
+fn has_folder(v: &Viewer) -> bool {
+    v.has_folder()
+}
+fn has_animation(v: &Viewer) -> bool {
+    v.has_animation()
+}
+fn help_is_open(v: &Viewer) -> bool {
+    v.help_open()
+}
+fn can_page_down(v: &Viewer) -> bool {
+    v.can_scroll_down()
+}
+fn can_page_up(v: &Viewer) -> bool {
+    v.can_scroll_up()
+}
+
+const fn with(key: Key, primary: bool, shift: bool, alt: bool) -> KeyChord {
+    KeyChord {
+        key,
+        mods: Mods {
+            primary,
+            shift,
+            alt,
+        },
+    }
+}
+
+const fn plain(key: Key) -> KeyChord {
+    KeyChord {
+        key,
+        mods: Mods {
+            primary: false,
+            shift: false,
+            alt: false,
+        },
+    }
+}
+
+const SINGLE: &[ViewMode] = &[ViewMode::Single];
+
+macro_rules! row {
+    ($id:literal, $label:ident, $keys:expr, $enabled:ident, $remote:expr, $build:expr) => {
+        CommandDef {
+            id: CommandId($id),
+            label: MsgKey::$label,
+            keys: $keys,
+            modes: SINGLE,
+            enabled: $enabled,
+            remote_allowed: $remote,
+            build: || $build,
+        }
+    };
+}
+
+/// 모든 명령. 메뉴·도움말·단축키 표는 여기서 만든다.
+pub static COMMANDS: &[CommandDef] = &[
+    // 도움말은 맨 앞: 열려 있으면 Esc가 다른 Esc 명령(오류 닫기·전체 화면 끝내기)보다 먼저 이 창을 닫는다.
+    row!(
+        "ui.help_close",
+        CmdHelpClose,
+        &[plain(Key::Escape)],
+        help_is_open,
+        false,
+        Command::HelpClose
+    ),
+    row!(
+        "ui.help",
+        CmdHelp,
+        &[plain(Key::F(1)), chord('?', false, false)],
+        always,
+        false,
+        Command::HelpToggle
+    ),
+    row!(
+        "file.open",
+        CmdOpenPath,
+        &[],
+        always,
+        true,
+        Command::Open(PathBuf::new())
+    ),
+    row!(
+        "file.open_dialog",
+        CmdOpenDialog,
+        &[chord('o', true, false)],
+        always,
+        false,
+        Command::OpenDialog
+    ),
+    row!(
+        "file.close",
+        CmdClose,
+        &[chord('w', true, false)],
+        has_source,
+        false,
+        Command::Close
+    ),
+    row!(
+        "app.quit",
+        CmdQuit,
+        &[chord('q', true, false)],
+        always,
+        false,
+        Command::Quit
+    ),
+    row!(
+        "view.fit",
+        CmdFit,
+        &[chord('0', true, false)],
+        has_image,
+        true,
+        Command::Fit
+    ),
+    row!(
+        "view.actual",
+        CmdActual,
+        &[chord('1', true, false)],
+        has_image,
+        true,
+        Command::Actual
+    ),
+    row!(
+        "view.fit_width",
+        CmdFitWidth,
+        &[chord('2', true, false)],
+        has_image,
+        true,
+        Command::FitWidth
+    ),
+    row!(
+        "view.fit_height",
+        CmdFitHeight,
+        &[chord('3', true, false)],
+        has_image,
+        true,
+        Command::FitHeight
+    ),
+    row!(
+        "view.zoom_in",
+        CmdZoomIn,
+        &[chord('+', false, false), chord('=', true, false)],
+        has_image,
+        true,
+        Command::ZoomIn
+    ),
+    row!(
+        "view.zoom_out",
+        CmdZoomOut,
+        &[chord('-', false, false), chord('-', true, false)],
+        has_image,
+        true,
+        Command::ZoomOut
+    ),
+    row!(
+        "view.zoom_at",
+        CmdZoomAt,
+        &[],
+        has_image,
+        false,
+        Command::ZoomAt {
+            factor: 1.25,
+            cursor: Vec2::new(0.0, 0.0)
+        }
+    ),
+    row!(
+        "view.pan",
+        CmdPan,
+        &[],
+        has_image,
+        false,
+        Command::Pan {
+            delta: Vec2::new(16.0, 0.0)
+        }
+    ),
+    row!(
+        "view.pan_up",
+        CmdPanUp,
+        &[plain(Key::Up)],
+        pan_y,
+        false,
+        Command::PanUp
+    ),
+    row!(
+        "view.pan_down",
+        CmdPanDown,
+        &[plain(Key::Down)],
+        pan_y,
+        false,
+        Command::PanDown
+    ),
+    row!(
+        "view.pan_left",
+        CmdPanLeft,
+        &[plain(Key::Left)],
+        pan_x,
+        false,
+        Command::PanLeft
+    ),
+    row!(
+        "view.pan_right",
+        CmdPanRight,
+        &[plain(Key::Right)],
+        pan_x,
+        false,
+        Command::PanRight
+    ),
+    row!(
+        "ui.dismiss_error",
+        CmdDismissError,
+        &[plain(Key::Escape)],
+        can_dismiss,
+        false,
+        Command::DismissError
+    ),
+    row!(
+        "view.rotate_cw",
+        CmdRotateCw,
+        &[chord('r', false, false)],
+        has_image,
+        true,
+        Command::RotateCw
+    ),
+    row!(
+        "view.rotate_ccw",
+        CmdRotateCcw,
+        &[chord('r', false, true)],
+        has_image,
+        true,
+        Command::RotateCcw
+    ),
+    row!(
+        "view.flip_h",
+        CmdFlipH,
+        &[chord('h', false, false)],
+        has_image,
+        true,
+        Command::FlipH
+    ),
+    row!(
+        "view.flip_v",
+        CmdFlipV,
+        &[chord('v', false, false)],
+        has_image,
+        true,
+        Command::FlipV
+    ),
+    row!(
+        "view.reset_view",
+        CmdResetView,
+        &[KeyChord {
+            key: Key::Backspace,
+            mods: Mods {
+                primary: true,
+                shift: false,
+                alt: false
+            }
+        }],
+        has_image,
+        true,
+        Command::ResetView
+    ),
+    row!(
+        "anim.toggle",
+        CmdAnimToggle,
+        &[plain(Key::Space)],
+        has_animation,
+        false,
+        Command::AnimToggle
+    ),
+    row!(
+        "view.page_down",
+        CmdPageDown,
+        &[plain(Key::Space)],
+        can_page_down,
+        false,
+        Command::PageDown
+    ),
+    row!(
+        "view.page_up",
+        CmdPageUp,
+        &[with(Key::Space, false, true, false)],
+        can_page_up,
+        false,
+        Command::PageUp
+    ),
+    row!(
+        "view.stretch",
+        CmdStretch,
+        &[chord('e', false, false)],
+        always,
+        false,
+        Command::ToggleStretch
+    ),
+    row!(
+        "view.zoom_in_step",
+        CmdZoomInStep,
+        &[
+            with(Key::Char('='), false, false, true),
+            with(Key::Char('+'), false, false, true)
+        ],
+        has_image,
+        false,
+        Command::ZoomInStep
+    ),
+    row!(
+        "view.zoom_out_step",
+        CmdZoomOutStep,
+        &[with(Key::Char('-'), false, false, true)],
+        has_image,
+        false,
+        Command::ZoomOutStep
+    ),
+    row!(
+        "view.zoom_in_fine",
+        CmdZoomInFine,
+        &[with(Key::Up, false, false, true)],
+        has_image,
+        false,
+        Command::ZoomInFine
+    ),
+    row!(
+        "view.zoom_out_fine",
+        CmdZoomOutFine,
+        &[with(Key::Down, false, false, true)],
+        has_image,
+        false,
+        Command::ZoomOutFine
+    ),
+    row!(
+        "view.center_large",
+        CmdCenterLarge,
+        &[chord('c', false, false)],
+        always,
+        false,
+        Command::ToggleCenterLarge
+    ),
+    row!(
+        "view.move_top_left",
+        CmdMoveTopLeft,
+        &[with(Key::Char('q'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::TopLeft)
+    ),
+    row!(
+        "view.move_top",
+        CmdMoveTop,
+        &[with(Key::Char('w'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::Top)
+    ),
+    row!(
+        "view.move_top_right",
+        CmdMoveTopRight,
+        &[with(Key::Char('e'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::TopRight)
+    ),
+    row!(
+        "view.move_left",
+        CmdMoveLeft,
+        &[with(Key::Char('a'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::Left)
+    ),
+    row!(
+        "view.move_center",
+        CmdMoveCenter,
+        &[with(Key::Char('s'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::Center)
+    ),
+    row!(
+        "view.move_right",
+        CmdMoveRight,
+        &[with(Key::Char('d'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::Right)
+    ),
+    row!(
+        "view.move_bottom_left",
+        CmdMoveBottomLeft,
+        &[with(Key::Char('z'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::BottomLeft)
+    ),
+    row!(
+        "view.move_bottom",
+        CmdMoveBottom,
+        &[with(Key::Char('x'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::Bottom)
+    ),
+    row!(
+        "view.move_bottom_right",
+        CmdMoveBottomRight,
+        &[with(Key::Char('c'), false, false, true)],
+        has_image,
+        false,
+        Command::MoveTo(Anchor::BottomRight)
+    ),
+    row!(
+        "ui.wheel_faster",
+        CmdWheelFaster,
+        &[with(Key::Char('.'), false, false, true)],
+        always,
+        false,
+        Command::WheelFaster
+    ),
+    row!(
+        "ui.wheel_slower",
+        CmdWheelSlower,
+        &[with(Key::Char(','), false, false, true)],
+        always,
+        false,
+        Command::WheelSlower
+    ),
+    row!(
+        "window.borderless",
+        CmdBorderless,
+        &[chord('b', true, false)],
+        always,
+        false,
+        Command::ToggleBorderless
+    ),
+    row!(
+        "window.fit_to_image",
+        CmdFitWindow,
+        &[chord('w', false, false)],
+        has_image,
+        false,
+        Command::FitWindow
+    ),
+    row!(
+        "ui.zoom_controls",
+        CmdZoomControls,
+        &[chord('z', false, false)],
+        always,
+        false,
+        Command::ToggleZoomControls
+    ),
+    row!(
+        "ui.scrollbars",
+        CmdScrollbars,
+        &[with(Key::Char('b'), false, false, true)],
+        always,
+        false,
+        Command::ToggleScrollbars
+    ),
+    row!(
+        "ui.title_info",
+        CmdTitleInfo,
+        &[chord('i', false, false)],
+        always,
+        false,
+        Command::ToggleTitleInfo
+    ),
+    row!(
+        "ui.dark_mode",
+        CmdDarkMode,
+        &[chord('d', false, false)],
+        always,
+        false,
+        Command::ToggleDark
+    ),
+    row!(
+        "ui.background",
+        CmdBackground,
+        &[chord('b', false, false)],
+        always,
+        false,
+        Command::CycleBackground
+    ),
+    row!(
+        "ui.checker",
+        CmdChecker,
+        &[chord('g', false, false)],
+        always,
+        false,
+        Command::ToggleChecker
+    ),
+    row!(
+        "nav.next",
+        CmdNext,
+        &[plain(Key::Right), plain(Key::PageDown), plain(Key::Space)],
+        has_next,
+        true,
+        Command::Next
+    ),
+    row!(
+        "nav.prev",
+        CmdPrev,
+        &[
+            plain(Key::Left),
+            plain(Key::PageUp),
+            with(Key::Space, false, true, false)
+        ],
+        has_prev,
+        true,
+        Command::Prev
+    ),
+    row!(
+        "nav.first",
+        CmdFirst,
+        &[plain(Key::Home)],
+        has_prev,
+        true,
+        Command::First
+    ),
+    row!(
+        "nav.last",
+        CmdLast,
+        &[plain(Key::End)],
+        has_next,
+        true,
+        Command::Last
+    ),
+    row!(
+        "nav.next10",
+        CmdNextTen,
+        &[
+            with(Key::Right, false, true, false),
+            with(Key::PageDown, false, true, false)
+        ],
+        has_next,
+        true,
+        Command::NextTen
+    ),
+    row!(
+        "nav.prev10",
+        CmdPrevTen,
+        &[
+            with(Key::Left, false, true, false),
+            with(Key::PageUp, false, true, false)
+        ],
+        has_prev,
+        true,
+        Command::PrevTen
+    ),
+    row!(
+        "list.sort_name",
+        CmdSortName,
+        &[with(Key::Char('1'), false, false, true)],
+        always,
+        false,
+        Command::SortBy(SortKey::Name)
+    ),
+    row!(
+        "list.sort_date",
+        CmdSortDate,
+        &[with(Key::Char('2'), false, false, true)],
+        always,
+        false,
+        Command::SortBy(SortKey::Date)
+    ),
+    row!(
+        "list.sort_size",
+        CmdSortSize,
+        &[with(Key::Char('3'), false, false, true)],
+        always,
+        false,
+        Command::SortBy(SortKey::Size)
+    ),
+    row!(
+        "list.sort_reverse",
+        CmdSortReverse,
+        &[with(Key::Char('0'), false, false, true)],
+        always,
+        false,
+        Command::ToggleSortOrder
+    ),
+    row!(
+        "list.subfolders",
+        CmdSubfolders,
+        &[chord('s', false, false)],
+        has_folder,
+        false,
+        Command::ToggleSubfolders
+    ),
+    row!(
+        "file.drop",
+        CmdDrop,
+        &[],
+        always,
+        false,
+        Command::Drop {
+            entries: Vec::new(),
+            append: false
+        }
+    ),
+    row!(
+        "file.delete",
+        CmdDelete,
+        &[plain(Key::Delete), plain(Key::Backspace)],
+        can_delete,
+        false,
+        Command::Delete
+    ),
+    row!(
+        "file.delete_confirm",
+        CmdDeleteConfirm,
+        &[plain(Key::Enter)],
+        delete_pending,
+        false,
+        Command::DeleteConfirm
+    ),
+    row!(
+        "file.delete_cancel",
+        CmdDeleteCancel,
+        &[plain(Key::Escape)],
+        delete_pending,
+        false,
+        Command::DeleteCancel
+    ),
+    row!(
+        "window.fullscreen",
+        CmdFullscreen,
+        &[plain(Key::F(11)), chord('f', false, false)],
+        always,
+        false,
+        Command::ToggleFullscreen
+    ),
+    row!(
+        "window.fullscreen_exit",
+        CmdFullscreenExit,
+        &[plain(Key::Escape)],
+        in_fullscreen,
+        false,
+        Command::ExitFullscreen
+    ),
+    row!(
+        "file.reveal",
+        CmdReveal,
+        &[chord('r', true, true)],
+        has_file,
+        false,
+        Command::Reveal
+    ),
+    row!(
+        "file.new_window",
+        CmdNewWindow,
+        &[chord('n', true, false)],
+        has_file,
+        false,
+        Command::NewWindow
+    ),
+    row!(
+        "anim.next",
+        CmdAnimNext,
+        &[chord('.', false, false)],
+        has_animation,
+        false,
+        Command::AnimNext
+    ),
+    row!(
+        "anim.prev",
+        CmdAnimPrev,
+        &[chord(',', false, false)],
+        has_animation,
+        false,
+        Command::AnimPrev
+    ),
+    row!(
+        "anim.first",
+        CmdAnimFirst,
+        &[chord('[', false, false)],
+        has_animation,
+        false,
+        Command::AnimFirst
+    ),
+    row!(
+        "anim.last",
+        CmdAnimLast,
+        &[chord(']', false, false)],
+        has_animation,
+        false,
+        Command::AnimLast
+    ),
+];
+
+/// id로 표의 행을 찾는다.
+pub fn find_command(id: &str) -> Option<&'static CommandDef> {
+    COMMANDS.iter().find(|d| d.id.as_str() == id)
+}
+
+/// 제어 채널 요청을 거부하는 이유.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteError {
+    Unknown,
+    NotAllowed,
+    MissingArg,
+}
+
+/// 제어 채널이 id로 명령을 만든다. 허용 목록 밖이면 거부한다. `file.open`만 경로 인자가 필요하다.
+pub fn remote_command(id: &str, arg: Option<&str>) -> Result<Command, RemoteError> {
+    let def = find_command(id).ok_or(RemoteError::Unknown)?;
+    if !def.remote_allowed {
+        return Err(RemoteError::NotAllowed);
+    }
+    match (def.id.as_str(), arg) {
+        ("file.open", Some(p)) if !p.is_empty() => Ok(Command::Open(PathBuf::from(p))),
+        ("file.open", _) => Err(RemoteError::MissingArg),
+        _ => Ok((def.build)()),
+    }
+}
+
+/// 키 배치 오류.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeymapError {
+    /// 같은 모드에서 같은 키가 두 명령에 걸림.
+    Conflict,
+    UnknownCommand,
+}
+
+/// `(모드, 키 조합) → 명령` 데이터. 기본 배치에서는 한 키에 명령이 여럿일 수 있다(예: 방향키는 패닝과 이전·다음).
+/// 그때는 표 순서대로 `enabled`가 참인 첫 명령이 실행된다(`resolve`). 사용자 배치(`new`)는 충돌을 오류로 막는다.
+#[derive(Clone, Debug, Default)]
+pub struct Keymap {
+    map: HashMap<(ViewMode, KeyChord), Vec<CommandId>>,
+}
+
+impl Keymap {
+    /// 항목에서 만든다. 같은 모드 안 충돌과 모르는 id는 오류.
+    pub fn new(entries: Vec<(ViewMode, KeyChord, &str)>) -> Result<Self, KeymapError> {
+        let mut map = HashMap::new();
+        for (mode, chord, id) in entries {
+            let def = find_command(id).ok_or(KeymapError::UnknownCommand)?;
+            if map.insert((mode, chord), vec![def.id]).is_some() {
+                return Err(KeymapError::Conflict);
+            }
+        }
+        Ok(Self { map })
+    }
+
+    /// 명령 표의 기본 단축키(표 순서 유지).
+    pub fn default_keymap() -> Self {
+        let mut map: HashMap<(ViewMode, KeyChord), Vec<CommandId>> = HashMap::new();
+        for d in COMMANDS {
+            for &mode in d.modes {
+                for &k in d.keys {
+                    map.entry((mode, k)).or_default().push(d.id);
+                }
+            }
+        }
+        Self { map }
+    }
+
+    /// 키에 걸린 첫 명령(여럿이면 표 순서상 앞).
+    pub fn lookup(&self, mode: ViewMode, chord: KeyChord) -> Option<CommandId> {
+        self.map.get(&(mode, chord))?.first().copied()
+    }
+
+    /// 키에 걸린 명령 중 지금 `enabled`인 첫 것(방향키 충돌 규칙: 패닝이 가능할 때만 패닝, 아니면 이전·다음).
+    pub fn resolve(
+        &self,
+        mode: ViewMode,
+        chord: KeyChord,
+        viewer: &Viewer,
+    ) -> Option<&'static CommandDef> {
+        self.map
+            .get(&(mode, chord))?
+            .iter()
+            .filter_map(|id| COMMANDS.iter().find(|d| d.id == *id))
+            .find(|d| (d.enabled)(viewer))
+    }
+
+    /// 키에 걸린 모든 명령(도움말용).
+    pub fn bound(&self, mode: ViewMode, chord: KeyChord) -> &[CommandId] {
+        self.map.get(&(mode, chord)).map_or(&[], Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+mod tests;

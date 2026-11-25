@@ -1,0 +1,76 @@
+//! 이미지 뷰어 코어. UI 크레이트와 분리되어 egui·eframe·winit·wgpu·rfd에 의존하지 않는다
+//! (`verify.sh`의 계층 검사가 강제). 기능은 `docs/design/milestones.md` 순서로 채운다.
+
+pub mod animation;
+pub mod cache;
+pub mod cancel;
+pub mod collection;
+pub mod command;
+pub mod decode;
+pub mod delete;
+pub mod error;
+pub mod fullscreen;
+pub mod help;
+pub mod i18n;
+pub mod launch;
+pub mod limits;
+pub mod list;
+pub mod notice;
+pub mod orientation;
+pub mod pixels;
+pub mod service;
+pub mod settings;
+pub mod source;
+pub mod view;
+
+#[cfg(test)]
+mod testutil;
+
+pub use animation::{AnimFormat, AnimInfo, Loops, Playback};
+pub use cache::{CacheKey, ImageCache, Kind, MemoryBudget, Reservation, ReserveError};
+pub use cancel::CancelToken;
+pub use collection::{
+    Collection, Entry, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey,
+    ScanOptions, Sort, SortKey, entries_from_paths, is_image_path, sort_entries,
+};
+pub use command::{
+    COMMANDS, Command, CommandId, Effect, Key, KeyChord, Keymap, Mods, RemoteError, remote_command,
+};
+pub use decode::{DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Plan, decode, plan};
+pub use delete::{ConfirmDelete, DeleteTarget, FileIdentity, Trasher};
+pub use error::{ErrorKind, ViewerError};
+pub use fullscreen::{CURSOR_HIDE_AFTER, Fullscreen};
+pub use help::{HelpRow, format_chord, help_rows};
+pub use i18n::{Lang, MsgKey, text, tr};
+pub use launch::new_window_args;
+pub use limits::Limits;
+pub use list::FileList;
+pub use notice::Notice;
+pub use orientation::Orientation;
+pub use pixels::{
+    AnimationHandle, ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat, Transfer,
+};
+pub use service::{DecodeService, Demand, DemandItem, Outcome, Priority, ServiceConfig, Waker};
+pub use settings::{
+    Os, SETTINGS_VERSION, Settings, load_from as load_settings, load_session,
+    save_merged as save_settings_merged, save_to as save_settings, settings_dir, settings_dir_for,
+    settings_dir_override,
+};
+pub use source::{FileStamp, SourceId, SourceReader, find_first_image, is_rejected_path};
+pub use view::{
+    Anchor, AnimStatus, BACKGROUNDS, Placement, Rect, Vec2, ViewMode, ViewOptions, ViewState,
+    Viewer, Viewport, ZoomMode,
+};
+
+/// 앱 버전(Cargo 패키지 버전).
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_is_semver_like() {
+        assert_eq!(super::version().split('.').count(), 3);
+    }
+}

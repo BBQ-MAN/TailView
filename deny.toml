@@ -1,0 +1,46 @@
+# cargo-deny (threat-model S9, decisions D-28). 검사: `cargo deny check` (verify.sh의 deny 단계).
+# 라이선스 허용 목록은 의존성 그래프에 실제로 나오는 것만 둔다. 목록 밖 라이선스는 아래 exceptions에
+# 크레이트 단위로, 근거와 함께만 적는다(전역 허용 금지). exceptions 항목은 사용자 검토 대상(decisions D-31).
+
+[graph]
+all-features = true
+
+[advisories]
+# 회수(yanked)된 버전은 실패. 경고로 두면 못 본 채 쌓인다.
+yanked = "deny"
+# 취약점·unsound는 실패. unmaintained 4건은 eframe 0.37(UI 크레이트) 경유 전이 의존성이라 우리가 못 고친다.
+# eframe을 올릴 때 다시 확인한다.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained: eframe(egui) 경유 전이 의존성, 취약점 아님" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained: eframe(accesskit/arboard) 경유, Linux 전용 경로" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained: 위와 같음" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: 위와 같음" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
+exceptions = [
+    # 모두 eframe 경유(UI 크레이트). 코어 의존성 그래프에는 없다.
+    # egui 기본 글꼴 데이터(OFL/UFL). 배포 때 글꼴 라이선스 고지 필요.
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    # Windows 클립보드(arboard 경유)와 그 의존. Boost 라이선스는 허용형.
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+]
+
+[licenses.private]
+# publish = false인 우리 크레이트는 라이선스 필드가 없어도 된다(앱 라이선스는 D-07 결정 대기).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# 워크스페이스 안 path 의존성(버전 없음)은 허용. git 의존성은 sources에서 막는다.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

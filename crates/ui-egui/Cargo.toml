@@ -1,0 +1,37 @@
+[package]
+name = "tailview-ui"
+description = "egui/eframe(wgpu) 데스크톱 UI. 코어를 읽고 명령으로만 상태를 바꾼다."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tailview"
+path = "src/main.rs"
+
+[features]
+# 제어 채널·벤치 플래그(threat-model S1). 기본 꺼짐: 배포 빌드에는 코드도 의존성도 들어가지 않는다.
+control = ["dep:serde_json", "dep:getrandom", "dep:image"]
+
+[dependencies]
+tailview-core.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+# K1 휴지통(tech-candidates 6절 판정, D-37). UI 전용: 코어는 `Trasher` 트레잇만 안다.
+trash.workspace = true
+serde_json = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+# 스크린샷 PNG 인코딩(코어와 같은 기능 집합).
+image = { workspace = true, optional = true }
+
+# Windows 호스트에서 빌드할 때만 exe에 아이콘을 박는다(build.rs). 다른 호스트의 빌드 그래프에는 없다.
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# 시험이 PNG 등 입력 이미지를 코드로 만든다.
+image = { workspace = true }

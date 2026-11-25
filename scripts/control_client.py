@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""제어 채널 클라이언트(스크린샷 증거용).
+사용: control_client.py shot <포트> <토큰파일> <이미지> <출력.png>
+      control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
+
+앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
+`screenshot`(경로 없이 소켓으로 PNG를 받음)을 저장한다. 표준 라이브러리만 쓴다.
+"""
+import base64
+import json
+import os
+import socket
+import sys
+import time
+
+
+class Channel:
+    def __init__(self, port, token_file):
+        with open(token_file, encoding="ascii") as f:
+            token = f.read().strip()
+        self.sock = socket.create_connection(("127.0.0.1", int(port)), timeout=30)
+        self.reader = self.sock.makefile("rb")
+        self.sock.sendall(b"auth " + token.encode() + b"\n")
+        if not json.loads(self.reader.readline()).get("ok"):
+            sys.exit("인증 실패")
+
+    def call(self, obj):
+        self.sock.sendall(json.dumps(obj, ensure_ascii=False).encode() + b"\n")
+        reply = self.reader.readline()
+        if not reply:
+            sys.exit("연결이 닫힘")
+        return json.loads(reply)
+
+    def settle(self, total=None, timeout=30):
+        """디코드가 끝나고(총 `total`장 목록이 갖춰질 때까지) 기다린 뒤 state를 돌려준다."""
+        deadline = time.time() + timeout
+        while True:
+            st = self.call({"cmd": "state"})["state"]
+            listed = total is None or (st["position"] and st["position"][1] == total)
+            if not st["loading"] and (st["has_image"] or st["error"]) and listed:
+                return st
+            if time.time() > deadline:
+                sys.exit(f"시간 초과: {st}")
+            time.sleep(0.05)
+
+    def shot(self, out):
+        time.sleep(0.4)  # 새 이미지·상태 줄이 한 프레임 이상 그려지게 한다.
+        r = self.call({"cmd": "screenshot"})
+        if not r.get("ok"):
+            sys.exit(f"스크린샷 실패: {r}")
+        with open(out, "wb") as f:
+            f.write(base64.b64decode(r["png_base64"]))
+        return r
+
+
+def flow(port, token_file, folder, out_dir):
+    ch = Channel(port, token_file)
+    os.makedirs(out_dir, exist_ok=True)
+    log = []
+
+    def step(name, cmd, total=6):
+        if cmd is not None:
+            r = ch.call(cmd)
+            if not r.get("ok"):
+                sys.exit(f"{cmd} 거부: {r}")
+        st = ch.settle(total)
+        r = ch.shot(os.path.join(out_dir, name + ".png"))
+        log.append({"shot": name + ".png", "size": [r["width"], r["height"]], "state": st})
+        print(json.dumps(log[-1], ensure_ascii=False))
+
+    step("01-open-img2", {"cmd": "file.open", "arg": os.path.join(folder, "img2.png")})
+    step("02-next-img10", {"cmd": "nav.next"})
+    step("03-next-photo", {"cmd": "nav.next"})
+    step("04-last-korean-name", {"cmd": "nav.last"})
+    step("05-prev-korean-name", {"cmd": "nav.prev"})
+    step("06-first", {"cmd": "nav.first"})
+    step("07-next10-stops-at-end", {"cmd": "nav.next10"})
+    # 허용 목록 밖 명령은 원격에서 거부된다(삭제·전체 화면·정렬).
+    denied = {c: ch.call({"cmd": c}) for c in ("file.delete", "window.fullscreen", "list.sort_size", "file.reveal", "file.new_window")}
+    for c, r in denied.items():
+        if r.get("ok"):
+            sys.exit(f"원격에서 실행되면 안 되는 명령이 통과함: {c}")
+    log.append({"denied_remotely": {c: r.get("error") for c, r in denied.items()}})
+    print(json.dumps(log[-1], ensure_ascii=False))
+    with open(os.path.join(out_dir, "states.json"), "w", encoding="utf-8") as f:
+        json.dump(log, f, ensure_ascii=False, indent=1)
+
+
+def main():
+    if len(sys.argv) == 6 and sys.argv[1] == "flow":
+        return flow(*sys.argv[2:6])
+    if len(sys.argv) != 6 or sys.argv[1] != "shot":
+        sys.exit(__doc__)
+    _, _, port, token_file, image, out = sys.argv
+    with open(token_file, encoding="ascii") as f:
+        token = f.read().strip()
+    sock = socket.create_connection(("127.0.0.1", int(port)), timeout=30)
+    reader = sock.makefile("rb")
+
+    def send(line):
+        sock.sendall(line.encode() + b"\n")
+
+    def call(obj):
+        send(json.dumps(obj))
+        reply = reader.readline()
+        if not reply:
+            sys.exit("연결이 닫힘")
+        return json.loads(reply)
+
+    send("auth " + token)
+    if not json.loads(reader.readline()).get("ok"):
+        sys.exit("인증 실패")
+    r = call({"cmd": "file.open", "arg": image})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    deadline = time.time() + 30
+    while True:
+        st = call({"cmd": "state"})["state"]
+        if not st["loading"] and (st["has_image"] or st["error"]):
+            break
+        if time.time() > deadline:
+            sys.exit("디코드 시간 초과")
+        time.sleep(0.05)
+    time.sleep(0.5)  # 화면에 한 프레임 이상 그려지게 한다.
+    r = call({"cmd": "screenshot"})
+    if not r.get("ok"):
+        sys.exit(f"스크린샷 실패: {r}")
+    with open(out, "wb") as f:
+        f.write(base64.b64decode(r["png_base64"]))
+    print(json.dumps({"state": st, "png": out, "width": r["width"], "height": r["height"]}, ensure_ascii=False))
+
+
+main()

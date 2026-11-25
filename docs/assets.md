@@ -1,0 +1,27 @@
+# 자산·샘플 출처 기록
+
+규칙: 직접 만든 것만 쓴다. 코드로 생성하거나 Codex CLI로 생성한다. 경쟁 앱·타사 자산 금지. 이미지 안에 글자·로고 금지.
+
+## 생성 방법
+
+| 종류 | 방법 | 위치 | 커밋 |
+|------|------|------|------|
+| 단위 테스트 이미지 | 테스트 코드가 메모리에서 생성(`image` 크레이트로 인코딩) | 없음(메모리) | 코드만 |
+| 벤치 입력 | 고정 시드 노이즈+그라디언트, 품질 90 JPEG. `cargo run --release -p tailview-core --example bench_fixtures -- gen` (24 MP·100 MP). 코어 디코드 시간: `... -- decode <파일> [횟수]` | `target/bench-fixtures/` | 안 함 |
+| 폴더 목록 벤치(P5) | 빈 파일 N개(한글·숫자·대소문자 섞인 이름, 이미지 90%·그 밖 10%)를 코드로 만든다. `cargo run --release -p tailview-core --example bench_list -- [개수=10000] [반복=21]` | `target/bench-fixtures/list-<개수>/` | 안 함 |
+| 넘김 벤치(P3·P4·P6) | `bench_fixtures -- flip`: `flip-small`(서로 다른 1280×960 JPEG 105장, 시드마다 다름)과 `flip-24mp`(서로 다른 24 MP JPEG 4장 + 하드 링크 101개). 실행은 `scripts/bench-flip.sh` | `target/bench-fixtures/flip-*` | 안 함 |
+| 스크린샷 증거 입력(M2) | `scripts/make_shot_fixtures.py`: 한글 이름(`사진 1·2·10.png`)·자연순 확인용(`img2`·`img10`·`photo`) PNG 6장, 장마다 배경색과 순번 숫자를 코드로 그린다. 실행은 `scripts/shots-flow.sh` | `target/shot-fixtures/` | 안 함 |
+| 퍼징 말뭉치 | 생성 코드 | `fuzz/corpus/` | 안 함 |
+| 아이콘 변환물(M3) | `scripts/make-icons.sh`(macOS 전용): `sips`로 원본 `assets/icon-1024.png`를 줄여 `iconutil`로 `.icns`, 7개 크기(16·24·32·48·64·128·256)를 `scripts/make_ico.py`(표준 라이브러리만, PNG-in-ICO: 헤더 6 B + 항목 16 B씩 + PNG 바이트)로 묶어 `.ico`, 256 px PNG는 창 아이콘용 | `assets/` | 함 |
+| 앱 아이콘 등 | `codex exec --skip-git-repo-check -s workspace-write -C . "<영어 프롬프트>. Save ... as <name>.png"` | `assets/` | 함 |
+
+## 기록
+
+| 파일 | 방법 | 프롬프트·생성 코드 | 날짜 | 라이선스 |
+|------|------|--------------------|------|----------|
+| `assets/icon-1024.png` | Codex CLI | "Create a 1024x1024 square app icon for a photo viewer app. Design: a soft rounded fox-like bushy tail, curved in a gentle S shape, in warm orange with a cream-white tip, placed inside a rounded photo-frame (rounded rectangle border) on a deep teal background. Flat modern vector style, subtle shadow, centered with safe margins for a macOS squircle mask. Absolutely no text, no letters, no logos, no trademarks. Do not imitate any existing app icon. Save the result as assets/icon-1024.png" | 2026-11-18 | 직접 생성(타사 자산 없음). 글자·로고 없음 확인(눈으로). .icns/.ico 변환과 연결은 M3 패키징 |
+| `assets/icon.icns` | `scripts/make-icons.sh`(sips + iconutil): 16·32·128·256·512 px와 각 @2x | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음(직접 생성) |
+| `assets/icon.ico` | `scripts/make_ico.py`: sips로 만든 PNG 7장을 PNG-in-ICO로 조립(새 의존성 없음). Windows exe 아이콘은 `crates/ui-egui/build.rs`(winresource)가 박는다 | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음 |
+| `assets/icon-256.png` | 같은 스크립트의 256 px 결과. `ViewportBuilder::with_icon`이 `include_bytes!`로 쓴다 | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음 |
+
+변환물의 알려진 한계: 원본 `icon-1024.png`가 8비트 RGB(알파 없음, 꽉 찬 정사각형 배경)라 `.icns`·`.ico`도 투명 모서리가 없다. macOS Dock에서 둥근 사각형(squircle) 마스크가 자동으로 안 씌워질 수 있다 → 실기기 확인(M3P-02), 필요하면 M15에서 모서리를 투명하게 다시 만든다.

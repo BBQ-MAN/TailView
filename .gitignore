@@ -1,0 +1,24 @@
+# 빌드 산출물
+/target/
+**/*.rs.bk
+# 에이전트 작업 공간·로그
+/_workspace/
+/_workspace_*/
+*.log
+# 로컬 도구·설정
+/.ignore
+**/graft/
+.claude/settings.local.json
+CLAUDE.local.md
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+# 비밀
+.env
+.env.*
+!.env.example
+# 퍼징 산출물(입력 말뭉치는 생성 스크립트로 다시 만든다)
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/

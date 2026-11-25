@@ -1,0 +1,464 @@
+//! 설정(#A8 포함). 형식은 자체 `키 = 값` 줄 텍스트(JSON 의존성을 일반 빌드에 넣지 않는다). 읽기 실패·손상·버전
+//! 불일치는 기본값, 잘못된 값은 항목별 기본값, 상한 항목은 읽을 때 깎는다. 파일 저장·위치는 `store`.
+//! 최근 폴더·폴더별 마지막으로 본 이미지는 "끄는 옵션"(`recent_enabled`)이 꺼지면 기록도 저장도 하지 않는다(S10:
+//! 경로는 이 파일에만 있고 로그·오류 문구·외부로 나가지 않는다).
+
+mod store;
+
+pub use store::{
+    Os, load_from, load_session, save_merged, save_to, settings_dir, settings_dir_for,
+    settings_dir_override,
+};
+
+use crate::collection::{Sort, SortKey};
+use crate::i18n::Lang;
+use crate::limits::{ABSOLUTE_BUFFER_CAP, Limits};
+use crate::view::{ViewOptions, WHEEL_PERCENTS, ZoomMode};
+use std::path::{Path, PathBuf};
+
+const MIB: u64 = 1024 * 1024;
+/// 현재 설정 형식 버전. 다른 버전은 읽지 않고 기본값을 쓴다.
+pub const SETTINGS_VERSION: u32 = 1;
+const CACHE_RANGE: (u64, u64) = (128 * MIB, 4096 * MIB);
+/// 이보다 큰 파일은 읽지 않는다(손상·악의).
+pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// 최근 폴더 수·폴더별 기록 수·경로 길이 상한.
+pub const MAX_RECENT: usize = 10;
+pub const MAX_LAST_SEEN: usize = 100;
+const MAX_PATH_BYTES: usize = 4096;
+/// 창 크기 허용 범위(논리 픽셀).
+const WINDOW_RANGE: (u32, u32) = (200, 16_384);
+
+/// 사용자 설정.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub version: u32,
+    /// 저장된 표시 언어(없으면 `TAILVIEW_LANG`·시스템 로캘을 따른다).
+    pub lang: Option<Lang>,
+    /// 어두운 배경(기본 켜짐).
+    pub dark_mode: bool,
+    /// 배경색 지정(없으면 다크 모드의 기본색).
+    pub background: Option<[u8; 3]>,
+    /// 새 이미지를 열 때의 확대 방식(`Custom`은 저장하지 않는다).
+    pub zoom: ZoomMode,
+    /// 디코드 캐시 바이트 상한(128 MiB ~ 4 GiB).
+    pub cache_bytes: u64,
+    /// 캐시에 남는 디코드 결과 한 장 상한(기본 256 MiB, 설정으로만 최대 1 GiB).
+    pub max_buffer_bytes: u64,
+    /// 이미지 픽셀 수 상한(기본이 최대).
+    pub max_pixels: u64,
+    /// 폴더 안 정렬 방식.
+    pub sort: Sort,
+    /// 최근 폴더·마지막으로 본 이미지를 기록하는가(끄면 기록·저장하지 않는다).
+    pub recent_enabled: bool,
+    /// 최근 폴더(새것이 앞).
+    pub recent: Vec<PathBuf>,
+    /// 폴더별 마지막으로 본 파일 이름(새것이 앞).
+    pub last_seen: Vec<(PathBuf, String)>,
+    /// 창 안쪽 크기(논리 픽셀).
+    pub window: Option<(u32, u32)>,
+    /// 보기 옵션(M3 2차). `dark_mode`·`background`는 위 필드가 맡고 여기 같은 이름의 값은 항상 기본값이다
+    /// (`view_options`·`set_view_options`가 합친다).
+    pub view: ViewOptions,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let l = Limits::default();
+        Self {
+            version: SETTINGS_VERSION,
+            lang: None,
+            dark_mode: true,
+            background: None,
+            zoom: ZoomMode::Fit,
+            cache_bytes: 512 * MIB,
+            max_buffer_bytes: l.max_buffer_bytes(),
+            max_pixels: l.max_pixels(),
+            sort: Sort::default(),
+            recent_enabled: true,
+            recent: Vec::new(),
+            last_seen: Vec::new(),
+            window: None,
+            view: ViewOptions::default(),
+        }
+    }
+}
+
+fn zoom_name(z: ZoomMode) -> &'static str {
+    match z {
+        ZoomMode::Actual => "actual",
+        ZoomMode::FitWidth => "fit_width",
+        ZoomMode::FitHeight => "fit_height",
+        ZoomMode::Fit | ZoomMode::Custom => "fit",
+    }
+}
+
+fn sort_name(k: SortKey) -> &'static str {
+    match k {
+        SortKey::Name => "name",
+        SortKey::Date => "date",
+        SortKey::Size => "size",
+    }
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.to_ascii_lowercase().as_str() {
+        "true" | "on" | "yes" | "1" => Some(true),
+        "false" | "off" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_color(v: &str) -> Option<[u8; 3]> {
+    let hex = v.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let part = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
+/// 줄 형식에 안전한 글자열인가(줄바꿈·탭·NUL 없음, 앞뒤 공백 없음, 길이 상한).
+fn line_safe(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_PATH_BYTES
+        && s.trim() == s
+        && !s.contains(['\n', '\r', '\t', '\0'])
+}
+
+/// 경로를 설정 파일에 적을 수 있는가: UTF-8이고 줄 형식에 안전하다(손실 변환한 글자열을 경로로 되돌리지 않는다, S3).
+fn path_text(p: &Path) -> Option<&str> {
+    p.to_str().filter(|s| line_safe(s))
+}
+
+fn name_safe(s: &str) -> bool {
+    line_safe(s) && !s.contains(['/', '\\'])
+}
+
+impl Settings {
+    /// 텍스트에서 읽는다. 어떤 입력도 실패하지 않고 항목별로 기본값으로 복구한다.
+    pub fn parse(text: &str) -> Self {
+        Self::try_parse(text).unwrap_or_default()
+    }
+
+    /// 쓸 수 있는 파일이면 읽은 설정, 64 KiB 초과·버전 없음·불일치면 `None`(덮어쓰면 안 되는 파일).
+    pub fn try_parse(text: &str) -> Option<Self> {
+        let mut s = Self::default();
+        if text.len() > MAX_TEXT_BYTES {
+            return None;
+        }
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let pairs: Vec<(&str, &str)> = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.trim(), v.trim()))
+            .collect();
+        let get = |key: &str| pairs.iter().rev().find(|(k, _)| *k == key).map(|(_, v)| *v);
+        if get("version").and_then(|v| v.parse::<u32>().ok()) != Some(SETTINGS_VERSION) {
+            return None; // 모르는 형식은 통째로 기본값
+        }
+        let num = |key: &str| get(key).and_then(|v| v.parse::<u64>().ok());
+        if let Some(l) = get("lang") {
+            s.lang = if l.eq_ignore_ascii_case("en") {
+                Some(Lang::En)
+            } else if l.eq_ignore_ascii_case("ko") {
+                Some(Lang::Ko)
+            } else {
+                None
+            };
+        }
+        if let Some(b) = get("dark_mode").and_then(parse_bool) {
+            s.dark_mode = b;
+        }
+        s.background = get("background").and_then(parse_color);
+        if let Some(z) = get("zoom") {
+            s.zoom = match z {
+                "actual" => ZoomMode::Actual,
+                "fit_width" => ZoomMode::FitWidth,
+                "fit_height" => ZoomMode::FitHeight,
+                _ => ZoomMode::Fit,
+            };
+        }
+        if let Some(v) = num("cache_bytes") {
+            s.cache_bytes = v.clamp(CACHE_RANGE.0, CACHE_RANGE.1);
+        }
+        if let Some(v) = num("max_buffer_bytes") {
+            s.max_buffer_bytes = v.clamp(1, ABSOLUTE_BUFFER_CAP);
+        }
+        if let Some(v) = num("max_pixels") {
+            s.max_pixels = v.clamp(1, Limits::default().max_pixels());
+        }
+        if let Some(k) = get("sort") {
+            s.sort.key = match k {
+                "date" => SortKey::Date,
+                "size" => SortKey::Size,
+                _ => SortKey::Name,
+            };
+        }
+        if let Some(b) = get("sort_descending").and_then(parse_bool) {
+            s.sort.descending = b;
+        }
+        if let Some(b) = get("recent_enabled").and_then(parse_bool) {
+            s.recent_enabled = b;
+        }
+        if let Some((w, h)) = get("window").and_then(|v| v.split_once('x'))
+            && let (Ok(w), Ok(h)) = (w.trim().parse::<u32>(), h.trim().parse::<u32>())
+        {
+            s.window = Some((
+                w.clamp(WINDOW_RANGE.0, WINDOW_RANGE.1),
+                h.clamp(WINDOW_RANGE.0, WINDOW_RANGE.1),
+            ));
+        }
+        for (key, slot) in [
+            ("stretch_small", &mut s.view.stretch_small),
+            ("pause_at_fit", &mut s.view.pause_at_fit),
+            ("center_large", &mut s.view.center_large),
+            ("checker", &mut s.view.checker),
+            ("zoom_controls", &mut s.view.zoom_controls),
+            ("scrollbars", &mut s.view.scrollbars),
+            ("title_details", &mut s.view.title_details),
+        ] {
+            if let Some(b) = get(key).and_then(parse_bool) {
+                *slot = b;
+            }
+        }
+        if let Some(c) = get("checker_light").and_then(parse_color) {
+            s.view.checker_light = c;
+        }
+        if let Some(c) = get("checker_dark").and_then(parse_color) {
+            s.view.checker_dark = c;
+        }
+        // 휠 속도는 허용 단계 중 가장 가까운 값으로.
+        if let Some(v) = num("wheel_percent") {
+            let v = u16::try_from(v).unwrap_or(u16::MAX);
+            s.view.wheel_percent = WHEEL_PERCENTS
+                .iter()
+                .copied()
+                .min_by_key(|p| p.abs_diff(v))
+                .unwrap_or(100);
+        }
+        // 기록은 끄면 읽어도 버린다(끈 사용자의 낡은 파일에서도 경로가 되살아나지 않는다).
+        if s.recent_enabled {
+            for (k, v) in &pairs {
+                match *k {
+                    "recent" if line_safe(v) && s.recent.len() < MAX_RECENT => {
+                        let p = PathBuf::from(v);
+                        if !s.recent.contains(&p) {
+                            s.recent.push(p);
+                        }
+                    }
+                    "last_seen" if s.last_seen.len() < MAX_LAST_SEEN => {
+                        if let Some((dir, name)) = v.split_once('\t') {
+                            let folder = PathBuf::from(dir);
+                            if line_safe(dir)
+                                && name_safe(name)
+                                && !s.last_seen.iter().any(|(d, _)| *d == folder)
+                            {
+                                s.last_seen.push((folder, name.to_owned()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(s)
+    }
+
+    /// 읽은 뒤(`base`) 다른 프로세스가 파일(`disk`)에서 바꾼 필드를, 우리가 안 바꿨을 때만 가져온다.
+    /// 기록 목록은 우리가 안 바꿨으면 남의 것, 바꿨으면 우리 것 뒤에 남의 항목을 합친다.
+    pub fn merge_external(&mut self, base: &Self, disk: &Self) {
+        fn take<T: PartialEq + Clone>(mine: &mut T, base: &T, disk: &T) {
+            if mine == base && disk != base {
+                *mine = disk.clone();
+            }
+        }
+        take(&mut self.lang, &base.lang, &disk.lang);
+        take(&mut self.dark_mode, &base.dark_mode, &disk.dark_mode);
+        take(&mut self.background, &base.background, &disk.background);
+        take(&mut self.zoom, &base.zoom, &disk.zoom);
+        take(&mut self.cache_bytes, &base.cache_bytes, &disk.cache_bytes);
+        take(
+            &mut self.max_buffer_bytes,
+            &base.max_buffer_bytes,
+            &disk.max_buffer_bytes,
+        );
+        take(&mut self.max_pixels, &base.max_pixels, &disk.max_pixels);
+        take(&mut self.sort, &base.sort, &disk.sort);
+        take(
+            &mut self.recent_enabled,
+            &base.recent_enabled,
+            &disk.recent_enabled,
+        );
+        take(&mut self.window, &base.window, &disk.window);
+        take(&mut self.view, &base.view, &disk.view);
+        if self.recent == base.recent {
+            self.recent.clone_from(&disk.recent);
+        } else {
+            let extra: Vec<_> = disk
+                .recent
+                .iter()
+                .filter(|p| !self.recent.contains(p))
+                .cloned()
+                .collect();
+            self.recent.extend(extra);
+            self.recent.truncate(MAX_RECENT);
+        }
+        if self.last_seen == base.last_seen {
+            self.last_seen.clone_from(&disk.last_seen);
+        } else {
+            let extra: Vec<_> = disk
+                .last_seen
+                .iter()
+                .filter(|(d, _)| !self.last_seen.iter().any(|(m, _)| m == d))
+                .cloned()
+                .collect();
+            self.last_seen.extend(extra);
+            self.last_seen.truncate(MAX_LAST_SEEN);
+        }
+    }
+
+    /// 파일에 적을 텍스트. 적을 수 없는 경로(비 UTF-8·줄바꿈 포함)는 건너뛰고, 전체가 `MAX_TEXT_BYTES`를 넘지 않게
+    /// 최근 폴더·마지막 본 파일 목록을 뒤(오래된 것)부터 줄인다(설정 값은 줄이지 않는다).
+    pub fn to_text(&self) -> String {
+        let mut out = format!("# tailview settings\nversion = {SETTINGS_VERSION}\n");
+        let mut line = |k: &str, v: String| out.push_str(&format!("{k} = {v}\n"));
+        match self.lang {
+            Some(Lang::En) => line("lang", "en".into()),
+            Some(Lang::Ko) => line("lang", "ko".into()),
+            None => {}
+        }
+        line("dark_mode", self.dark_mode.to_string());
+        if let Some([r, g, b]) = self.background {
+            line("background", format!("#{r:02x}{g:02x}{b:02x}"));
+        }
+        line("zoom", zoom_name(self.zoom).into());
+        line("cache_bytes", self.cache_bytes.to_string());
+        line("max_buffer_bytes", self.max_buffer_bytes.to_string());
+        line("max_pixels", self.max_pixels.to_string());
+        line("sort", sort_name(self.sort.key).into());
+        line("sort_descending", self.sort.descending.to_string());
+        line("recent_enabled", self.recent_enabled.to_string());
+        if let Some((w, h)) = self.window {
+            line("window", format!("{w}x{h}"));
+        }
+        let v = &self.view;
+        for (key, on) in [
+            ("stretch_small", v.stretch_small),
+            ("pause_at_fit", v.pause_at_fit),
+            ("center_large", v.center_large),
+            ("checker", v.checker),
+            ("zoom_controls", v.zoom_controls),
+            ("scrollbars", v.scrollbars),
+            ("title_details", v.title_details),
+        ] {
+            line(key, on.to_string());
+        }
+        for (key, [r, g, b]) in [
+            ("checker_light", v.checker_light),
+            ("checker_dark", v.checker_dark),
+        ] {
+            line(key, format!("#{r:02x}{g:02x}{b:02x}"));
+        }
+        line("wheel_percent", v.wheel_percent.to_string());
+        if self.recent_enabled {
+            let history = self
+                .recent
+                .iter()
+                .take(MAX_RECENT)
+                .filter_map(|p| path_text(p).map(|t| ("recent", t.to_owned())))
+                .chain(
+                    self.last_seen
+                        .iter()
+                        .take(MAX_LAST_SEEN)
+                        .filter_map(|(dir, name)| {
+                            let d = path_text(dir).filter(|_| name_safe(name))?;
+                            Some(("last_seen", format!("{d}\t{name}")))
+                        }),
+                );
+            for (k, v) in history {
+                // 한 줄이라도 넘치면 그 목록의 나머지는 건너뛴다(뒤쪽이 더 오래된 것).
+                if out.len() + k.len() + v.len() + 4 > MAX_TEXT_BYTES {
+                    break;
+                }
+                out.push_str(&format!("{k} = {v}\n"));
+            }
+        }
+        out
+    }
+
+    /// 뷰어에 꽂을 보기 옵션(다크 모드·배경은 이 구조체의 필드에서).
+    pub fn view_options(&self) -> ViewOptions {
+        ViewOptions {
+            dark_mode: self.dark_mode,
+            background: self.background,
+            borderless: false,
+            ..self.view
+        }
+    }
+
+    /// 뷰어의 보기 옵션을 설정에 옮긴다(바뀌었으면 `true`). 테두리 숨김은 저장하지 않는다.
+    pub fn set_view_options(&mut self, o: &ViewOptions) -> bool {
+        let before = (self.dark_mode, self.background, self.view);
+        self.dark_mode = o.dark_mode;
+        self.background = o.background;
+        // `view`의 다크 모드·배경은 쓰지 않는 자리라 기본값으로 둔다(위 필드가 맡는다: 같은 값이 둘로 갈리지 않게).
+        let unused = ViewOptions::default();
+        self.view = ViewOptions {
+            dark_mode: unused.dark_mode,
+            background: unused.background,
+            borderless: false,
+            ..*o
+        };
+        before != (self.dark_mode, self.background, self.view)
+    }
+
+    /// 이 설정이 만드는 입력 상한.
+    pub fn limits(&self) -> Limits {
+        Limits::default()
+            .lower_max_pixels(self.max_pixels)
+            .with_user_buffer_cap(self.max_buffer_bytes)
+    }
+
+    /// 폴더를 최근 폴더 맨 앞에 올린다(중복 제거, 상한 적용). 기록을 끄면 아무것도 하지 않는다.
+    pub fn remember_folder(&mut self, folder: &Path) {
+        if !self.recent_enabled || path_text(folder).is_none() {
+            return;
+        }
+        self.recent.retain(|p| p != folder);
+        self.recent.insert(0, folder.to_path_buf());
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    /// 폴더에서 마지막으로 본 파일 이름을 기록한다(새것이 앞, 상한 적용). 기록을 끄면 아무것도 하지 않는다.
+    pub fn remember_seen(&mut self, folder: &Path, file_name: &str) {
+        if !self.recent_enabled || path_text(folder).is_none() || !name_safe(file_name) {
+            return;
+        }
+        self.last_seen.retain(|(d, _)| d != folder);
+        self.last_seen
+            .insert(0, (folder.to_path_buf(), file_name.to_owned()));
+        self.last_seen.truncate(MAX_LAST_SEEN);
+    }
+
+    /// 폴더에서 마지막으로 본 파일 이름.
+    pub fn last_seen_in(&self, folder: &Path) -> Option<&str> {
+        self.last_seen
+            .iter()
+            .find(|(d, _)| d == folder)
+            .map(|(_, n)| n.as_str())
+    }
+
+    /// 기록 끄기/켜기. 끄면 지금까지의 기록도 지운다.
+    pub fn set_recent_enabled(&mut self, on: bool) {
+        self.recent_enabled = on;
+        if !on {
+            self.recent.clear();
+            self.last_seen.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

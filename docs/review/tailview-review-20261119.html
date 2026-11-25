@@ -1,0 +1,103 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리뷰(tailview) 검토 보고서 2026-11-19</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.55}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}h3{margin-top:24px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리뷰(tailview) — 사용자 검토 보고서 (2026-11-19)</h1>
+<p>대상: 황일현 님. 범위: 이름 확정(D-01) → 기능 전수 목록 재계획 → MVP(M1~M3) 구현. 커밋·push는 하지 않았다(저장소는 아직 커밋 0개).</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 진척표</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">M1·M2·M3 코드를 만들었고 <span class="ok">./verify.sh --windows가 통과</span>했다(자동 테스트 821개 통과·0 실패·3 무시). 세 마일스톤 모두 <code>awaiting-device</code>(실기기 확인 대기)다.</p>
+<ul>
+<li><b>평가(viewer-evaluator, 루브릭 7.0 이상 + 필수 R1~R6)</b>: M1 2회차 PASS 8.63, M2 1회차 PASS 7.58, M3 1회차 PASS 7.28. M3는 평가 뒤 수정(리뷰 HIGH 2건 포함)을 한 번 더 했고, 그 수정 뒤에는 평가자를 다시 돌리지 않았다(내가 verify만 직접 확인).</li>
+<li><span class="warn">미달 1건</span>: P6(24 MP 연속 넘김 최대 RSS) 1883~1901 MiB로 목표 1324 MiB를 넘는다. 앱 예산 합계는 상한 안이라 예약 누수는 아니고, macOS 할당자가 쥔 큰 블록으로 보인다(확정 못 함). D-39.</li>
+<li><span class="warn">측정 한계</span>: 이 Mac 세션은 창이 화면에 제시되지 않아 벤치는 캡처 렌더 기준이다(P3 2.0 ms는 vsync가 빠진 값). 실제 화면에서 다시 재야 한다.</li>
+<li>기능 전수 목록 91항목은 모두 마일스톤에 배정했다(<code>docs/design/check_inventory.py</code>로 확인).</li>
+<li>하지 못한 것: #D2 컨트롤 바 자동 숨김(M15로 이월), 도움말·다크 모드 스크린샷(새 명령이 원격 불가라 못 찍음), Windows 실행 확인 전부.</li>
+<li>내가 만든 부작용: 개발 중 벤치가 사용자 설정 파일 <code>~/Library/Application Support/tailview/settings.txt</code>에 벤치 폴더 몇 줄(최근 폴더·마지막 본 이미지)을 남겼다. 지금은 벤치·제어 채널이 설정을 읽고 쓰지 않게 고쳤다. 남은 줄은 사용자 파일이라 지우지 않았다. 또 <code>target/bench-fixtures/list-200000/</code>(빈 파일 20만 개)가 남아 있다(삭제 확인 훅에 막힘, 지워도 된다).</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함)</h2>
+<p>모든 결정은 <code>docs/decisions.md</code>에 있다. 아래는 사용자 확정·검토가 필요한 것이다(채택안 요약은 앞 230자).</p>
+<table><tr><th>ID</th><th>항목</th><th>채택안(요약)</th><th>되돌리는 비용</th></tr>
+<tr><td>D-07</td><td>앱 코드 라이선스</td><td>MIT OR Apache-2.0, 결정 전 배포 안 함</td><td>낮음(첫 외부 기여 전)</td></tr>
+<tr><td>D-09</td><td>RAR/CBR (2026-11-18 갱신)</td><td>M4 미지원·안내. M16에서 사용자 결정: unrar(C++, UnRAR 라이선스) 또는 계속 미지원. rars·omnizip-rar는 출처 검토 전 미채택</td><td>중간</td></tr>
+<tr><td>D-14</td><td>하네스 기반</td><td>ECC orch-* + gan-style-harness를 감싼 프로젝트 오케스트레이터</td><td>-</td></tr>
+<tr><td>D-20</td><td>bzip2-1.0.6 라이선스</td><td>허용 목록에 추가(BSD형). 확정 전엔 bz2 기능 끔</td><td>낮음</td></tr>
+<tr><td>D-21</td><td>CLIP(.clip)</td><td>M10에 내장 미리보기만. 자체 CSFCHUNK + 읽기 전용 SQLite 리더. CSP 분석 금지(클린룸)</td><td>낮음</td></tr>
+<tr><td>D-31</td><td>cargo-deny 예외</td><td>허용 목록(MIT·Apache-2.0·BSD-2·BSD-3·ISC·Zlib·Unicode-3.0) 밖 라이선스는 전부 eframe 경유(UI 크레이트): `epaint_default_fonts`(OFL-1.1·Ubuntu-font-1.0, 글꼴 데이터), `clipboard-win`·`error-code`(BSL-1.0, Windows 전용). 이 3개 크레이트에만 `deny.toml` `exceptions`…</td><td>낮음</td></tr>
+<tr><td>D-33</td><td>M1b UI 해석</td><td>(1) `Level::Screen` 한 변 상한 = min(장치 텍스처 한도, 6144). 한도 16384를 그대로 넘기면 100 MP JPEG가 결과 256 MiB + 원본 300 MB로 진행 중 상한 512 MiB를 넘어 &quot;메모리 부족&quot;이 된다. 6144는 24 MP(6000 px)를 원본 그대로 두고 100 MP를 6144²(151 MiB)로 연다. 대가: 큰 이미지의 100%는 축소본이라 흐리다(M3 …</td><td>낮음</td></tr>
+<tr><td>D-35</td><td>M1 2회차 보안 해석</td><td>(1) PNG iCCP: 압축 길이 × 1032(deflate 최대 압축비)가 ICC 상한(4 MiB)을 넘으면 풀어 보지 않고 그 청크를 건너뛴다(복사 없이 `Spliced` 읽기 도구). 수정 목록의 &quot;압축 1 MiB 초과&quot;는 200 KB가 200 MiB로 풀리는 폭탄을 못 잡아 더 엄격히 했다: 압축 4 KiB 초과 프로파일은 무시되고 sRGB로 열린다(일반 sRGB·P3·AdobeRGB는 3 KB 이하…</td><td>낮음</td></tr>
+<tr><td>D-37</td><td>M2a 코어 해석·`trash` 판정</td><td>(1) 방향키 충돌: 방향키는 패닝과 이전·다음에 함께 묶이고(`Keymap`이 한 키에 명령 여럿을 허용), 표 순서상 `enabled`가 참인 첫 명령이 실행된다. 패닝은 그 축으로 이미지가 창보다 크게 보일 때만 켜지므로 맞춤 상태의 좌우는 이전·다음이고 확대하면 패닝이다. D-35 (3)이 말한 &quot;Shift+방향키로 옮기기&quot; 대신 이 규칙을 택했고, 10장 단위는 Shift+방향·Shift+PageUp…</td><td>낮음</td></tr>
+<tr><td>D-38</td><td>M2b UI 해석·`trash` 추가</td><td>(1) `trash = &quot;=5.4.0&quot;`을 UI 크레이트에만 추가(코어 그래프에 없음, `layers` 통과). 새로 들어온 전이 의존성은 jiff·jiff-core·jiff-static 1.0.1(Unlicense OR MIT, BurntSushi, build.rs 없음, jiff-static은 proc-macro)과 urlencoding 2.1.3(MIT)이며 `cargo deny` 통과. macOS는 `…</td><td>낮음</td></tr>
+<tr><td>D-39</td><td>M2 2회차: P6 24 MP 미달(원인·추천 조치), 해석 변경, 이월</td><td>(1) P6 24 MP 연속 넘김은 여전히 미달이다. 수정 후(performance.md &quot;M2 수정 2회차 재측정&quot;, 부하 3.5~8.5): 프리페치 끔 최대 RSS 중앙값 1893·최대 1966 MiB, 켬 1822·1883 MiB(목표 ≤ 1324), peak footprint 1.9~2.0 GiB. 수정 전 기록(1383~1537, 평가자 1456~1760)보다 낮아지지 않았다. 앱 예산이 센 최대 합…</td><td>낮음</td></tr>
+<tr><td>D-40</td><td>M3 TileGrid·Full 상한(D-33 (1)·(2) 대체)</td><td>(1) 6144 상한 폐지: `Level::Screen` 한 변 = `max(2048, 뷰포트 물리 긴 변 × 1.5)`(≤ 16384), 장치 텍스처 한도에 묶이지 않는다. 렌더러가 이미지를 한 변 2048(장치 한도 − 2 이하) 타일로 올리고 화면에 보이는 타일만 올린다(GPU에 남는 타일 ≤ 8, 안 보이는 것부터 내보냄). 여러 타일이면 사방 1칸을 덧대 보간이 타일 경계에서도 한 장짜리와 같다(GP…</td><td>낮음(상한 값)·중간(창 디코드)</td></tr>
+<tr><td>D-41</td><td>M3 애니메이션·설정·도움말 해석</td><td>(1) 애니메이션: image 0.25 GIF/APNG/WebP 프레임 디코더를 스트리밍으로 쓴다(새 의존성 없음). 머리 훑기(`animation/scan.rs`)가 프레임 수·지연·반복·캔버스를 읽어 상한(프레임 ≤ 10,000, 캔버스 ≤ 64 MP = 8192², 프레임 &gt; 캔버스 거부, 지연 ≤ 10 ms → 100 ms)을 디코드 전에 검사한다. 보는 동안만 전용 스레드(스택 16 MiB)가 앞에서…</td><td>낮음</td></tr>
+<tr><td>D-42</td><td>M3 패키징(macOS .app·아이콘·Windows exe 아이콘)</td><td>(1) `CFBundleIdentifier` = `kr.tailview.app`은 임시값이다(역도메인 규칙상 `kr.tailview`을 소유한 도메인이 있어야 하고, 나중에 바꾸면 설정 위치·키체인·파일 연결이 갈라진다 — 사용자가 도메인·식별자를 정해 달라). (2) 번들 폴더 이름은 파일 시스템 안전을 위해 `tailview.app`, 표시 이름 `CFBundleDisplayName` = &quot;꼬리뷰&quot;, `C…</td><td>낮음</td></tr>
+<tr><td>D-43</td><td>M3 2차 보기 옵션·접근성·벤치 설정 격리 해석</td><td>(1) 전부 `ViewOptions`(코어, 설정 파일과 오가는 값)와 새 명령 27개, 모두 원격 불가·키 있음·도움말 자동 반영. (2) #C2 &quot;확대 배율 고정&quot;은 &quot;창에 맞춘 배율을 사용자가 못 바꾸는 고정 배율&quot;이 아니라 &quot;`Fit`이 작은 그림도 늘려 꽉 채우되 창 크기를 따라 그때그때 맞춘 값&quot;으로 읽었다(`E`). (3) #C3 단계 확대 `Alt+=`/`Alt+-`(2·5·10·25·33·50…</td><td>낮음</td></tr>
+<tr><td>D-44</td><td>M3 수정 2회차: 설정 읽기 실패 처리·저장 재시도·실행 격리</td><td>(1) 설정 읽기를 &quot;없음 / 쓸 수 없음 / 정상&quot;으로 가른다(`load_session`). 쓸 수 없음 = 권한·I/O 오류, 비 UTF-8, 64 KiB 초과, 버전 없음·불일치. 처음 실행(파일 없음)은 정상이다. 쓸 수 없는 원본은 첫 저장 전에 `settings.txt.bak`으로 옮기고, `.bak`이 이미 있거나 옮기지 못하면 덮어쓰지 않고 그 세션의 저장을 끈다(옛 백업도 지키려고 일부러 덮어…</td><td>낮음</td></tr>
+</table>
+<p><b>상위 5</b>: D-39(P6 미달 조치) · D-40(100 MP 100% 보기를 위한 Full 한 장 상한 예외) · D-31(라이선스 예외 3개: 글꼴 데이터·BSL-1.0) · D-21·D-09(CLIP·RAR 위험 수용) · D-07(앱 코드 라이선스)·D-42(번들 식별자).</p>
+
+<h2 id="s3">3. 만든 것</h2>
+<ul>
+<li><b>이름·하네스</b>: 꼬리뷰/tailview, 크레이트 <code>tailview-core</code>·<code>tailview-ui</code>, 바이너리 <code>tailview</code>. <code>.claude/rules/model-routing.md</code>(opus: 설계·라이선스·위협 모델 / sonnet: 구현·평가·리뷰 / haiku: 문서). 같은 지점 sonnet 2회 실패는 없어 opus 승격 없음.</li>
+<li><b>재계획</b>: 반디뷰 v8.05 벤치마킹 갱신, 마일스톤 M0~M16(+R1·R2 조사) 재작성, 기술 후보·라이선스(D-19~D-28), 설계 검증(architect + security-reviewer), 위협 모델 <code>docs/design/threat-model.md</code>(S1~S10).</li>
+<li><b>M1</b> 한 장 보기: JPG·PNG·BMP·WebP·GIF 첫 프레임, 자체 wgpu 렌더러, 맞춤·100%·휠 확대·이동·회전·뒤집기·EXIF 방향, 오류 배너, 한글 글꼴, 문구 표(ko·en), 입력 상한, 제어 채널(<code>control</code> 기능, 토큰 인증).</li>
+<li><b>M2</b> 폴더 탐색: 이전·다음·처음·끝·±10, 자연순·날짜·크기 정렬, 하위 폴더, 프리페치·바이트 상한 캐시, 전체 화면, 휴지통 삭제(확인·재확인), 새 창, 드롭·Shift 드롭.</li>
+<li><b>M3</b> MVP 마감: GIF·WebP·APNG 애니메이션, TileGrid(큰 이미지 100%), 설정 저장, 도움말(F1), 보기 옵션(늘리기·미세 확대·다크 모드·배경·격자·제목줄 정보 등), 접근성 점검, macOS <code>.app</code> 패키징, 앱 아이콘(Codex 생성, .icns·.ico·창 아이콘), Windows exe 아이콘 연결(컴파일 확인만).</li>
+<li><b>앱 아이콘</b>: <code>assets/icon-1024.png</code>(여우 꼬리 + 사진 프레임, 글자·로고 없음), 기록은 <code>docs/assets.md</code>.</li>
+</ul>
+
+<h2 id="s4">4. 검증 결과</h2>
+<p>아래 수치는 내가 직접 돌린 로그와 <code>docs/design/performance.md</code> 측정 기록에서 옮겼다.</p>
+<table><tr><th>명령</th><th>결과</th></tr>
+<tr><td><code>./verify.sh --windows</code> (2026-11-19, 마지막 실행)</td><td>fmt·clippy·test·gpu(건너뛴 GPU 시험 0)·control·deny·policy·layers·nocontrol·build·windows·winctl 모두 ok, 통과</td></tr>
+<tr><td>로그의 <code>test result</code> 합계</td><td>통과 821, 실패 0, 무시 3(실제 휴지통·APNG 합성 결함 등 이유 명시)</td></tr>
+<tr><td><code>cargo build --release -p tailview-ui</code></td><td>release 바이너리 <b>19,100,912 B</b>(≈18.2 MiB), Mach-O arm64, <code>control</code> 미포함(verify의 nocontrol 단계가 문자열 검사)</td></tr>
+<tr><td><code>scripts/package-macos.sh</code> / <code>check-package-macos.sh</code> (구현자 실행, 평가자 재실행)</td><td>번들 검사 14항목 통과(Info.plist·.icns·arm64·ad-hoc 서명·control 문자열 없음)</td></tr></table>
+<h3>성능 (Apple M4, release+control, 캡처 렌더 기준, M3 2차 재측정)</h3>
+<table><tr><th>항목</th><th>목표</th><th>측정 중앙값 / p95</th><th>판정</th></tr>
+<tr><td>P1 24 MP 열기→첫 표시</td><td>≤250 / ≤400 ms</td><td>195 / 202 ms</td><td class="ok">통과</td></tr>
+<tr><td>P1 100 MP</td><td>≤1.2 s</td><td>589 / 616 ms</td><td class="ok">통과</td></tr>
+<tr><td>P2 빈 창</td><td>≤300 ms</td><td>111 / 113 ms</td><td class="ok">통과</td></tr>
+<tr><td>P3 넘김 적중(1280×960)</td><td>≤16.7 ms p95</td><td>2.0 / 2.4 ms</td><td>통과(단, 창 제시·vsync 미포함)</td></tr>
+<tr><td>P4 넘김 미적중(24 MP)</td><td>≤250 ms</td><td>135 / 147 ms</td><td class="ok">통과</td></tr>
+<tr><td>P5 1만 개 폴더 목록·정렬</td><td>≤300 ms</td><td>18.1 / 20.8 ms</td><td class="ok">통과</td></tr>
+<tr><td>P6 빈 창 / 1280×960 연속 넘김</td><td>빈 창 ≤200 MiB</td><td>100 / 633 MiB</td><td class="ok">통과</td></tr>
+<tr><td>P6 24 MP 연속 넘김(프리페치 끔/켬)</td><td>≤1324 MiB</td><td>1883 / 1901 MiB</td><td class="warn">미달(D-39)</td></tr>
+<tr><td>애니메이션 프레임 간격(선언 40 ms)</td><td>-</td><td>중앙값 40.1 ms, 오차 p95 13.5 ms</td><td>참고(폴링 한계)</td></tr></table>
+<p>한계: 위 부하는 <code>uptime</code> load 약 3~4(Android 에뮬레이터가 도는 구간 포함)이고 행마다 부하를 기록했다. 실화면 재측정은 체크리스트 MAC-11.</p>
+<h3>보안 리뷰</h3>
+<p>M1: HIGH 1(Windows UNC 우회)·MED 5·LOW 5 → 모두 처리(2·3회차). M2: CRITICAL·HIGH 없음, MED 3 → 처리. M3: Rust 리뷰 HIGH 2(설정 저장·읽기) → 처리. 수정은 각 마일스톤 <code>_workspace/gan/*/fixlist-*.md</code>. 리뷰에서 직접 재현한 항목(iCCP 폭탄 RSS 1.0 GB, FIFO 열기 정지)은 회귀 테스트가 있다.</p>
+
+<h2 id="s5">5. 실기기 체크리스트 요약</h2>
+<p><code>docs/checklists/device-checklist.md</code>에 macOS·Windows 항목을 쌓았다(MAC-01~13, WIN-01~06, M2B-01~15, M3P-01~10, M3A-01~04 = 약 48개, 모두 미확인). 우선순위:</p>
+<ol><li>macOS에서 <code>cargo run --release -p tailview-ui -- &lt;이미지&gt;</code>: 창 제목 "꼬리뷰"·초점 링·끌어다 놓기·대화상자(MAC-03~06).</li>
+<li><code>scripts/package-macos.sh</code> 뒤 <code>target/package/tailview.app</code> 더블클릭: Dock 이름·아이콘, Retina 선명도(M3P-01~03).</li>
+<li>삭제 확인 대화(휴지통)·전체 화면·정렬 표시(M2B-04~12).</li>
+<li>실화면 벤치 재측정(MAC-11) — 지금 수치는 캡처 렌더 기준.</li>
+<li>Windows: <code>cargo build --release</code>, exe 아이콘, UNC 거부, 휴지통, 탐색기에서 보기(WIN-05·06, M2B).</li>
+<li>VoiceOver·한글 낭독(M3A-01~04).</li></ol>
+
+<h2 id="s6">6. 기능 전수 목록(반디뷰 v8.05, 91항목) 대비 진척</h2>
+<p>"M1~M3 안"은 계획상 M1~M3에 속한 항목 수다. 구현됨 = 코드·자동 테스트 완료, 실기기 확인 대기. 나머지 마일스톤의 상태는 모두 <code>todo</code>다. #D2 컨트롤 바 자동 숨김은 M15로 이월했다. 영역 O(에디션)는 비 목표(모두 무료·광고 없음).</p>
+<table><tr><th>영역</th><th>이름</th><th>항목 수</th><th>M1~M3 안(구현됨)</th><th>남은 마일스톤</th></tr>
+<tr><td>A</td><td>열기·입력</td><td>11</td><td>M1~M3 안: 전부 3개, 일부 1개 / 전체 11개</td><td>M4, M6, M8, M15, M16</td></tr>
+<tr><td>B</td><td>탐색·정렬</td><td>5</td><td>M1~M3 안: 전부 1개, 일부 1개 / 전체 5개</td><td>M6</td></tr>
+<tr><td>C</td><td>보기 모드·확대</td><td>8</td><td>M1~M3 안: 전부 6개, 일부 0개 / 전체 8개</td><td>M4, M5</td></tr>
+<tr><td>D</td><td>창·화면</td><td>11</td><td>M1~M3 안: 전부 8개, 일부 0개 / 전체 11개</td><td>M15</td></tr>
+<tr><td>E</td><td>보기용 이미지 처리(파일은 안 바뀜)</td><td>6</td><td>M1~M3 안: 전부 1개, 일부 0개 / 전체 6개</td><td>M11</td></tr>
+<tr><td>F</td><td>애니메이션</td><td>4</td><td>M1~M3 안: 전부 2개, 일부 1개 / 전체 4개</td><td>M4, M5, M9</td></tr>
+<tr><td>G</td><td>이미지 포맷</td><td>7</td><td>M1~M3 안: 전부 0개, 일부 1개 / 전체 7개</td><td>M9, M10, M16</td></tr>
+<tr><td>H</td><td>HDR [PRO]</td><td>3</td><td>M1~M3 안: 전부 0개, 일부 0개 / 전체 3개</td><td>M9, M12, R1</td></tr>
+<tr><td>I</td><td>색 관리</td><td>3</td><td>M1~M3 안: 전부 0개, 일부 0개 / 전체 3개</td><td>M11</td></tr>
+<tr><td>J</td><td>메타데이터·정보</td><td>6</td><td>M1~M3 안: 전부 0개, 일부 0개 / 전체 6개</td><td>M7, M8</td></tr>
+<tr><td>K</td><td>파일 관리·내보내기</td><td>10</td><td>M1~M3 안: 전부 0개, 일부 1개 / 전체 10개</td><td>M8, M15</td></tr>
+<tr><td>L</td><td>이미지 변환(일괄)</td><td>8</td><td>M1~M3 안: 전부 0개, 일부 0개 / 전체 8개</td><td>M13, M15</td></tr>
+<tr><td>M</td><td>슬라이드쇼</td><td>2</td><td>M1~M3 안: 전부 0개, 일부 0개 / 전체 2개</td><td>M14</td></tr>
+<tr><td>N</td><td>설정·OS 통합</td><td>7</td><td>M1~M3 안: 전부 1개, 일부 1개 / 전체 7개</td><td>M15, R2</td></tr>
+</table>
+<p>마일스톤 순서: M4 압축·만화 → M5 웹툰 → M6 썸네일·선택창 → M7 메타데이터 → M8 파일 관리 → M9 포맷 확장 → M10 HEIC·CLIP → M11 색 관리·보기 처리 → R1 HDR 조사 → M12 HDR 출력 → M13 일괄 변환 → M14 슬라이드쇼 → R2 OS 썸네일·리모컨 조사 → M15 설정·OS 통합 → M16 압축 확장·플러그인. 상세: <code>docs/design/milestones.md</code>.</p>
+<p>다음 단계 제안: 위 실기기 확인 → D-39(P6)·D-40 결정 → <code>ecc:performance-optimizer</code>로 24 MP RSS 조사 → M4(압축·만화) 시작. 커밋 여부는 사용자가 정한다.</p>
+</body></html>

@@ -1,0 +1,20 @@
+[package]
+name = "tailview-core"
+description = "UI와 무관한 코어: 디코딩·캐시·폴더/압축 탐색·명령. egui에 의존하지 않는다."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 허용 목록: spec M1 의존성. jpeg·png·gif·webp·bmp만(기본 기능은 인코더 등을 끌어옴).
+image = { workspace = true }
+fast_image_resize = { workspace = true }
+unicode-normalization = { workspace = true }
+
+# S3: Unix에서 `O_NONBLOCK` 상수만 쓴다(unsafe 호출 없음). 이미 전이 의존성이던 것을 직접 의존으로 올림.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

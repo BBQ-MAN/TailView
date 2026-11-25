@@ -1,0 +1,27 @@
+# 초안: 아직 실행한 적 없다. actions는 커밋 SHA로 고정(D-34). 로컬 관문(verify.sh)을 macOS·Windows에서 그대로 돈다.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # rust-toolchain.toml의 stable·rustfmt·clippy를 rustup이 설치한다.
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # verify.sh의 deny 단계(S9). 버전을 고정해 Cargo.lock처럼 재현 가능하게 한다.
+      - run: cargo install cargo-deny --locked --version 0.20.2
+      - name: verify
+        shell: bash
+        run: ./verify.sh

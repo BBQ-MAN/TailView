@@ -1,0 +1,666 @@
+use super::*;
+use crate::cancel::CancelToken;
+use crate::collection::{FolderCollection, ScanOptions, SortKey};
+use crate::delete::Trasher;
+use crate::pixels::{ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat};
+use crate::source::SourceId;
+use crate::testutil::TempDir;
+use crate::view::Viewport;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+fn viewer_with_image() -> Viewer {
+    let mut v = Viewer::new();
+    v.set_viewport(Viewport {
+        size: Vec2::new(800.0, 600.0),
+        pixels_per_point: 1.0,
+    });
+    v.execute(Command::Open("/x/a.png".into()));
+    v.on_decoded(
+        &SourceId::File {
+            path: "/x/a.png".into(),
+        },
+        Arc::new(DecodedImage {
+            frames: Frames::Still(PixelBuffer {
+                format: PixelFormat::Rgba8,
+                width: 2000,
+                height: 1000,
+                bytes: vec![],
+            }),
+            width: 2000,
+            height: 1000,
+            source_width: 2000,
+            source_height: 1000,
+            color: ColorInfo::default(),
+            orientation: crate::orientation::Orientation::Normal,
+            level: Level::Screen,
+        }),
+    );
+    v
+}
+
+fn chord(c: char, primary: bool) -> KeyChord {
+    KeyChord {
+        key: Key::Char(c),
+        mods: Mods {
+            primary,
+            shift: false,
+            alt: false,
+        },
+    }
+}
+
+#[test]
+fn ids_are_unique_stable_dotted_strings() {
+    let mut seen = HashSet::new();
+    for d in COMMANDS {
+        assert!(seen.insert(d.id.as_str()), "중복 {}", d.id.as_str());
+        assert!(d.id.as_str().contains('.') && d.id.as_str() == d.id.as_str().to_lowercase());
+    }
+    assert!(find_command("view.zoom_in").is_some());
+    assert!(find_command("nope").is_none());
+}
+
+#[test]
+fn every_command_executes_with_and_without_an_image() {
+    for d in COMMANDS {
+        let mut empty = Viewer::new();
+        let _ = empty.execute((d.build)()); // 이미지 없이도 패닉 없음
+        let mut v = viewer_with_image();
+        // 지금 상태에서 켜진 명령만 효과를 따진다(끄진 명령은 아래 시험들이 조건을 확인한다).
+        if !(d.enabled)(&v) {
+            let _ = v.execute((d.build)());
+            continue;
+        }
+        let before = v.state().clone();
+        let before_options = *v.options();
+        let effects = v.execute((d.build)());
+        let changed = v.state() != &before
+            || *v.options() != before_options
+            || !effects.is_empty()
+            || v.source().is_none();
+        assert!(
+            changed
+                || matches!(
+                    d.id.as_str(),
+                    "view.fit"
+                        | "view.reset_view"
+                        | "view.pan"
+                        | "view.move_center"
+                        | "list.sort_name"
+                        | "list.sort_date"
+                        | "list.sort_size"
+                        | "list.sort_reverse"
+                        | "file.drop"
+                        | "ui.help"
+                        | "ui.help_close"
+                ),
+            "{} 효과 없음",
+            d.id.as_str()
+        );
+    }
+}
+
+#[test]
+fn view_commands_are_disabled_without_an_image_but_open_is_always_enabled() {
+    let empty = Viewer::new();
+    let full = viewer_with_image();
+    for d in COMMANDS {
+        let id = d.id.as_str();
+        // 옵션 토글(늘리기·중앙 기준)은 이미지 없이도 켜져 있다.
+        if id.starts_with("view.") && !matches!(id, "view.stretch" | "view.center_large") {
+            assert!(!(d.enabled)(&empty), "{id}");
+            // 방향키 패닝·한 페이지 스크롤은 이미지가 창보다 클 때만 켜진다(아래 시험·options_tests).
+            if !id.starts_with("view.pan_") && !id.starts_with("view.page_") {
+                assert!((d.enabled)(&full), "{id}");
+            }
+        }
+    }
+    let open = find_command("file.open_dialog").map(|d| d.enabled);
+    assert!(open.is_some_and(|f| f(&empty) && f(&full)));
+    let close = find_command("file.close").map(|d| d.enabled);
+    assert!(close.is_some_and(|f| !f(&empty) && f(&full)));
+}
+
+#[test]
+fn every_command_variant_maps_to_a_table_row() {
+    let all = [
+        Command::Open("a".into()),
+        Command::OpenDialog,
+        Command::Close,
+        Command::Quit,
+        Command::Fit,
+        Command::Actual,
+        Command::FitWidth,
+        Command::FitHeight,
+        Command::ZoomIn,
+        Command::ZoomOut,
+        Command::ZoomAt {
+            factor: 2.0,
+            cursor: Vec2::new(0.0, 0.0),
+        },
+        Command::Pan {
+            delta: Vec2::new(1.0, 1.0),
+        },
+        Command::RotateCw,
+        Command::RotateCcw,
+        Command::FlipH,
+        Command::FlipV,
+        Command::ResetView,
+        Command::PanUp,
+        Command::PanDown,
+        Command::PanLeft,
+        Command::PanRight,
+        Command::DismissError,
+        Command::Next,
+        Command::Prev,
+        Command::First,
+        Command::Last,
+        Command::NextTen,
+        Command::PrevTen,
+        Command::SortBy(SortKey::Name),
+        Command::SortBy(SortKey::Date),
+        Command::SortBy(SortKey::Size),
+        Command::ToggleSortOrder,
+        Command::ToggleSubfolders,
+        Command::Drop {
+            entries: vec![],
+            append: false,
+        },
+        Command::Delete,
+        Command::DeleteConfirm,
+        Command::DeleteCancel,
+        Command::ToggleFullscreen,
+        Command::ExitFullscreen,
+        Command::Reveal,
+        Command::NewWindow,
+        Command::AnimToggle,
+        Command::AnimNext,
+        Command::AnimPrev,
+        Command::AnimFirst,
+        Command::AnimLast,
+        Command::HelpToggle,
+        Command::HelpClose,
+        Command::ToggleStretch,
+        Command::ZoomInStep,
+        Command::ZoomOutStep,
+        Command::ZoomInFine,
+        Command::ZoomOutFine,
+        Command::ToggleCenterLarge,
+        Command::MoveTo(crate::view::Anchor::TopLeft),
+        Command::MoveTo(crate::view::Anchor::Top),
+        Command::MoveTo(crate::view::Anchor::TopRight),
+        Command::MoveTo(crate::view::Anchor::Left),
+        Command::MoveTo(crate::view::Anchor::Center),
+        Command::MoveTo(crate::view::Anchor::Right),
+        Command::MoveTo(crate::view::Anchor::BottomLeft),
+        Command::MoveTo(crate::view::Anchor::Bottom),
+        Command::MoveTo(crate::view::Anchor::BottomRight),
+        Command::PageDown,
+        Command::PageUp,
+        Command::WheelFaster,
+        Command::WheelSlower,
+        Command::ToggleBorderless,
+        Command::FitWindow,
+        Command::ToggleZoomControls,
+        Command::ToggleScrollbars,
+        Command::ToggleTitleInfo,
+        Command::ToggleDark,
+        Command::CycleBackground,
+        Command::ToggleChecker,
+    ];
+    for c in &all {
+        assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
+    }
+    assert_eq!(
+        all.len(),
+        COMMANDS.len(),
+        "표에 없는 명령이 있거나 남는 행이 있다"
+    );
+}
+
+#[test]
+fn execute_returns_effects_for_ui_owned_work() {
+    let mut v = Viewer::new();
+    assert_eq!(v.execute(Command::OpenDialog), vec![Effect::ShowOpenDialog]);
+    assert_eq!(v.execute(Command::Quit), vec![Effect::Quit]);
+}
+
+#[test]
+fn default_keymap_has_no_conflicts_and_resolves_defaults() {
+    let km = Keymap::default_keymap();
+    assert_eq!(
+        km.lookup(ViewMode::Single, chord('o', true))
+            .map(|i| i.as_str()),
+        Some("file.open_dialog")
+    );
+    assert_eq!(
+        km.lookup(ViewMode::Single, chord('r', false))
+            .map(|i| i.as_str()),
+        Some("view.rotate_cw")
+    );
+    assert_eq!(
+        km.lookup(ViewMode::Single, chord('0', true))
+            .map(|i| i.as_str()),
+        Some("view.fit")
+    );
+    assert_eq!(km.lookup(ViewMode::Single, chord('q', false)), None);
+    // 표의 모든 기본 키가 실제로 이 명령에 연결된다.
+    for d in COMMANDS {
+        for k in d.keys {
+            assert!(
+                km.bound(ViewMode::Single, *k).contains(&d.id),
+                "{}",
+                d.id.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn keymap_rejects_same_mode_conflicts_and_unknown_ids() {
+    let ok = Keymap::new(vec![(ViewMode::Single, chord('a', false), "view.fit")]);
+    assert!(ok.is_ok());
+    let dup = Keymap::new(vec![
+        (ViewMode::Single, chord('a', false), "view.fit"),
+        (ViewMode::Single, chord('a', false), "view.rotate_cw"),
+    ]);
+    assert_eq!(dup.err(), Some(KeymapError::Conflict));
+    let unknown = Keymap::new(vec![(ViewMode::Single, chord('a', false), "nope.nothing")]);
+    assert_eq!(unknown.err(), Some(KeymapError::UnknownCommand));
+}
+
+#[test]
+fn only_allow_listed_commands_run_remotely() {
+    let allowed: HashSet<&str> = COMMANDS
+        .iter()
+        .filter(|d| d.remote_allowed)
+        .map(|d| d.id.as_str())
+        .collect();
+    for must in [
+        "file.open",
+        "view.zoom_in",
+        "view.zoom_out",
+        "view.fit",
+        "view.actual",
+        "view.fit_width",
+        "view.fit_height",
+        "view.rotate_cw",
+        "view.rotate_ccw",
+        "view.flip_h",
+        "view.flip_v",
+    ] {
+        assert!(allowed.contains(must), "{must}");
+    }
+    for never in ["file.open_dialog", "file.close", "app.quit"] {
+        assert!(!allowed.contains(never), "{never}");
+        assert_eq!(remote_command(never, None), Err(RemoteError::NotAllowed));
+    }
+    assert_eq!(remote_command("no.such", None), Err(RemoteError::Unknown));
+    assert_eq!(
+        remote_command("file.open", None),
+        Err(RemoteError::MissingArg)
+    );
+    assert_eq!(
+        remote_command("file.open", Some("")),
+        Err(RemoteError::MissingArg)
+    );
+    assert_eq!(
+        remote_command("file.open", Some("/a/b.png")),
+        Ok(Command::Open("/a/b.png".into()))
+    );
+    assert_eq!(remote_command("view.zoom_in", None), Ok(Command::ZoomIn));
+}
+
+fn key(k: Key) -> KeyChord {
+    KeyChord {
+        key: k,
+        mods: Mods::default(),
+    }
+}
+
+#[test]
+fn arrow_keys_pan_and_escape_dismisses_the_error_in_the_default_keymap() {
+    let km = Keymap::default_keymap();
+    let id = |k: Key| km.lookup(ViewMode::Single, key(k)).map(|i| i.as_str());
+    assert_eq!(id(Key::Up), Some("view.pan_up"));
+    assert_eq!(id(Key::Down), Some("view.pan_down"));
+    assert_eq!(id(Key::Left), Some("view.pan_left"));
+    assert_eq!(id(Key::Right), Some("view.pan_right"));
+    // Esc는 여러 명령이 나눠 쓴다(열려 있는 도움말이 먼저, 그다음 오류 닫기…). 오류 닫기도 Esc에 걸려 있다.
+    assert_eq!(id(Key::Escape), Some("ui.help_close"));
+    assert!(
+        km.bound(ViewMode::Single, key(Key::Escape))
+            .iter()
+            .any(|i| i.as_str() == "ui.dismiss_error")
+    );
+    // 이름·문구가 표에 있고 도움말 문구가 두 언어로 비어 있지 않다.
+    for id in [
+        "view.pan_up",
+        "view.pan_down",
+        "view.pan_left",
+        "view.pan_right",
+        "ui.dismiss_error",
+    ] {
+        let def = find_command(id).unwrap();
+        for lang in [crate::Lang::Ko, crate::Lang::En] {
+            assert!(!crate::text(lang, def.label).is_empty(), "{id}");
+        }
+    }
+}
+
+#[test]
+fn pan_and_dismiss_commands_are_enabled_only_when_they_can_act_and_never_remote() {
+    let empty = Viewer::new();
+    let mut zoomed = viewer_with_image(); // 2000x1000 그림, 800x600 창
+    let fit = viewer_with_image();
+    zoomed.execute(Command::Actual);
+    for id in [
+        "view.pan_up",
+        "view.pan_down",
+        "view.pan_left",
+        "view.pan_right",
+    ] {
+        let d = find_command(id).unwrap();
+        assert!(
+            !(d.enabled)(&empty) && !(d.enabled)(&fit),
+            "{id}: 창에 맞출 때는 패닝 없음"
+        );
+        assert_eq!(
+            remote_command(id, None),
+            Err(RemoteError::NotAllowed),
+            "{id}"
+        );
+    }
+    // 100%: 2000x1000은 800x600보다 가로로만 큼 → 좌우만 켜진다.
+    let on = |id: &str, v: &Viewer| (find_command(id).unwrap().enabled)(v);
+    assert!(on("view.pan_left", &zoomed) && on("view.pan_right", &zoomed));
+    assert!(on("view.pan_up", &zoomed), "세로도 1000 > 600이라 넘친다");
+    let dismiss = find_command("ui.dismiss_error").unwrap();
+    assert!(!(dismiss.enabled)(&fit));
+    let mut failed = Viewer::new();
+    failed.execute(Command::Open("/x/bad.png".into()));
+    failed.on_failed(
+        &SourceId::File {
+            path: "/x/bad.png".into(),
+        },
+        crate::ViewerError::new(crate::ErrorKind::Corrupt, "x"),
+    );
+    assert!((dismiss.enabled)(&failed));
+    assert_eq!(
+        remote_command("ui.dismiss_error", None),
+        Err(RemoteError::NotAllowed)
+    );
+}
+
+// ---- M2: 탐색·삭제·전체 화면 명령과 방향키 충돌 규칙 ----
+
+#[derive(Debug)]
+struct NoopTrasher;
+impl Trasher for NoopTrasher {
+    fn trash(&self, _: &std::path::Path) -> Result<(), crate::ViewerError> {
+        Ok(())
+    }
+}
+
+/// a, b, c 중 b를 연 폴더 뷰어(800x600 창, 2000x1000 그림은 창에 맞춤 상태).
+fn listed(dir: &TempDir) -> Viewer {
+    for n in ["a.png", "b.png", "c.png"] {
+        dir.write(n, b"x");
+    }
+    let mut v = Viewer::new();
+    v.set_trasher(std::sync::Arc::new(NoopTrasher));
+    v.set_viewport(Viewport {
+        size: Vec2::new(800.0, 600.0),
+        pixels_per_point: 1.0,
+    });
+    v.execute(Command::Open(dir.path().join("b.png")));
+    let c = FolderCollection::scan(dir.path(), &ScanOptions::default(), &CancelToken::default())
+        .unwrap();
+    v.on_scan(&c);
+    v.on_decoded(
+        &SourceId::File {
+            path: dir.path().join("b.png"),
+        },
+        viewer_with_image().image().unwrap().clone(),
+    );
+    v
+}
+
+fn resolved(km: &Keymap, v: &Viewer, k: KeyChord) -> Option<&'static str> {
+    km.resolve(ViewMode::Single, k, v).map(|d| d.id.as_str())
+}
+
+#[test]
+fn arrow_keys_pan_only_when_the_image_is_bigger_than_the_window_otherwise_they_navigate() {
+    let d = TempDir::new();
+    let mut v = listed(&d);
+    let km = Keymap::default_keymap();
+    // 창에 맞춘 상태: 좌우는 이전·다음, 위아래는 할 일이 없다.
+    assert_eq!(resolved(&km, &v, key(Key::Right)), Some("nav.next"));
+    assert_eq!(resolved(&km, &v, key(Key::Left)), Some("nav.prev"));
+    assert_eq!(resolved(&km, &v, key(Key::Up)), None);
+    // 크게 확대: 같은 키가 패닝이 된다.
+    v.execute(Command::Actual);
+    assert_eq!(resolved(&km, &v, key(Key::Right)), Some("view.pan_right"));
+    assert_eq!(resolved(&km, &v, key(Key::Left)), Some("view.pan_left"));
+    assert_eq!(resolved(&km, &v, key(Key::Up)), Some("view.pan_up"));
+    assert_eq!(resolved(&km, &v, key(Key::Down)), Some("view.pan_down"));
+    // 다시 맞추면 이전·다음으로 돌아온다.
+    v.execute(Command::Fit);
+    assert_eq!(resolved(&km, &v, key(Key::Right)), Some("nav.next"));
+    // PageUp/Down·Home/End는 확대와 상관없이 이동이다.
+    v.execute(Command::Actual);
+    assert_eq!(resolved(&km, &v, key(Key::PageDown)), Some("nav.next"));
+    assert_eq!(resolved(&km, &v, key(Key::PageUp)), Some("nav.prev"));
+    assert_eq!(resolved(&km, &v, key(Key::Home)), Some("nav.first"));
+    assert_eq!(resolved(&km, &v, key(Key::End)), Some("nav.last"));
+}
+
+#[test]
+fn navigation_commands_are_disabled_at_the_ends_and_in_an_empty_viewer() {
+    let d = TempDir::new();
+    let mut v = listed(&d);
+    let on = |v: &Viewer, id: &str| (find_command(id).unwrap().enabled)(v);
+    for id in [
+        "nav.next",
+        "nav.prev",
+        "nav.first",
+        "nav.last",
+        "nav.next10",
+        "nav.prev10",
+    ] {
+        assert!(on(&v, id), "{id}");
+        assert!(!on(&Viewer::new(), id), "{id}");
+    }
+    v.execute(Command::Last);
+    assert!(!on(&v, "nav.next") && !on(&v, "nav.last") && !on(&v, "nav.next10"));
+    assert!(on(&v, "nav.prev") && on(&v, "nav.first"));
+    v.execute(Command::First);
+    assert!(!on(&v, "nav.prev") && !on(&v, "nav.first") && !on(&v, "nav.prev10"));
+}
+
+#[test]
+fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
+    let km = Keymap::default_keymap();
+    let mut shared: Vec<(String, Vec<&str>)> = Vec::new();
+    for d in COMMANDS {
+        for &k in d.keys {
+            let bound = km.bound(ViewMode::Single, k);
+            let key = format!("{k:?}");
+            if bound.len() > 1 && !shared.iter().any(|(n, _)| *n == key) {
+                shared.push((key, bound.iter().map(|i| i.as_str()).collect()));
+            }
+        }
+    }
+    shared.sort();
+    let names: Vec<_> = shared.iter().map(|(_, v)| v.clone()).collect();
+    // 방향키(패닝이 먼저, 아니면 이동)와 Esc(도움말 → 오류 배너 → 삭제 확인 → 전체 화면) 말고는 공유 키가 없다.
+    // 스페이스는 재생·정지 → 한 페이지 스크롤 → 다음 사진(Shift는 이전 방향) 순서다.
+    assert_eq!(shared.len(), 5, "{shared:?}");
+    assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
+    assert!(names.contains(&vec!["view.page_up", "nav.prev"]));
+    assert!(names.contains(&vec!["view.pan_left", "nav.prev"]));
+    assert!(names.contains(&vec!["view.pan_right", "nav.next"]));
+    assert!(names.contains(&vec![
+        "ui.help_close",
+        "ui.dismiss_error",
+        "file.delete_cancel",
+        "window.fullscreen_exit"
+    ]));
+}
+
+#[test]
+fn escape_closes_one_thing_at_a_time_dialog_then_banner_then_fullscreen() {
+    let d = TempDir::new();
+    let mut v = listed(&d);
+    let km = Keymap::default_keymap();
+    let esc = key(Key::Escape);
+    assert_eq!(resolved(&km, &v, esc), None);
+    v.execute(Command::ToggleFullscreen);
+    assert_eq!(resolved(&km, &v, esc), Some("window.fullscreen_exit"));
+    v.execute(Command::Delete);
+    assert_eq!(resolved(&km, &v, esc), Some("file.delete_cancel"));
+    assert_eq!(
+        resolved(&km, &v, key(Key::Enter)),
+        Some("file.delete_confirm")
+    );
+    v.execute(Command::DeleteCancel);
+    v.on_failed(
+        &SourceId::File {
+            path: d.path().join("b.png"),
+        },
+        crate::ViewerError::new(crate::ErrorKind::Corrupt, "x"),
+    );
+    assert_eq!(resolved(&km, &v, esc), Some("ui.dismiss_error"));
+    v.execute(Command::DismissError);
+    assert_eq!(resolved(&km, &v, esc), Some("window.fullscreen_exit"));
+}
+
+#[test]
+fn delete_and_fullscreen_keys() {
+    let d = TempDir::new();
+    let v = listed(&d);
+    let km = Keymap::default_keymap();
+    assert_eq!(resolved(&km, &v, key(Key::Delete)), Some("file.delete"));
+    assert_eq!(
+        resolved(&km, &v, key(Key::F(11))),
+        Some("window.fullscreen")
+    );
+    assert_eq!(
+        resolved(&km, &v, chord('f', false)),
+        Some("window.fullscreen")
+    );
+    // 휴지통 구현이 없는 뷰어에서는 삭제 키가 아무것도 하지 않는다.
+    let mut no_trash = Viewer::new();
+    no_trash.execute(Command::Open(d.path().join("a.png")));
+    assert_eq!(resolved(&km, &no_trash, key(Key::Delete)), None);
+}
+
+#[test]
+fn sort_subfolder_and_ten_step_keys_do_not_collide_with_existing_ones() {
+    let km = Keymap::default_keymap();
+    let alt = |c: char| KeyChord {
+        key: Key::Char(c),
+        mods: Mods {
+            primary: false,
+            shift: false,
+            alt: true,
+        },
+    };
+    let id = |k: KeyChord| km.lookup(ViewMode::Single, k).map(|i| i.as_str());
+    assert_eq!(id(alt('1')), Some("list.sort_name"));
+    assert_eq!(id(alt('2')), Some("list.sort_date"));
+    assert_eq!(id(alt('3')), Some("list.sort_size"));
+    assert_eq!(id(alt('0')), Some("list.sort_reverse"));
+    assert_eq!(id(chord('s', false)), Some("list.subfolders"));
+    let shift = |k| KeyChord {
+        key: k,
+        mods: Mods {
+            primary: false,
+            shift: true,
+            alt: false,
+        },
+    };
+    assert_eq!(id(shift(Key::Right)), Some("nav.next10"));
+    assert_eq!(id(shift(Key::PageUp)), Some("nav.prev10"));
+    assert_eq!(id(chord('n', true)), Some("file.new_window"));
+    // 기존 키는 그대로.
+    assert_eq!(id(chord('0', true)), Some("view.fit"));
+    assert_eq!(id(chord('r', false)), Some("view.rotate_cw"));
+    let _ = SortKey::Name;
+}
+
+#[test]
+fn navigation_is_remote_allowed_but_deleting_and_the_rest_of_m2_are_not() {
+    for ok in [
+        "nav.next",
+        "nav.prev",
+        "nav.first",
+        "nav.last",
+        "nav.next10",
+        "nav.prev10",
+    ] {
+        assert!(remote_command(ok, None).is_ok(), "{ok}");
+    }
+    assert_eq!(remote_command("nav.next", None), Ok(Command::Next));
+    for never in [
+        "file.delete",
+        "file.delete_confirm",
+        "file.delete_cancel",
+        "file.drop",
+        "file.reveal",
+        "file.new_window",
+        "window.fullscreen",
+        "window.fullscreen_exit",
+        "list.subfolders",
+        "list.sort_name",
+        "list.sort_date",
+        "list.sort_size",
+        "list.sort_reverse",
+    ] {
+        assert_eq!(
+            remote_command(never, None),
+            Err(RemoteError::NotAllowed),
+            "{never}"
+        );
+    }
+}
+
+#[test]
+fn the_help_opens_with_f1_or_question_mark_closes_with_esc_first_and_freezes_the_rest() {
+    let d = TempDir::new();
+    let mut v = listed(&d);
+    let km = Keymap::default_keymap();
+    for k in [key(Key::F(1)), key(Key::Char('?'))] {
+        assert_eq!(resolved(&km, &v, k), Some("ui.help"));
+    }
+    assert_eq!(
+        resolved(&km, &v, key(Key::Escape)),
+        None,
+        "닫을 것이 없으면 Esc는 아무것도 안 한다"
+    );
+    v.execute(Command::HelpToggle);
+    assert!(v.help_open());
+    // 열려 있으면 Esc는 먼저 도움말을 닫는다(오류 닫기·전체 화면보다 앞).
+    v.execute(Command::ToggleFullscreen);
+    assert!(
+        !v.fullscreen().is_active(),
+        "도움말이 떠 있는 동안 다른 명령은 무시된다"
+    );
+    assert!(v.execute(Command::Next).is_empty());
+    assert!(v.execute(Command::Delete).is_empty() && v.pending_delete().is_none());
+    assert_eq!(resolved(&km, &v, key(Key::Escape)), Some("ui.help_close"));
+    v.execute(Command::HelpClose);
+    assert!(!v.help_open());
+    // 같은 키로 다시 열고 닫을 수 있다. 끝내기는 열려 있어도 통한다.
+    v.execute(Command::HelpToggle);
+    v.execute(Command::HelpToggle);
+    assert!(!v.help_open());
+    v.execute(Command::HelpToggle);
+    assert_eq!(v.execute(Command::Quit), vec![Effect::Quit]);
+    // 도움말 명령은 원격으로 부를 수 없다.
+    assert!(
+        remote_command("ui.help", None).is_err() && remote_command("ui.help_close", None).is_err()
+    );
+}

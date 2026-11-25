@@ -1,0 +1,313 @@
+//! 문구 표(ko·en). 키마다 두 언어 문장을 함께 적어야 컴파일된다(빠지면 문법 오류).
+
+/// 표시 언어. 기본은 한국어.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Lang {
+    #[default]
+    Ko,
+    En,
+}
+
+impl Lang {
+    /// "ko", "ko-KR", "en_US" 같은 로케일 태그에서 고른다. 모르면 한국어.
+    pub fn from_tag(tag: &str) -> Self {
+        if tag.len() >= 2 && tag.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("en")) {
+            Self::En
+        } else {
+            Self::Ko
+        }
+    }
+}
+
+macro_rules! msg_keys {
+    ($($key:ident => ($ko:expr, $en:expr),)*) => {
+        /// 문구 키.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum MsgKey { $($key,)* }
+
+        impl MsgKey {
+            /// 모든 키(테스트·도움말 표용).
+            pub const ALL: &'static [MsgKey] = &[$(MsgKey::$key,)*];
+        }
+
+        /// 키의 문장. `{이름}` 자리표시자는 `tr`이 채운다.
+        pub fn text(lang: Lang, key: MsgKey) -> &'static str {
+            match (lang, key) {
+                $((Lang::Ko, MsgKey::$key) => $ko, (Lang::En, MsgKey::$key) => $en,)*
+            }
+        }
+    };
+}
+
+msg_keys! {
+    AppName => ("꼬리뷰", "tailview"),
+    OpenFailed => ("열 수 없음: {reason}", "Cannot open: {reason}"),
+    Details => ("자세히", "Details"),
+    FilterImages => ("이미지 파일", "Image files"),
+    Loading => ("여는 중…", "Opening…"),
+    EmptyHint => ("이미지를 끌어다 놓거나 열기를 누르세요", "Drop an image here or press Open"),
+    ReasonNotFound => ("파일을 찾을 수 없음", "File not found"),
+    ReasonPermission => ("읽을 권한이 없음", "No permission to read"),
+    ReasonNotRegular => ("일반 파일이 아님", "Not a regular file"),
+    ReasonFileTooLarge => ("파일이 너무 큼", "File too large"),
+    ReasonBadPath => ("허용되지 않는 경로", "Path not allowed"),
+    ReasonUnsupported => ("지원하지 않는 형식", "Unsupported format"),
+    ReasonCorrupt => ("손상된 파일", "Damaged file"),
+    ReasonTooLarge => ("이미지가 너무 큼", "Image too large"),
+    ReasonOutOfMemory => ("메모리 부족", "Out of memory"),
+    ReasonTimeout => ("시간 초과", "Timed out"),
+    ReasonCancelled => ("취소됨", "Cancelled"),
+    ReasonBusy => ("디코더가 응답하지 않음", "Decoder not responding"),
+    ReasonInternal => ("내부 오류", "Internal error"),
+    ReasonIo => ("읽기 오류", "Read error"),
+    CmdOpenPath => ("경로로 열기", "Open path"),
+    CmdOpenDialog => ("열기…", "Open…"),
+    CmdClose => ("닫기", "Close"),
+    CmdQuit => ("끝내기", "Quit"),
+    CmdFit => ("창에 맞춤", "Fit to window"),
+    CmdActual => ("원본 크기", "Actual size"),
+    CmdFitWidth => ("폭 맞춤", "Fit width"),
+    CmdFitHeight => ("높이 맞춤", "Fit height"),
+    CmdZoomIn => ("확대", "Zoom in"),
+    CmdZoomOut => ("축소", "Zoom out"),
+    CmdZoomAt => ("커서 위치 확대", "Zoom at cursor"),
+    CmdPan => ("이동", "Pan"),
+    CmdRotateCw => ("시계 방향 회전", "Rotate clockwise"),
+    CmdRotateCcw => ("반시계 방향 회전", "Rotate counter-clockwise"),
+    CmdFlipH => ("좌우 뒤집기", "Flip horizontally"),
+    CmdFlipV => ("상하 뒤집기", "Flip vertically"),
+    CmdResetView => ("보기 초기화", "Reset view"),
+    CmdPanUp => ("위로 이동", "Pan up"),
+    CmdPanDown => ("아래로 이동", "Pan down"),
+    CmdPanLeft => ("왼쪽으로 이동", "Pan left"),
+    CmdPanRight => ("오른쪽으로 이동", "Pan right"),
+    CmdDismissError => ("오류 닫기", "Dismiss error"),
+    CmdNext => ("다음 사진", "Next image"),
+    CmdPrev => ("이전 사진", "Previous image"),
+    CmdFirst => ("처음 사진", "First image"),
+    CmdLast => ("마지막 사진", "Last image"),
+    CmdNextTen => ("10장 뒤로", "Forward 10 images"),
+    CmdPrevTen => ("10장 앞으로", "Back 10 images"),
+    CmdSortName => ("이름순 정렬", "Sort by name"),
+    CmdSortDate => ("날짜순 정렬", "Sort by date"),
+    CmdSortSize => ("크기순 정렬", "Sort by size"),
+    CmdSortReverse => ("정렬 방향 바꾸기", "Reverse sort order"),
+    CmdSubfolders => ("하위 폴더 포함", "Include subfolders"),
+    CmdDrop => ("놓은 파일 열기", "Open dropped files"),
+    CmdDelete => ("휴지통으로 삭제", "Move to trash"),
+    CmdDeleteConfirm => ("삭제", "Delete"),
+    CmdDeleteCancel => ("취소", "Cancel"),
+    CmdFullscreen => ("전체 화면", "Full screen"),
+    CmdFullscreenExit => ("전체 화면 끝내기", "Exit full screen"),
+    CmdReveal => ("파일 위치 표시", "Show in folder"),
+    CmdNewWindow => ("새 창으로 열기", "Open in new window"),
+    CmdAnimToggle => ("재생 / 일시정지", "Play / pause"),
+    CmdAnimNext => ("다음 프레임", "Next frame"),
+    CmdAnimPrev => ("이전 프레임", "Previous frame"),
+    CmdAnimFirst => ("첫 프레임", "First frame"),
+    CmdAnimLast => ("마지막 프레임", "Last frame"),
+    AnimInfo => (
+        "프레임 {frame} / {count}  ·  {seconds}초  ·  {state}",
+        "Frame {frame} / {count}  ·  {seconds} s  ·  {state}"
+    ),
+    AnimPlaying => ("재생 중", "playing"),
+    AnimPaused => ("일시정지", "paused"),
+    AnimFinished => ("재생 끝", "finished"),
+    AnimStill => ("정지 화면(메모리 부족)", "still (low memory)"),
+    AnimBroken => ("일부 프레임을 읽지 못함", "some frames unreadable"),
+    CmdStretch => ("작은 그림 늘려 꽉 채우기", "Stretch small images to fit"),
+    CmdZoomInStep => ("단계 확대", "Zoom in (step)"),
+    CmdZoomOutStep => ("단계 축소", "Zoom out (step)"),
+    CmdZoomInFine => ("1% 확대", "Zoom in 1%"),
+    CmdZoomOutFine => ("1% 축소", "Zoom out 1%"),
+    CmdCenterLarge => ("큰 그림은 중앙 기준으로", "Center large images"),
+    CmdMoveTopLeft => ("그림을 왼쪽 위에 붙이기", "Move image to top left"),
+    CmdMoveTop => ("그림을 위쪽에 붙이기", "Move image to top"),
+    CmdMoveTopRight => ("그림을 오른쪽 위에 붙이기", "Move image to top right"),
+    CmdMoveLeft => ("그림을 왼쪽에 붙이기", "Move image to left"),
+    CmdMoveCenter => ("그림을 가운데에 놓기", "Move image to center"),
+    CmdMoveRight => ("그림을 오른쪽에 붙이기", "Move image to right"),
+    CmdMoveBottomLeft => ("그림을 왼쪽 아래에 붙이기", "Move image to bottom left"),
+    CmdMoveBottom => ("그림을 아래쪽에 붙이기", "Move image to bottom"),
+    CmdMoveBottomRight => ("그림을 오른쪽 아래에 붙이기", "Move image to bottom right"),
+    CmdPageDown => ("한 화면 아래로 (끝이면 다음 사진)", "Scroll down a page (next image at the end)"),
+    CmdPageUp => ("한 화면 위로 (끝이면 이전 사진)", "Scroll up a page (previous image at the top)"),
+    CmdWheelFaster => ("휠 확대 빠르게", "Faster wheel zoom"),
+    CmdWheelSlower => ("휠 확대 느리게", "Slower wheel zoom"),
+    CmdBorderless => ("창 테두리 숨기기·보이기", "Hide / show window border"),
+    CmdFitWindow => ("창 크기를 그림에 맞추기", "Fit window to image"),
+    CmdZoomControls => ("줌 컨트롤 표시·숨기기", "Show / hide zoom controls"),
+    CmdScrollbars => ("스크롤바 표시·숨기기", "Show / hide scroll bars"),
+    CmdTitleInfo => ("제목줄에 크기 정보 표시·숨기기", "Show / hide size info in title"),
+    CmdDarkMode => ("다크 모드", "Dark mode"),
+    CmdBackground => ("배경색 바꾸기", "Change background color"),
+    CmdChecker => ("투명 이미지 격자 배경", "Transparency checkerboard"),
+    TitleInfo => ("{width}×{height}, {size}", "{width}×{height}, {size}"),
+    TitleInfoNoSize => ("{width}×{height}", "{width}×{height}"),
+    ZoomPercent => ("{percent}%", "{percent}%"),
+    CmdHelp => ("도움말(단축키)", "Help (shortcuts)"),
+    CmdHelpClose => ("도움말 닫기", "Close help"),
+    HelpTitle => ("도움말 — 단축키", "Help — shortcuts"),
+    HelpCloseButton => ("닫기 (Esc)", "Close (Esc)"),
+    HelpHint => ("F1 또는 Esc로 닫습니다", "Close with F1 or Esc"),
+    HelpNoKey => ("마우스·끌어 놓기", "mouse / drag and drop"),
+    RecentFolders => ("최근 폴더", "Recent folders"),
+    DeleteTitle => ("휴지통으로 보낼까요?", "Move to the trash?"),
+    DeleteBody => (
+        "‘{name}’({size})을(를) 휴지통으로 옮깁니다.",
+        "“{name}” ({size}) will be moved to the trash."
+    ),
+    DeleteChanged => (
+        "파일이 바뀌어 삭제를 취소했습니다",
+        "The file changed, so deleting was cancelled"
+    ),
+    DeleteFailed => ("삭제하지 못함: {reason}", "Could not delete: {reason}"),
+    ListTruncated => (
+        "파일이 너무 많아 일부만 보여 줍니다",
+        "Too many files; only part of them are listed"
+    ),
+    LaunchFailed => (
+        "다른 프로그램을 시작하지 못함: {reason}",
+        "Could not start another program: {reason}"
+    ),
+    ScanFailed => ("폴더를 읽지 못함: {reason}", "Could not read the folder: {reason}"),
+    SettingsSaveFailed => (
+        "설정을 저장하지 못했습니다. 계속 다시 시도합니다",
+        "Could not save settings. Will keep retrying"
+    ),
+    SortLabelName => ("이름", "Name"),
+    SortLabelDate => ("날짜", "Date"),
+    SortLabelSize => ("크기", "Size"),
+    SortAscending => ("오름차순", "ascending"),
+    SortDescending => ("내림차순", "descending"),
+    StatusLine => (
+        "{name}   {position}   {sort} {order}",
+        "{name}   {position}   {sort} {order}"
+    ),
+    PanicNotice => (
+        "예기치 않은 오류로 꼬리뷰를 종료합니다. 열려 있던 파일은 바뀌지 않았습니다.",
+        "tailview hit an unexpected error and will close. Your files were not changed."
+    ),
+}
+
+/// `{이름}` 자리표시자를 인자로 바꾼 문장.
+pub fn tr(lang: Lang, key: MsgKey, args: &[(&str, &str)]) -> String {
+    args.iter()
+        .fold(text(lang, key).to_string(), |s, (name, value)| {
+            s.replace(&format!("{{{name}}}"), value)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_is_non_empty_in_both_languages() {
+        for &key in MsgKey::ALL {
+            for lang in [Lang::Ko, Lang::En] {
+                assert!(!text(lang, key).trim().is_empty(), "{key:?} {lang:?}");
+            }
+        }
+    }
+
+    /// 두 언어가 같거나 한글이 없어도 되는 키(숫자·기호·자리표시자만 있는 문장).
+    const LANGUAGE_NEUTRAL: &[MsgKey] = &[
+        MsgKey::StatusLine,
+        MsgKey::TitleInfo,
+        MsgKey::TitleInfoNoSize,
+        MsgKey::ZoomPercent,
+    ];
+
+    #[test]
+    fn korean_texts_are_really_korean_and_differ_from_the_english_ones() {
+        let hangul = |s: &str| s.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+        for &key in MsgKey::ALL {
+            if LANGUAGE_NEUTRAL.contains(&key) {
+                continue;
+            }
+            let (ko, en) = (text(Lang::Ko, key), text(Lang::En, key));
+            assert!(hangul(ko), "{key:?}: 한국어 문구에 한글이 없다: {ko}");
+            assert_ne!(ko, en, "{key:?}: 번역이 안 됨(두 언어가 같다)");
+            assert!(!hangul(en), "{key:?}: 영어 문구에 한글이 섞였다: {en}");
+        }
+    }
+
+    /// 문장 속 `{이름}` 자리표시자들(정렬해서).
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut v: Vec<&str> = text
+            .split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split('}').next())
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn placeholders_match_between_languages() {
+        for &key in MsgKey::ALL {
+            assert_eq!(
+                placeholders(text(Lang::Ko, key)),
+                placeholders(text(Lang::En, key)),
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_dialog_texts_name_the_file_and_its_size_in_both_languages() {
+        for lang in [Lang::Ko, Lang::En] {
+            let s = tr(
+                lang,
+                MsgKey::DeleteBody,
+                &[("name", "사진 10.png"), ("size", "1.2 MB")],
+            );
+            assert!(
+                s.contains("사진 10.png") && s.contains("1.2 MB") && !s.contains('{'),
+                "{s}"
+            );
+            let f = tr(lang, MsgKey::DeleteFailed, &[("reason", "X")]);
+            assert!(f.contains('X') && !f.contains('{'));
+        }
+        assert!(text(Lang::Ko, MsgKey::DeleteTitle).contains("휴지통"));
+        assert!(text(Lang::Ko, MsgKey::CmdReveal).contains("위치"));
+        assert!(text(Lang::Ko, MsgKey::CmdFullscreen).contains("전체 화면"));
+    }
+
+    #[test]
+    fn tr_fills_named_arguments() {
+        assert_eq!(
+            tr(Lang::Ko, MsgKey::OpenFailed, &[("reason", "X")]),
+            "열 수 없음: X"
+        );
+        assert_eq!(
+            tr(Lang::En, MsgKey::OpenFailed, &[("reason", "X")]),
+            "Cannot open: X"
+        );
+    }
+
+    #[test]
+    fn lang_from_tag() {
+        assert_eq!(Lang::from_tag("en-US"), Lang::En);
+        assert_eq!(Lang::from_tag("EN"), Lang::En);
+        assert_eq!(Lang::from_tag("ko_KR"), Lang::Ko);
+        assert_eq!(Lang::from_tag(""), Lang::Ko);
+        assert_eq!(Lang::from_tag("한국"), Lang::Ko);
+    }
+
+    #[test]
+    fn panic_notice_has_no_placeholders_and_keeps_the_promise_not_to_leak_details() {
+        for lang in [Lang::Ko, Lang::En] {
+            let t = text(lang, MsgKey::PanicNotice);
+            assert!(!t.contains('{') && !t.trim().is_empty(), "{lang:?}");
+        }
+        assert!(text(Lang::Ko, MsgKey::PanicNotice).contains("종료"));
+    }
+
+    #[test]
+    fn app_name_matches_spec() {
+        assert_eq!(text(Lang::Ko, MsgKey::AppName), "꼬리뷰");
+        assert_eq!(text(Lang::En, MsgKey::AppName), "tailview");
+    }
+}
