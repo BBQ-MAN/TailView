@@ -37,6 +37,15 @@ pub struct Args {
     /// `--no-prefetch`: 이웃 미리 디코드를 끈다(P4 미적중 측정).
     #[cfg(feature = "control")]
     pub no_prefetch: bool,
+    /// `--bench-scroll <폴더>`: 웹툰으로 연속 스크롤하며 프레임 시간·화면 채움을 JSON 한 줄로 내고 끝낸다(P9).
+    #[cfg(feature = "control")]
+    pub bench_scroll: Option<PathBuf>,
+    /// `--seconds <N>`: 스크롤 시간(기본 30 s).
+    #[cfg(feature = "control")]
+    pub scroll_seconds: u64,
+    /// `--speed <N>`: 스크롤 속도(논리 px/s, 기본 3000).
+    #[cfg(feature = "control")]
+    pub scroll_speed: u64,
 }
 
 #[cfg(feature = "control")]
@@ -52,6 +61,9 @@ impl Default for Args {
             flip_count: 100,
             flip_interval_ms: 100,
             no_prefetch: false,
+            bench_scroll: None,
+            scroll_seconds: 30,
+            scroll_speed: 3000,
         }
     }
 }
@@ -62,7 +74,10 @@ impl Args {
     pub fn is_bench(&self) -> bool {
         #[cfg(feature = "control")]
         {
-            self.bench_open.is_some() || self.bench_empty || self.bench_flip.is_some()
+            self.bench_open.is_some()
+                || self.bench_empty
+                || self.bench_flip.is_some()
+                || self.bench_scroll.is_some()
         }
         #[cfg(not(feature = "control"))]
         {
@@ -115,8 +130,11 @@ pub fn session_settings(
 enum Awaiting {
     BenchOpen,
     BenchFlip,
+    BenchScroll,
     Count,
     Interval,
+    Seconds,
+    Speed,
 }
 
 /// 프로그램 이름을 뺀 인자 목록을 해석한다. `--` 뒤는 모두 경로다.
@@ -140,6 +158,13 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
                         .unwrap_or(out.flip_count);
                 }
                 Awaiting::Interval => out.flip_interval_ms = number.unwrap_or(out.flip_interval_ms),
+                Awaiting::BenchScroll => out.bench_scroll = Some(PathBuf::from(arg)),
+                Awaiting::Seconds => {
+                    out.scroll_seconds = number.filter(|&n| n > 0).unwrap_or(out.scroll_seconds);
+                }
+                Awaiting::Speed => {
+                    out.scroll_speed = number.filter(|&n| n > 0).unwrap_or(out.scroll_speed);
+                }
             }
             continue;
         }
@@ -154,6 +179,12 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             Some("--bench-open") => awaiting = Some(Awaiting::BenchOpen),
             #[cfg(feature = "control")]
             Some("--bench-flip") => awaiting = Some(Awaiting::BenchFlip),
+            #[cfg(feature = "control")]
+            Some("--bench-scroll") => awaiting = Some(Awaiting::BenchScroll),
+            #[cfg(feature = "control")]
+            Some("--seconds") => awaiting = Some(Awaiting::Seconds),
+            #[cfg(feature = "control")]
+            Some("--speed") => awaiting = Some(Awaiting::Speed),
             #[cfg(feature = "control")]
             Some("--count") => awaiting = Some(Awaiting::Count),
             #[cfg(feature = "control")]
@@ -389,6 +420,7 @@ mod tests {
         assert!(args(&["--bench-flip", "dir"]).is_bench());
         assert!(args(&["--bench-open", "a.jpg"]).is_bench());
         assert!(args(&["--bench-empty"]).is_bench());
+        assert!(args(&["--bench-scroll", "dir"]).is_bench());
         assert!(!args(&["--control", "a.jpg"]).is_bench());
         assert!(!args(&[]).is_bench());
     }
@@ -454,6 +486,7 @@ mod tests {
             &["--bench-empty"],
             &["--bench-open", "a.jpg"],
             &["--bench-flip", "d"],
+            &["--bench-scroll", "d"],
         ] {
             let home = FakeHome::new("iso");
             let file = home.user_file();
@@ -524,6 +557,19 @@ mod tests {
         assert!(args(&["--bench-empty"]).bench_empty);
         // 값이 없는 --bench-open은 벤치를 켜지 않는다.
         assert_eq!(args(&["--bench-open"]).bench_open, None);
+    }
+
+    #[cfg(feature = "control")]
+    #[test]
+    fn scroll_bench_flags_parse_with_defaults_and_ignore_bad_numbers() {
+        let a = args(&["--bench-scroll", "dir"]);
+        assert_eq!(a.bench_scroll, Some(PathBuf::from("dir")));
+        assert_eq!((a.scroll_seconds, a.scroll_speed), (30, 3000));
+        let a = args(&["--bench-scroll", "d", "--seconds", "5", "--speed", "1500"]);
+        assert_eq!((a.scroll_seconds, a.scroll_speed), (5, 1500));
+        let a = args(&["--seconds", "x", "--speed", "0"]);
+        assert_eq!((a.scroll_seconds, a.scroll_speed), (30, 3000));
+        assert_eq!(args(&["--bench-scroll"]).bench_scroll, None);
     }
 
     #[cfg(feature = "control")]

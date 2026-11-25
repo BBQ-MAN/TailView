@@ -6,18 +6,21 @@
 //! 보이는 타일만 올리고(`MAX_RESIDENT_TILES`개까지 남긴다), 한 장에 들어가는 작은 이미지는 타일 하나(덧댐 없음)다.
 //! 여러 타일이면 이웃 픽셀 1칸을 덧대 보간이 타일 경계에서도 한 장짜리와 같게 한다.
 
-use eframe::egui;
-use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor, wgpu};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
-use tailview_core::{
-    DecodedImage, ErrorKind, Orientation, PixelBuffer, PixelFormat, Rect, ViewerError,
+mod callback;
+mod tiles;
+
+pub use callback::{
+    ClearCallback, ImageCallback, PaintLog, SLOT_COUNT, SlotPool, Source, UploadFailure, install,
+    take_failure, take_prepare_nanos,
+};
+pub use tiles::{
+    MAX_RESIDENT_TILES, TILE_SIDE, TileSpan, max_visible_tiles, rect_to_ndc, reserved_tiles,
+    tile_grid, tile_ndc, uv_matrix,
 };
 
-/// 타일 한 변(픽셀). 장치 한도가 더 작으면 그것에 맞춘다.
-pub const TILE_SIDE: u32 = 2048;
-/// GPU에 남겨 두는 타일 수의 상한(보이는 타일은 늘 올라가 있다).
-pub const MAX_RESIDENT_TILES: usize = 8;
+use eframe::egui_wgpu::wgpu;
+use tailview_core::{ErrorKind, Orientation, PixelBuffer, PixelFormat, ViewerError};
+use tiles::{PARAMS_SIZE, on_screen, params_bytes, tile_pixels};
 
 const SHADER: &str = r#"
 struct Params {
@@ -73,179 +76,6 @@ fn fs_linear(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(linear_from_gamma(t.rgb) * t.a, t.a);
 }
 "#;
-
-const PARAMS_SIZE: u64 = 48;
-
-/// 화면(표시) 점 → 텍스처 좌표 행렬 `[a, b, c, d]`: `uv = 0.5 + (a·dx + b·dy, c·dx + d·dy)`.
-/// `Orientation::apply`(원본 → 화면)의 역행렬(직교 행렬이라 전치)이다.
-pub fn uv_matrix(o: Orientation) -> [f32; 4] {
-    let (a, c) = o.apply((1, 0));
-    let (b, d) = o.apply((0, 1));
-    [a as f32, c as f32, b as f32, d as f32]
-}
-
-/// 캔버스(왼쪽 위 기준 점 단위) 안의 사각형 → NDC `[왼, 위, 오른, 아래]`. 캔버스가 비면 모두 0.
-pub fn rect_to_ndc(rect: Rect, canvas: (f32, f32)) -> [f32; 4] {
-    let (cw, ch) = canvas;
-    if !(cw > 0.0 && ch > 0.0) {
-        return [0.0; 4];
-    }
-    let x = |v: f32| v / cw * 2.0 - 1.0;
-    let y = |v: f32| 1.0 - v / ch * 2.0;
-    [
-        x(rect.min.x),
-        y(rect.min.y),
-        x(rect.min.x + rect.size.x),
-        y(rect.min.y + rect.size.y),
-    ]
-}
-
-fn params_bytes(rect: [f32; 4], orient: [f32; 4], uvbox: [f32; 4]) -> [u8; PARAMS_SIZE as usize] {
-    let mut out = [0u8; PARAMS_SIZE as usize];
-    let bytes = rect
-        .into_iter()
-        .chain(orient)
-        .chain(uvbox)
-        .flat_map(f32::to_ne_bytes);
-    for (dst, b) in out.iter_mut().zip(bytes) {
-        *dst = b;
-    }
-    out
-}
-
-/// 격자 한 칸의 원본 픽셀 범위.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TileSpan {
-    pub col: u32,
-    pub row: u32,
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
-
-/// `w`×`h` 이미지를 한 변 `side` 이하 타일로 나눈 격자(왼쪽 위부터 행 우선). 빈 크기·`side == 0`이면 빈 목록.
-pub fn tile_grid(w: u32, h: u32, side: u32) -> Vec<TileSpan> {
-    if w == 0 || h == 0 || side == 0 {
-        return Vec::new();
-    }
-    let cols = w.div_ceil(side);
-    let rows = h.div_ceil(side);
-    (0..rows)
-        .flat_map(|row| {
-            (0..cols).map(move |col| {
-                let (x, y) = (col * side, row * side);
-                TileSpan {
-                    col,
-                    row,
-                    x,
-                    y,
-                    w: side.min(w - x),
-                    h: side.min(h - y),
-                }
-            })
-        })
-        .collect()
-}
-
-/// 화면(`view_w`×`view_h` 물리 픽셀)에 동시에 걸칠 수 있는 타일 칸 수의 상한: 한 변마다 `올림(화면 / side) + 1`(칸 경계에
-/// 걸치는 한 칸). 화면 크기가 이상하면(NaN·무한·음수)·`side == 0`이면 0.
-pub fn max_visible_tiles(view_w: f32, view_h: f32, side: u32) -> usize {
-    if side == 0 || ![view_w, view_h].iter().all(|v| v.is_finite() && *v >= 0.0) {
-        return 0;
-    }
-    let per_axis = |v: f32| (v / side as f32).ceil() as usize + 1;
-    per_axis(view_w).saturating_mul(per_axis(view_h))
-}
-
-/// GPU 예약이 쳐야 하는 동시 상주 타일 수: 격자 칸 수와 `max(MAX_RESIDENT_TILES, 보이는 칸 상한)` 중 작은 쪽.
-/// 보이는 타일은 상한을 넘어도 전부 올라가므로(안 보이는 것만 내보낸다) 예약이 그 수를 덮어야 한다.
-pub fn reserved_tiles(w: u32, h: u32, side: u32, view_w: f32, view_h: f32) -> usize {
-    if w == 0 || h == 0 || side == 0 {
-        return 0;
-    }
-    let grid = (w.div_ceil(side) as usize).saturating_mul(h.div_ceil(side) as usize);
-    grid.min(MAX_RESIDENT_TILES.max(max_visible_tiles(view_w, view_h, side)))
-}
-
-/// 원본 좌표 → 표시 좌표의 2×2 행렬(`Orientation::apply`와 같은 방향).
-fn display_matrix(o: Orientation) -> [f32; 4] {
-    let (a, c) = o.apply((1, 0));
-    let (b, d) = o.apply((0, 1));
-    [a as f32, b as f32, c as f32, d as f32]
-}
-
-/// 타일이 화면에 그려질 NDC 사각형 `[왼, 위, 오른, 아래]`. `image`는 이미지 전체의 NDC 사각형(방향 적용 뒤).
-pub fn tile_ndc(
-    span: &TileSpan,
-    (w, h): (u32, u32),
-    image: [f32; 4],
-    orientation: Orientation,
-) -> [f32; 4] {
-    let [m00, m01, m10, m11] = display_matrix(orientation);
-    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-    let (cx, cy) = ((image[0] + image[2]) / 2.0, (image[1] + image[3]) / 2.0);
-    let (sx, sy) = (image[2] - image[0], image[3] - image[1]);
-    // 원본의 중심 기준 정규화 좌표 → 표시 정규화 좌표 → NDC.
-    let to_ndc = |px: f32, py: f32| {
-        let (nx, ny) = (px / w - 0.5, py / h - 0.5);
-        (
-            cx + (m00 * nx + m01 * ny) * sx,
-            cy + (m10 * nx + m11 * ny) * sy,
-        )
-    };
-    let a = to_ndc(span.x as f32, span.y as f32);
-    let b = to_ndc((span.x + span.w) as f32, (span.y + span.h) as f32);
-    [a.0.min(b.0), a.1.max(b.1), a.0.max(b.0), a.1.min(b.1)]
-}
-
-/// NDC 사각형 `[왼, 위, 오른, 아래]`이 화면(`[-1, 1]²`)과 겹치는가.
-fn on_screen(r: [f32; 4]) -> bool {
-    r[0] < 1.0 && r[2] > -1.0 && r[3] < 1.0 && r[1] > -1.0
-}
-
-/// 타일 한 장의 픽셀. 여러 타일일 때는 사방에 이웃 한 칸(가장자리는 복제)을 덧댄다.
-fn tile_pixels(p: &PixelBuffer, t: &TileSpan, pad: bool) -> Option<Vec<u8>> {
-    let (w, h) = (
-        usize::try_from(p.width).ok()?,
-        usize::try_from(p.height).ok()?,
-    );
-    let (x0, y0) = (usize::try_from(t.x).ok()?, usize::try_from(t.y).ok()?);
-    let (tw, th) = (usize::try_from(t.w).ok()?, usize::try_from(t.h).ok()?);
-    let row = |sy: usize| {
-        p.bytes
-            .get(sy.checked_mul(w)?.checked_mul(4)?..)?
-            .get(..w.checked_mul(4)?)
-    };
-    fn px(r: &[u8], x: usize) -> Option<&[u8]> {
-        r.get(x.checked_mul(4)?..)?.get(..4)
-    }
-    let mut out = Vec::new();
-    let extra = if pad { 2 } else { 0 };
-    out.try_reserve_exact(
-        tw.checked_add(extra)?
-            .checked_mul(th.checked_add(extra)?)?
-            .checked_mul(4)?,
-    )
-    .ok()?;
-    for ty in 0..th + extra {
-        // 덧댄 줄은 가장자리 줄을 복제한다.
-        let sy = if pad {
-            (y0 + ty).saturating_sub(1).min(h.checked_sub(1)?)
-        } else {
-            y0 + ty
-        };
-        let r = row(sy)?;
-        if pad {
-            out.extend_from_slice(px(r, x0.saturating_sub(1))?);
-        }
-        out.extend_from_slice(r.get(x0.checked_mul(4)?..(x0 + tw).checked_mul(4)?)?);
-        if pad {
-            out.extend_from_slice(px(r, (x0 + tw).min(w.checked_sub(1)?))?);
-        }
-    }
-    Some(out)
-}
 
 /// GPU에 올라간 타일 한 장.
 struct Tile {
@@ -317,21 +147,6 @@ impl UploadError {
     }
 }
 
-/// 렌더 스레드가 업로드 실패(이미지 번호, 이유)를 앱에 알리는 칸. 앱이 매 프레임 비운다. 두 쪽 보기에서 두 자리가 같은
-/// 프레임에 실패해도 서로 덮어쓰지 않도록 목록이다(`MAX_PENDING_FAILURES`개까지, 앱이 매 프레임 비우므로 넘칠 일은 없다).
-pub type UploadFailure = Arc<Mutex<Vec<(u64, UploadError)>>>;
-
-/// 한 번에 쌓아 두는 업로드 실패 수 상한.
-const MAX_PENDING_FAILURES: usize = 8;
-
-/// 마지막으로 그려진 이미지의 (텍스처 번호, 시각). 넘김 벤치가 "새 이미지가 화면 패스에 그려진 때"를 읽는다.
-pub type PaintLog = Arc<Mutex<Option<(u64, Instant)>>>;
-
-/// 칸에서 실패를 모두 꺼낸다(비운다).
-pub fn take_failure(slot: &UploadFailure) -> Vec<(u64, UploadError)> {
-    std::mem::take(&mut *slot.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
 /// 한 번 폴링해 바로 끝나는 미래의 값(오류 범위의 결과는 네이티브에서 이미 정해져 있다). 못 끝나면 `None`.
 fn ready_now<T>(fut: impl std::future::Future<Output = T>) -> Option<T> {
     let mut fut = std::pin::pin!(fut);
@@ -356,6 +171,19 @@ impl ImageRenderer {
     /// 올라간 텍스처를 놓는다(이미지를 닫았을 때).
     pub fn clear(&mut self) {
         self.image = None;
+    }
+
+    /// 같은 파이프라인·샘플러를 나눠 쓰는 빈 렌더러(슬롯 풀이 슬롯을 늘릴 때: 파이프라인을 슬롯마다 다시 만들지 않는다).
+    pub fn sibling(&self) -> Self {
+        Self {
+            pipeline: self.pipeline.clone(),
+            layout: self.layout.clone(),
+            sampler: self.sampler.clone(),
+            max_side: self.max_side,
+            tile_side: self.tile_side,
+            image: None,
+            stamp: 0,
+        }
     }
 
     /// 이 장치에서 올릴 수 있는 텍스처 한 변의 최대값.
@@ -775,198 +603,6 @@ impl Place {
 
 /// 이미지 전체가 화면을 덮는다고 보는 사각형(모든 타일을 올린다).
 const ALL_VISIBLE: [f32; 4] = [-1.0, 1.0, 1.0, -1.0];
-
-/// 두 쪽 보기의 둘째 자리(짝 쪽) 렌더러: 첫째와 같은 구조를 따로 하나 더 둔다(텍스처·타일 상한도 따로 센다).
-pub struct SecondRenderer(pub ImageRenderer);
-
-/// 렌더러를 egui_wgpu 콜백 저장소에 넣는다(시작할 때 한 번). 두 쪽 보기를 위해 하나 더 둔다.
-pub fn install(render_state: &egui_wgpu::RenderState) {
-    let mut writer = render_state.renderer.write();
-    writer.callback_resources.insert(ImageRenderer::new(
-        &render_state.device,
-        render_state.target_format,
-    ));
-    writer
-        .callback_resources
-        .insert(SecondRenderer(ImageRenderer::new(
-            &render_state.device,
-            render_state.target_format,
-        )));
-}
-
-/// 콜백이 쓸 렌더러(`second`면 둘째 자리).
-fn slot_mut(resources: &mut CallbackResources, second: bool) -> Option<&mut ImageRenderer> {
-    if second {
-        resources.get_mut::<SecondRenderer>().map(|r| &mut r.0)
-    } else {
-        resources.get_mut::<ImageRenderer>()
-    }
-}
-
-fn slot(resources: &CallbackResources, second: bool) -> Option<&ImageRenderer> {
-    if second {
-        resources.get::<SecondRenderer>().map(|r| &r.0)
-    } else {
-        resources.get::<ImageRenderer>()
-    }
-}
-
-/// 이번 프레임에 올릴 픽셀의 출처.
-pub enum Source {
-    /// 정지 이미지의 픽셀(`image.still()`).
-    Still,
-    /// 애니메이션의 이 프레임. `in_place`면 같은 애니메이션의 다음 프레임(같은 크기 텍스처를 갱신).
-    Frame {
-        pixels: Arc<PixelBuffer>,
-        in_place: bool,
-    },
-    /// 애니메이션의 다음 프레임이 아직 안 풀렸다: 올라간 텍스처(같은 애니메이션의 앞 프레임)를 그대로 그린다.
-    Keep,
-}
-
-/// 한 프레임에 그릴 이미지 한 장. 캔버스 사각형(콜백 사각형)과 같은 좌표계의 `rect`를 가진다.
-pub struct ImageCallback {
-    /// 두 쪽 보기의 둘째 자리(짝 쪽)에 그린다.
-    pub second: bool,
-    /// 같은 이미지면 같은 값(다시 올리지 않는다).
-    pub id: u64,
-    pub image: Arc<DecodedImage>,
-    pub source: Source,
-    /// 캔버스 왼쪽 위 기준 점 단위 사각형.
-    pub rect: Rect,
-    pub canvas: egui::Vec2,
-    pub orientation: Orientation,
-    /// 처음 그려진 시각(벤치용).
-    pub first_paint: Arc<OnceLock<Instant>>,
-    /// 그릴 때마다 갱신하는 마지막 그리기 기록(벤치용).
-    pub paints: PaintLog,
-    /// 업로드 실패를 앱에 알리는 칸.
-    pub failure: UploadFailure,
-    /// 실패를 알린 뒤 화면을 다시 그리게 깨운다(가만히 있어도 배너가 뜨도록).
-    pub ctx: egui::Context,
-}
-
-/// 두 쪽 보기가 끝났다: 둘째 자리의 GPU 텍스처를 놓는다(콜백 한 번).
-pub struct ClearSecondCallback;
-
-impl CallbackTrait for ClearSecondCallback {
-    fn prepare(
-        &self,
-        _device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        _screen: &ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
-        resources: &mut CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(r) = slot_mut(resources, true) {
-            r.clear();
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: egui::PaintCallbackInfo,
-        _pass: &mut wgpu::RenderPass<'static>,
-        _resources: &CallbackResources,
-    ) {
-    }
-}
-
-/// 이미지를 닫았다: GPU 텍스처를 놓는다(콜백 한 번). 둘째 자리도 함께 비운다.
-pub struct ClearCallback;
-
-impl CallbackTrait for ClearCallback {
-    fn prepare(
-        &self,
-        _device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        _screen: &ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
-        resources: &mut CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        for second in [false, true] {
-            if let Some(r) = slot_mut(resources, second) {
-                r.clear();
-            }
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: egui::PaintCallbackInfo,
-        _pass: &mut wgpu::RenderPass<'static>,
-        _resources: &CallbackResources,
-    ) {
-    }
-}
-
-impl CallbackTrait for ImageCallback {
-    fn prepare(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        _screen: &ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
-        resources: &mut CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        let Some(r) = slot_mut(resources, self.second) else {
-            return Vec::new();
-        };
-        let (pixels, in_place) = match &self.source {
-            // 올라간 텍스처를 그대로 쓴다(위치만 맞춘다).
-            Source::Keep => {
-                r.set_params(
-                    queue,
-                    rect_to_ndc(self.rect, (self.canvas.x, self.canvas.y)),
-                    self.orientation,
-                );
-                return Vec::new();
-            }
-            Source::Frame { pixels, in_place } => (Some(pixels.as_ref()), *in_place),
-            Source::Still => (self.image.still(), false),
-        };
-        // 그릴 픽셀이 없으면 직전 이미지의 텍스처가 남아 그려지지 않게 비운다.
-        let Some(pixels) = pixels else {
-            r.clear();
-            return Vec::new();
-        };
-        let rect_ndc = rect_to_ndc(self.rect, (self.canvas.x, self.canvas.y));
-        match r.prepare_image(
-            device,
-            queue,
-            self.id,
-            pixels,
-            in_place,
-            Place::new(rect_ndc, self.orientation),
-        ) {
-            Ok(()) => {}
-            Err(e) => {
-                let mut pending = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
-                if pending.len() < MAX_PENDING_FAILURES {
-                    pending.push((self.id, e));
-                }
-                drop(pending);
-                self.ctx.request_repaint();
-            }
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: egui::PaintCallbackInfo,
-        pass: &mut wgpu::RenderPass<'static>,
-        resources: &CallbackResources,
-    ) {
-        if slot(resources, self.second).is_some_and(|r| r.draw(pass)) {
-            let now = Instant::now();
-            let _ = self.first_paint.set(now);
-            *self.paints.lock().unwrap_or_else(PoisonError::into_inner) = Some((self.id, now));
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests;

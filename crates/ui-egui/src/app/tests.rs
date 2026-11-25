@@ -242,6 +242,7 @@ mod nav;
 mod options;
 mod prefs;
 mod spread;
+mod webtoon;
 
 #[test]
 fn empty_app_shows_hint_and_open_button_from_message_table() {
@@ -761,8 +762,8 @@ fn a_korean_answer_changes_nothing_and_a_dead_query_thread_is_dropped() {
 fn a_renderer_upload_failure_becomes_the_error_banner_and_the_image_is_not_retried() {
     let (_d, mut h) = loaded(40, 20);
     h.frame();
-    assert!(h.app.shown.is_some() && h.app.viewer().image().is_some());
-    let id = h.app.image_gen;
+    assert!(h.app.slots[0].shown.is_some() && h.app.viewer().image().is_some());
+    let id = h.app.slots[0].image_gen;
     // 렌더 스레드가 (낡은 이미지 번호로) 실패를 남기면 무시한다.
     *h.app.upload_failure.lock().unwrap() = vec![(id + 99, UploadError::TooLarge)];
     h.frame();
@@ -780,7 +781,7 @@ fn a_renderer_upload_failure_becomes_the_error_banner_and_the_image_is_not_retri
     );
     h.frame();
     assert!(h.has_text("열 수 없음: 이미지가 너무 큼"), "{:?}", h.texts);
-    assert!(h.app.shown.is_none(), "CPU 사본도 놓는다");
+    assert!(h.app.slots[0].shown.is_none(), "CPU 사본도 놓는다");
     assert!(
         h.app.upload_failure.lock().unwrap().is_empty(),
         "칸은 비워진다"
@@ -791,11 +792,11 @@ fn a_renderer_upload_failure_becomes_the_error_banner_and_the_image_is_not_retri
 fn closing_or_failing_to_load_drops_the_shown_copy_and_emits_one_texture_release() {
     let (d, mut h) = loaded(40, 20);
     h.frame();
-    assert!(h.app.shown.is_some());
+    assert!(h.app.slots[0].shown.is_some());
     assert_eq!(h.callbacks, 1, "그림 콜백 하나");
     h.app.run(Command::Close);
     h.frame();
-    assert!(h.app.shown.is_none(), "닫으면 CPU 사본을 놓는다");
+    assert!(h.app.slots[0].shown.is_none(), "닫으면 CPU 사본을 놓는다");
     assert_eq!(h.callbacks, 1, "해제 콜백(ClearCallback) 하나");
     h.frame();
     assert_eq!(h.callbacks, 0, "한 번만 낸다");
@@ -804,12 +805,12 @@ fn closing_or_failing_to_load_drops_the_shown_copy_and_emits_one_texture_release
     h.app.open_path(png);
     h.until("열림", |h| h.app.viewer().image().is_some());
     h.frame();
-    assert!(h.app.shown.is_some());
+    assert!(h.app.slots[0].shown.is_some());
     let bad = d.write("bad.png", b"\x89PNG\r\n\x1a\nnot really");
     h.app.open_path(bad);
     h.until("실패", |h| h.app.viewer().error().is_some());
     h.frame();
-    assert!(h.app.shown.is_none());
+    assert!(h.app.slots[0].shown.is_none());
 }
 
 #[test]

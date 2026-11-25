@@ -23,5 +23,8 @@
 | 8 | 보고서·체크리스트 | 직접 | done | docs/review/tailview-review-20261119.html, device-checklist 갱신 |
 | 9a | M4a 압축 코어 | tdd-guide(sonnet) | done | ZIP·7Z(솔리드)·TAR/TGZ/TXZ/TZST·코드페이지, 중첩 1단계. 평가 PASS 7.73, 보안 리뷰 HIGH 3 수정(7z 파일 수 선언은 부분 해결, D-52 이월). D-45~D-52. 커밋 d5f4389 |
 | 9b | M4b 두 쪽 보기 | tdd-guide(sonnet) | done | Spread·RTL·표지 따로·한 장씩 밀기·두 장 애니메이션. 평가 PASS 7.73, Rust 리뷰 HIGH 1(솔리드 실패 소비) 수정 3회차. D-53~D-60(D-60 사용자 판단: RTL 방향키·Full 레벨·첫 화면 대기). 구조 이월(M-1·M-2·M-3·M-6)은 M5에서 처리. 실기기 M4-01~13 |
+| 10a | M5a 웹툰 코어 + 구조 정리 | tdd-guide(sonnet) | done | 세로 이음 배치·앵커·가상화·SizeProbe·변경 감지, ViewMode 단위 variant, anims 통합. D-61~D-65 |
+| 10b | M5b 렌더러 N슬롯·UI·벤치 | tdd-guide(sonnet) | done | TexSlot 풀(≤16), app.rs 1063→665줄 분할, --bench-scroll, 스크린샷 5장. D-66~D-68. P9 프레임 시간은 **미판정**(창이 제시되지 않아 캡처 강제 렌더) |
+| 10c | M5 평가·리뷰·수정 | sonnet | done | 평가 PASS 7.43, Rust 리뷰 HIGH 2(비현재 장 실패 폭주·긴 장 영구 흐림) 수정 2회차 반영, verify 통과(직접 확인). D-69~D-73. M5 상태 awaiting-device(실기기 M5-01~14) |
 
 ## 메모

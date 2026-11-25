@@ -526,7 +526,7 @@ fn the_previous_texture_stays_reserved_until_the_frame_after_the_new_one_is_uplo
     let a_bytes = budget.used(Kind::Gpu);
     assert!(a_bytes > 0);
     h.frame_events(tap(egui::Key::ArrowRight, NONE));
-    let b_bytes = h.app.gpu.as_ref().map_or(0, |r| r.bytes());
+    let b_bytes = h.app.slots[0].gpu.as_ref().map_or(0, |r| r.bytes());
     assert!(b_bytes > 0 && b_bytes != a_bytes, "{a_bytes} {b_bytes}");
     assert_eq!(
         budget.used(Kind::Gpu),
@@ -547,8 +547,7 @@ fn closing_releases_the_cpu_copy_of_the_shown_image_as_well() {
     let p = d.png("a.png", 40, 20);
     let mut h = Harness::open(Lang::Ko, &p);
     h.frame();
-    let weak = h
-        .app
+    let weak = h.app.slots[0]
         .shown
         .as_ref()
         .map(Arc::downgrade)

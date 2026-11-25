@@ -1,5 +1,8 @@
 use super::*;
-use tailview_core::{ErrorKind, Vec2};
+use eframe::egui;
+use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
+use std::sync::{Arc, OnceLock};
+use tailview_core::{DecodedImage, ErrorKind, Rect, Vec2};
 
 fn orientations() -> Vec<Orientation> {
     (1..=8).map(Orientation::from_exif).collect()
@@ -174,6 +177,16 @@ fn read_target(
     g: &Gpu,
     r: &ImageRenderer,
     format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> Vec<u8> {
+    read_target_many(g, &[r], format, size)
+}
+
+/// 렌더러 여럿(슬롯들)을 한 패스에 차례로 그려 RGBA 바이트를 읽는다.
+fn read_target_many(
+    g: &Gpu,
+    rs: &[&ImageRenderer],
+    format: wgpu::TextureFormat,
     (w, h): (u32, u32),
 ) -> Vec<u8> {
     let size = wgpu::Extent3d {
@@ -215,7 +228,9 @@ fn read_target(
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
-        assert!(r.draw(&mut pass));
+        for r in rs {
+            assert!(r.draw(&mut pass));
+        }
     }
     enc.copy_texture_to_buffer(
         target.as_image_copy(),
@@ -403,7 +418,7 @@ fn image_of(pixels: PixelBuffer) -> Arc<DecodedImage> {
 
 fn callback(id: u64, image: Arc<DecodedImage>, failure: &UploadFailure) -> ImageCallback {
     ImageCallback {
-        second: false,
+        slot: 0,
         source: Source::Still,
         id,
         image,
@@ -435,7 +450,7 @@ fn a_bad_buffer_reaches_the_app_as_a_failure_not_silence() {
         return;
     };
     let mut resources = CallbackResources::default();
-    resources.insert(ImageRenderer::new(&g.device, UNORM));
+    resources.insert(SlotPool::new(ImageRenderer::new(&g.device, UNORM)));
     let failure = UploadFailure::default();
     let mut bad = buffer(4, 4, id_color);
     bad.bytes.pop();
@@ -507,9 +522,17 @@ fn clear_releases_the_texture_and_the_clear_callback_does_it_once_in_prepare() {
         .unwrap();
     assert_eq!(r.image.as_ref().map(|i| i.id), Some(1));
     let mut resources = CallbackResources::default();
-    resources.insert(r);
-    prepare(&g, &mut resources, &ClearCallback);
-    assert!(resources.get::<ImageRenderer>().unwrap().image.is_none());
+    resources.insert(SlotPool::new(r));
+    prepare(&g, &mut resources, &ClearCallback { slots: vec![0] });
+    assert!(
+        resources
+            .get::<SlotPool>()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .image
+            .is_none()
+    );
 }
 
 // ---- TileGrid: 순수 계산 ---------------------------------------------------------------------------
@@ -851,7 +874,7 @@ fn an_animated_image_without_a_frame_never_draws_the_previous_images_texture() {
         return;
     };
     let mut resources = CallbackResources::default();
-    resources.insert(ImageRenderer::new(&g.device, UNORM));
+    resources.insert(SlotPool::new(ImageRenderer::new(&g.device, UNORM)));
     let failure = UploadFailure::default();
     prepare(
         &g,
@@ -859,13 +882,23 @@ fn an_animated_image_without_a_frame_never_draws_the_previous_images_texture() {
         &callback(1, image_of(buffer(2, 2, id_color)), &failure),
     );
     assert_eq!(
-        resources.get::<ImageRenderer>().unwrap().resident_tiles(),
+        resources
+            .get::<SlotPool>()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .resident_tiles(),
         1
     );
     // 애니메이션 이미지가 오는데 `Source::Still`로는 픽셀이 없다: 옛 텍스처가 남지 않아야 한다.
     prepare(&g, &mut resources, &callback(2, animated_image(), &failure));
     assert_eq!(
-        resources.get::<ImageRenderer>().unwrap().resident_tiles(),
+        resources
+            .get::<SlotPool>()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .resident_tiles(),
         0,
         "잔상 없음"
     );
@@ -879,7 +912,12 @@ fn an_animated_image_without_a_frame_never_draws_the_previous_images_texture() {
     };
     prepare(&g, &mut resources, &cb);
     assert_eq!(
-        resources.get::<ImageRenderer>().unwrap().resident_tiles(),
+        resources
+            .get::<SlotPool>()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .resident_tiles(),
         1
     );
     // 다음 프레임이 아직 없으면(`Keep`) 올라간 것을 그대로 둔다.
@@ -887,7 +925,12 @@ fn an_animated_image_without_a_frame_never_draws_the_previous_images_texture() {
     keep.source = Source::Keep;
     prepare(&g, &mut resources, &keep);
     assert_eq!(
-        resources.get::<ImageRenderer>().unwrap().resident_tiles(),
+        resources
+            .get::<SlotPool>()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .resident_tiles(),
         1
     );
     assert!(take_failure(&failure).is_empty());
@@ -961,4 +1004,122 @@ fn a_twelve_tile_view_uploads_no_more_tiles_than_the_reservation_counts() {
         resident <= reserved_tiles(256, 192, 64, 256.0, 192.0),
         "예약이 실제 상주 수를 덮는다"
     );
+}
+
+// ---- 텍스처 슬롯 풀(M5b): 슬롯마다 따로 올리고 비운다 ---------------------------------------------------------
+
+fn tiles_in(resources: &CallbackResources, slot: usize) -> Option<usize> {
+    resources
+        .get::<SlotPool>()?
+        .get(slot)
+        .map(ImageRenderer::resident_tiles)
+}
+
+#[test]
+fn each_slot_keeps_its_own_image_and_clearing_one_leaves_the_others() {
+    let Some(g) = gpu() else {
+        return;
+    };
+    let mut resources = CallbackResources::default();
+    resources.insert(SlotPool::new(ImageRenderer::new(&g.device, UNORM)));
+    let failure = UploadFailure::default();
+    for slot in [0, 1, 5] {
+        let mut cb = callback(10 + slot as u64, image_of(buffer(2, 2, id_color)), &failure);
+        cb.slot = slot;
+        prepare(&g, &mut resources, &cb);
+    }
+    assert_eq!(
+        resources.get::<SlotPool>().unwrap().len(),
+        6,
+        "쓴 번호까지 만든다"
+    );
+    for slot in [0, 1, 5] {
+        assert_eq!(tiles_in(&resources, slot), Some(1), "슬롯 {slot}");
+    }
+    assert_eq!(tiles_in(&resources, 3), Some(0), "건너뛴 슬롯은 비어 있다");
+    prepare(&g, &mut resources, &ClearCallback { slots: vec![1, 40] });
+    assert_eq!(tiles_in(&resources, 1), Some(0));
+    assert_eq!(tiles_in(&resources, 0), Some(1), "다른 슬롯은 그대로");
+    assert_eq!(tiles_in(&resources, 5), Some(1));
+    assert!(take_failure(&failure).is_empty());
+}
+
+#[test]
+fn a_slot_beyond_the_pool_limit_is_ignored_instead_of_growing_without_bound() {
+    let Some(g) = gpu() else {
+        return;
+    };
+    let mut resources = CallbackResources::default();
+    resources.insert(SlotPool::new(ImageRenderer::new(&g.device, UNORM)));
+    let failure = UploadFailure::default();
+    let mut cb = callback(1, image_of(buffer(2, 2, id_color)), &failure);
+    cb.slot = SLOT_COUNT;
+    prepare(&g, &mut resources, &cb);
+    assert_eq!(resources.get::<SlotPool>().unwrap().len(), 1);
+    assert!(
+        resources
+            .get_mut::<SlotPool>()
+            .unwrap()
+            .get_mut(usize::MAX)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_failure_in_one_slot_reports_that_images_id_and_spares_the_other_slot() {
+    let Some(g) = gpu() else {
+        return;
+    };
+    let mut resources = CallbackResources::default();
+    resources.insert(SlotPool::new(ImageRenderer::new(&g.device, UNORM)));
+    let failure = UploadFailure::default();
+    let mut ok = callback(1, image_of(buffer(2, 2, id_color)), &failure);
+    ok.slot = 0;
+    let mut bad_pixels = buffer(4, 4, id_color);
+    bad_pixels.bytes.pop();
+    let mut bad = callback(2, image_of(bad_pixels), &failure);
+    bad.slot = 1;
+    prepare(&g, &mut resources, &ok);
+    prepare(&g, &mut resources, &bad);
+    assert_eq!(take_failure(&failure), [(2, UploadError::BadBuffer)]);
+    assert_eq!(tiles_in(&resources, 0), Some(1), "정상 슬롯은 남는다");
+    assert_eq!(tiles_in(&resources, 1), Some(0));
+}
+
+#[test]
+fn many_slots_draw_in_one_pass_each_at_its_own_rect() {
+    let Some(g) = gpu() else {
+        return;
+    };
+    // 슬롯 둘이 세로로 나란히(위 절반·아래 절반) 서로 다른 색으로 그려진다.
+    let mut r0 = ImageRenderer::new(&g.device, UNORM);
+    let mut r1 = r0.sibling();
+    let top = buffer(2, 2, |_, _| [255, 0, 0, 255]);
+    let bottom = buffer(2, 2, |_, _| [0, 0, 255, 255]);
+    r0.prepare_image(
+        &g.device,
+        &g.queue,
+        1,
+        &top,
+        false,
+        Place::new([-1.0, 1.0, 1.0, 0.0], Orientation::Normal),
+    )
+    .unwrap();
+    r1.prepare_image(
+        &g.device,
+        &g.queue,
+        2,
+        &bottom,
+        false,
+        Place::new([-1.0, 0.0, 1.0, -1.0], Orientation::Normal),
+    )
+    .unwrap();
+    let pixels = read_target_many(&g, &[&r0, &r1], UNORM, (4, 4));
+    let at = |x: usize, y: usize| {
+        pixels
+            .get((y * 4 + x) * 4..(y * 4 + x) * 4 + 3)
+            .map(<[u8]>::to_vec)
+    };
+    assert_eq!(at(1, 0), Some(vec![255, 0, 0]));
+    assert_eq!(at(1, 3), Some(vec![0, 0, 255]));
 }

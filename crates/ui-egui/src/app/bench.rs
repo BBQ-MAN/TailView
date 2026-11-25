@@ -1,4 +1,4 @@
-//! `--bench-open`·`--bench-empty`·`--bench-flip`: 시간을 JSON 한 줄로 stdout에 내고 끝낸다(performance.md P1·P2·P3·P4).
+//! `--bench-open`·`--bench-empty`·`--bench-flip`·`--bench-scroll`: 시간을 JSON 한 줄로 stdout에 내고 끝낸다(performance.md P1~P4·P9).
 //! 시간은 `main` 시작(`start`)부터 잰다. 프레임 하나가 화면에 나갔는지는 "그다음 프레임이 시작됐다"로 안다.
 
 use super::ViewerApp;
@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tailview_core::{Command, Demand, Kind as BudgetKind, Priority};
 
+mod scroll;
+
 /// 무엇을 잴지.
 pub enum Kind {
     /// 파일 하나를 열어 첫 표시까지.
@@ -16,6 +18,8 @@ pub enum Kind {
     Empty,
     /// 폴더를 `Next`로 넘기며 명령 → 새 이미지가 렌더 패스에 그려지기까지의 지연.
     Flip,
+    /// 웹툰 연속 스크롤 중 프레임 시간(P9).
+    Scroll,
 }
 
 /// 넘김 측정의 단계.
@@ -112,6 +116,7 @@ pub struct Bench {
     /// 화면이 안 보여 직접 그려지지 않아 스크린샷으로 그리기를 강제했다.
     forced_capture: bool,
     flip: Option<Flip>,
+    scroll: Option<scroll::Scroll>,
 }
 
 fn ms(d: Duration) -> f64 {
@@ -129,6 +134,7 @@ impl Bench {
             decoded_frame: 0,
             forced_capture: false,
             flip: None,
+            scroll: None,
         }
     }
 
@@ -177,6 +183,10 @@ impl ViewerApp {
             self.no_prefetch = args.no_prefetch;
             return Some(dir.clone());
         }
+        if let Some(dir) = &args.bench_scroll {
+            self.bench = Some(Bench::scroll(start, args.scroll_seconds, args.scroll_speed));
+            return Some(dir.clone());
+        }
         self.no_prefetch = args.no_prefetch;
         args.bench_open.clone().or_else(|| args.open.clone())
     }
@@ -190,7 +200,7 @@ impl ViewerApp {
     }
 
     /// 끝났다: 보고를 stdout에 내고 창을 닫는다.
-    fn finish_bench(&mut self, report: Value) {
+    pub(super) fn finish_bench(&mut self, report: Value) {
         println!("{report}");
         self.bench_report = Some(report);
         self.bench = None;
@@ -206,7 +216,7 @@ impl ViewerApp {
         let Some(f) = b.flip.as_mut() else { return };
         let now = Instant::now();
         f.peak.sample(&self.budget);
-        let painted = *self
+        let painted = *self.slots[0]
             .paints
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -215,7 +225,7 @@ impl ViewerApp {
         match f.stage {
             Stage::Start => {
                 let shown = self.viewer.image().is_some() && self.scan.is_none();
-                let first_painted = painted.is_some_and(|(id, _)| id == self.image_gen);
+                let first_painted = painted.is_some_and(|(id, _)| id == self.slots[0].image_gen);
                 if shown && !first_painted {
                     f.start_frames += 1;
                     // 창이 안 그려지면(가려짐) 캡처 렌더로 같은 패스를 강제한다.
@@ -237,7 +247,7 @@ impl ViewerApp {
             Stage::Flipping => match f.issued {
                 None if now >= f.next_at => {
                     if self.viewer.has_next() {
-                        f.issued = Some((now, self.image_gen));
+                        f.issued = Some((now, self.slots[0].image_gen));
                         f.waiting_frames = 0;
                         f.forced_this_step = false;
                         self.run(Command::Next);
@@ -254,8 +264,8 @@ impl ViewerApp {
                     Some((id, when)) if id > before => {
                         let paint = when.saturating_duration_since(at);
                         // 그린 것이 지금 이미지면 UI가 넘긴 때, 아니면 그린 때를 준비 시각으로 본다.
-                        let ready = if id == self.image_gen {
-                            self.gen_at
+                        let ready = if id == self.slots[0].image_gen {
+                            self.slots[0].gen_at
                         } else {
                             when
                         };
@@ -270,7 +280,10 @@ impl ViewerApp {
                     }
                     _ => {
                         f.waiting_frames += 1;
-                        if f.waiting_frames >= 4 && self.image_gen > before && !f.forced_this_step {
+                        if f.waiting_frames >= 4
+                            && self.slots[0].image_gen > before
+                            && !f.forced_this_step
+                        {
                             f.forced_this_step = true;
                             f.forced += 1;
                             ctx.request_screenshot(|_| {});
@@ -329,6 +342,13 @@ impl ViewerApp {
         {
             return self.flip_tick(ctx);
         }
+        if self
+            .bench
+            .as_ref()
+            .is_some_and(|b| matches!(b.kind, Kind::Scroll))
+        {
+            return self.scroll_tick(ctx);
+        }
         let Some(b) = self.bench.as_mut() else { return };
         ctx.request_repaint();
         let now = b.start.elapsed();
@@ -341,7 +361,7 @@ impl ViewerApp {
                 "first_update_ms": b.first_update.map(ms),
                 "first_frame_ms": ms(now),
             })),
-            Kind::Empty | Kind::Flip => None,
+            Kind::Empty | Kind::Flip | Kind::Scroll => None,
             Kind::Open => {
                 if let Some(error) = self.viewer.error() {
                     let report = json!({"bench": "open", "error": format!("{:?}", error.kind)});
@@ -358,14 +378,14 @@ impl ViewerApp {
                 // 그려지지 않으면 캡처용 렌더(같은 렌더 패스)를 강제해 콜백이 도는 시각을 잰다.
                 if b.decoded.is_some()
                     && !b.forced_capture
-                    && self.first_paint.get().is_none()
+                    && self.slots[0].first_paint.get().is_none()
                     && b.frames > b.decoded_frame + 5
                 {
                     b.forced_capture = true;
                     ctx.request_screenshot(|_| {});
                 }
                 // 이미지를 그린 프레임 다음 프레임이 시작되면 그 프레임이 화면에 나간 것이다.
-                self.first_paint.get().map(|painted| {
+                self.slots[0].first_paint.get().map(|painted| {
                     json!({
                         "bench": "open",
                         "first_update_ms": b.first_update.map(ms),

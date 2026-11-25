@@ -35,7 +35,7 @@ fn primary() -> &'static str {
 fn f1_opens_the_help_and_it_lists_every_command_of_the_table_in_korean() {
     let mut h = Harness::new(Lang::Ko, Args::default());
     // 표 전체가 한 화면에 그려지도록 창을 크게 한다(작은 창에서는 스크롤).
-    h.size = egui::vec2(1400.0, 3000.0);
+    h.size = egui::vec2(1400.0, 4000.0);
     h.frame();
     assert!(!h.has_text("도움말 — 단축키"));
     h.frame_events(tap(egui::Key::F1, NONE));
@@ -75,7 +75,7 @@ fn f1_opens_the_help_and_it_lists_every_command_of_the_table_in_korean() {
 #[test]
 fn the_english_help_is_built_from_the_same_table() {
     let mut h = Harness::new(Lang::En, Args::default());
-    h.size = egui::vec2(1400.0, 3000.0);
+    h.size = egui::vec2(1400.0, 4000.0);
     h.frame_events(tap(egui::Key::F1, NONE));
     settle(&mut h);
     assert!(h.has_text("Help — shortcuts"), "{:?}", h.texts);

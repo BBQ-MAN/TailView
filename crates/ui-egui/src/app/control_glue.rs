@@ -61,6 +61,8 @@ impl ViewerApp {
             // 두 쪽 보기(M4b): 보기 방식·리드와 짝의 목록 위치(0부터)·그려질 자리들(왼쪽부터). 읽기 전용이라 원격에 보여도 된다.
             "mode": format!("{:?}", v.state().mode),
             "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
+            // 웹툰(M5b): 스크롤 위치(논리 px)·줄 전체 길이(추정 포함)·이미지를 쥔 장 수. 웹툰이 아니면 null.
+            "webtoon": v.webtoon_scroll().map(|(y, total)| json!({ "y": y, "total": total, "resident": v.webtoon_resident() })),
             "rects": v.layout().iter().map(|p| [p.rect.min.x, p.rect.min.y, p.rect.size.x, p.rect.size.y]).collect::<Vec<_>>(),
             // 폴더 탐색(M2): 현재 파일 이름·위치("3 / 120")·정렬·창 제목·알림. 읽기 전용이라 원격에 보여도 된다.
             "file": v.display_name(),

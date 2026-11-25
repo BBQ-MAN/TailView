@@ -4,33 +4,31 @@
 
 #[cfg(feature = "control")]
 mod bench;
+mod canvas;
 mod chrome;
 #[cfg(feature = "control")]
 mod control_glue;
 mod dialog;
 mod effects;
 mod help;
+mod pages;
 mod prefs;
+mod webtoon;
 
 use crate::cli::Args;
-use crate::input::{chord_from_egui, wheel_factor};
-use crate::renderer::{
-    self, ClearCallback, ClearSecondCallback, ImageCallback, PaintLog, Source, TILE_SIDE,
-    UploadFailure, reserved_tiles, take_failure,
-};
+use crate::renderer::{self, SLOT_COUNT, UploadFailure, take_failure};
 use crate::system::{self, LaunchSpec, SystemTrash};
 use eframe::egui::{self, Color32};
-use eframe::egui_wgpu;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tailview_core::{
-    ArchiveCollection, CancelToken, Command, DecodeService, DecodedImage, Demand, ErrorKind,
-    Keymap, Lang, Level, MemoryBudget, MsgKey, NameEncoding, Notice, Reservation, ServiceConfig,
-    Settings, SourceId, Trasher, Vec2, Viewer, ViewerError, Viewport, Waker, archive_hint,
-    find_first_image, is_image_path, is_rejected_path, text, tr,
+    ArchiveCollection, CancelToken, Command, DecodeService, Demand, ErrorKind, Keymap, Lang,
+    MemoryBudget, MsgKey, NameEncoding, Notice, ServiceConfig, Settings, SizeProbe, SourceId,
+    Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image, is_image_path,
+    is_rejected_path, text, tr,
 };
 
 /// 대화상자가 보여 줄 확장자(코어 디코더가 읽는 형식).
@@ -47,24 +45,6 @@ const SCREEN_SIDE_CAP: u32 = 16_384;
 const SCREEN_SIDE_FLOOR: u32 = 2048;
 /// 축소본을 창(물리 픽셀 긴 변)보다 이만큼 크게 만든다(창을 키워도 흐려지지 않게 하는 여유).
 const SCREEN_SIDE_MARGIN: f32 = 1.5;
-/// 키를 누르고 있을 때 반복을 허용하는 명령(나머지는 한 번만).
-const REPEATABLE: &[&str] = &[
-    "view.zoom_in",
-    "view.zoom_out",
-    "view.pan_up",
-    "view.pan_down",
-    "view.pan_left",
-    "view.pan_right",
-    // 이전·다음 키를 누르고 있으면 계속 넘어간다(정렬·삭제·전체 화면 같은 나머지는 한 번만).
-    "nav.next",
-    "nav.prev",
-    // 스페이스를 길게 누르면 계속 스크롤한다(#C7). 미세 확대도 누르고 있으면 계속.
-    "view.page_down",
-    "view.page_up",
-    "view.zoom_in_fine",
-    "view.zoom_out_fine",
-];
-
 /// 설정이 바뀐 뒤 이만큼 기다렸다가 저장한다(연속 이동 중 매번 쓰지 않는다).
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
 
@@ -113,44 +93,12 @@ fn resolve_target(
 /// 다른 프로그램을 시작하는 함수(시험이 바꿔 끼운다).
 pub type Launcher = Arc<dyn Fn(&LaunchSpec) -> std::io::Result<()> + Send + Sync>;
 
-/// 둘째 자리의 텍스처 상태. 이미지 번호는 `SECOND_GEN_BASE`부터 세어 첫째 자리와 겹치지 않는다(업로드 실패 알림이 번호로 가른다).
-struct SecondSlot {
-    shown: Option<Arc<DecodedImage>>,
-    shown_frame: Option<u32>,
-    image_gen: u64,
-    gpu: Option<Reservation>,
-    gpu_prev: Option<Reservation>,
-    gpu_bytes: u64,
-}
-
-const SECOND_GEN_BASE: u64 = 1 << 62;
-
-impl SecondSlot {
-    fn new() -> Self {
-        Self {
-            shown: None,
-            shown_frame: None,
-            image_gen: SECOND_GEN_BASE,
-            gpu: None,
-            gpu_prev: None,
-            gpu_bytes: 0,
-        }
-    }
-}
-
 /// 데스크톱 앱 상태.
 pub struct ViewerApp {
     viewer: Viewer,
     ctx: egui::Context,
     /// 서비스·뷰어와 같은 메모리 예산(텍스처 바이트 포함).
     budget: Arc<MemoryBudget>,
-    /// 지금 올라간 텍스처의 예산 예약(텍스처와 같은 수명).
-    gpu: Option<Reservation>,
-    /// 방금 바뀐 이전 텍스처의 예약. 새 텍스처 업로드가 끝난 뒤(다음 프레임)에야 놓는다: 업로드 동안
-    /// 옛 텍스처·스테이징이 장치에 함께 있으므로 그 몫을 예산에서 미리 빼면 안 된다.
-    gpu_prev: Option<Reservation>,
-    /// `gpu`가 잡은 바이트(창이 커져 더 필요해졌는지 비교한다).
-    gpu_bytes: u64,
     /// 돌고 있는 폴더 스캔(새 스캔이 오면 이전 것은 취소).
     scan: Option<effects::ScanJob>,
     /// 놓은 파일들을 항목으로 만드는 중.
@@ -166,20 +114,14 @@ pub struct ViewerApp {
     lang: Lang,
     /// 장치가 허용하는 텍스처 한 변(코어 `demand`에 넘긴다).
     max_side: u32,
-    /// 두 쪽 보기 둘째 자리(짝 쪽)의 텍스처 상태. 첫째 자리 필드들과 같은 뜻이다(`texture_id_second`가 맞바꿔 쓴다).
-    second: SecondSlot,
-    /// 렌더러에 마지막으로 준 이미지와 그 세대 번호(같으면 다시 올리지 않는다).
-    shown: Option<Arc<DecodedImage>>,
-    /// 지금 텍스처에 든 애니메이션 프레임 번호(정지 이미지는 `None`).
-    shown_frame: Option<u32>,
-    image_gen: u64,
-    /// 지금 `image_gen` 이미지를 렌더러에 넘기기로 한 시각(넘김 벤치가 "UI 쪽 준비" 시간을 잰다).
-    gen_at: Instant,
-    first_paint: Arc<OnceLock<Instant>>,
-    /// 마지막으로 그려진 이미지(번호·시각). 넘김 벤치가 읽는다.
-    paints: PaintLog,
+    /// 텍스처 슬롯 풀: 한 장 보기 = 슬롯 0, 두 쪽 보기 = 0·1, 웹툰 = 보이는 장 수만큼(렌더러의 같은 번호 슬롯과 짝).
+    slots: [pages::TexSlot; SLOT_COUNT],
+    /// 이미지 번호 발급기(슬롯 사이에서 유일하게).
+    next_gen: u64,
     /// 렌더 스레드가 텍스처 업로드 실패를 알리는 칸.
     upload_failure: UploadFailure,
+    /// 웹툰의 머리만 읽는 크기 조회 스레드(먼 장의 높이를 미리 안다).
+    probe: SizeProbe,
     /// 해석 스레드가 끝나면 UI를 깨운다.
     wake: Waker,
     /// 진행 중인 경로 해석(더 새 요청이 오면 이전 것은 취소하고 버린다: 동시에 하나만 돈다).
@@ -192,8 +134,6 @@ pub struct ViewerApp {
     /// `false`면 파일 대화상자를 띄우지 않는다(헤드리스 시험).
     pub dialogs: bool,
     focus_requested: bool,
-    /// `texture_id`가 지금 둘째 자리 상태로 일하는 중이다(실패한 쪽을 가린다).
-    in_second: bool,
     /// 시작 때 정하지 못한 표시 언어를 OS 조회가 끝나면 받는 채널(UI 스레드는 기다리지 않는다).
     os_lang: Option<Receiver<Lang>>,
     /// 사용자 설정과 그 저장 폴더(없으면 저장하지 않는다). 바뀐 지 `SAVE_DELAY`가 지나면 저장하고 종료 때도 저장한다.
@@ -214,8 +154,6 @@ pub struct ViewerApp {
     help_scroll: f32,
     /// 마지막으로 egui에 적용한 다크 모드(옵션이 바뀌면 다시 적용한다).
     applied_dark: bool,
-    /// 이번 프레임에 그린 그림의 화면 사각형(캔버스가 끝난 뒤 스크롤바를 얹는다).
-    paint_scrollbars_later: Option<egui::Rect>,
     #[cfg(feature = "control")]
     control: Option<control_glue::Control>,
     #[cfg(feature = "control")]
@@ -267,9 +205,6 @@ impl ViewerApp {
             viewer,
             ctx: ctx.clone(),
             budget,
-            gpu: None,
-            gpu_prev: None,
-            gpu_bytes: 0,
             scan: None,
             dropping: None,
             launcher: Arc::new(system::spawn),
@@ -279,14 +214,10 @@ impl ViewerApp {
             keymap: Keymap::default_keymap(),
             lang,
             max_side,
-            second: SecondSlot::new(),
-            shown: None,
-            shown_frame: None,
-            image_gen: 0,
-            gen_at: Instant::now(),
-            first_paint: Arc::new(OnceLock::new()),
-            paints: PaintLog::default(),
+            slots: pages::new_slots(),
+            next_gen: 0,
             upload_failure: UploadFailure::default(),
+            probe: SizeProbe::new(settings.limits(), Arc::clone(&waker)),
             wake: waker,
             resolving: None,
             resolver: resolve_target,
@@ -295,7 +226,6 @@ impl ViewerApp {
             dialog_requests: 0,
             dialogs: true,
             focus_requested: false,
-            in_second: false,
             os_lang: None,
             settings_base: settings.clone(),
             settings,
@@ -308,7 +238,6 @@ impl ViewerApp {
             window_size: None,
             help_scroll: 0.0,
             applied_dark,
-            paint_scrollbars_later: None,
             #[cfg(feature = "control")]
             control: None,
             #[cfg(feature = "control")]
@@ -456,6 +385,13 @@ impl ViewerApp {
         ) {
             self.scan = None;
         }
+        // 새 목록이면 지난 목록의 크기 조회 기억은 쓸모없다.
+        if matches!(
+            command,
+            Command::Open(_) | Command::Close | Command::Drop { append: false, .. }
+        ) {
+            self.probe.reset();
+        }
         let effects = self.viewer.execute(command);
         self.apply(effects);
     }
@@ -483,132 +419,43 @@ impl ViewerApp {
         }
     }
 
-    /// 렌더 스레드가 알린 업로드 실패를 오류 배너로 바꾼다(지금 보이는 이미지의 것만). 이미지는 내려가므로
-    /// 같은 이미지를 다시 올리지 않는다.
+    /// 렌더 스레드가 알린 업로드 실패를 오류 배너로 바꾼다(실패한 이미지 번호의 슬롯이 보여 주던 장). 이미지는
+    /// 내려가므로 같은 이미지를 다시 올리지 않는다. 짝 쪽(두 쪽 보기의 슬롯 1)의 실패는 코어가 배너 없이 리드만 보이게 한다.
     fn poll_upload_failure(&mut self) {
         for (id, why) in take_failure(&self.upload_failure) {
-            if id == self.image_gen
-                && let Some(source) = self.viewer.source().cloned()
-            {
-                self.viewer.on_failed(&source, why.to_viewer_error());
-            } else if id == self.second.image_gen
-                && let Some(source) = self.viewer.partner_source().cloned()
-            {
-                // 짝 쪽 업로드 실패: 배너 없이 리드만 보인다.
+            let source = self
+                .slots
+                .iter()
+                .find(|s| s.image_gen == id)
+                .and_then(|s| s.source.clone());
+            if let Some(source) = source {
                 self.viewer.on_failed(&source, why.to_viewer_error());
             }
         }
-    }
-
-    /// 이 이미지의 GPU 예약 바이트: 텍스처 전체, 타일로 올리면 동시에 올라가 있을 칸 수(`reserved_tiles`)만큼.
-    fn gpu_bytes_for(&self, image: &DecodedImage) -> u64 {
-        let rect = self.ctx.content_rect();
-        let ppp = self.ctx.pixels_per_point();
-        let tiles = reserved_tiles(
-            image.width,
-            image.height,
-            TILE_SIDE,
-            rect.width() * ppp,
-            rect.height() * ppp,
-        );
-        let tile_bytes = (u64::from(TILE_SIDE) + 2).pow(2) * 4;
-        image.texture_bytes().min(tile_bytes * tiles as u64)
-    }
-
-    /// 이 이미지를 올릴 텍스처의 (번호, 같은 크기 텍스처를 제자리 갱신해도 되는가). 새 이미지면 텍스처 바이트를
-    /// `Kind::Gpu`로 예산에 잡고(예약은 텍스처와 같은 수명), 모자라 못 잡으면 열기 실패로 올리고 `None`.
-    /// 애니메이션은 프레임이 바뀔 때마다 새 번호를 주되(`frame`) 예약은 이미지 단위로 한 번만 잡는다.
-    /// 타일로 올리는 큰 이미지는 올라가 있을 타일 수 상한만큼만 잡는다.
-    fn texture_id(&mut self, image: &Arc<DecodedImage>, frame: Option<u32>) -> Option<(u64, bool)> {
-        if self.shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, image)) {
-            if frame.is_some() && frame != self.shown_frame {
-                self.shown_frame = frame;
-                self.image_gen += 1;
-                return Some((self.image_gen, true));
-            }
-            // 창이 커져 한꺼번에 보이는 칸이 늘면 예약도 늘린다(못 늘리면 그대로 그린다: 그림이 사라지지는 않는다).
-            let want = self.gpu_bytes_for(image);
-            if want > self.gpu_bytes
-                && let Ok(more) = self.viewer.reserve_gpu(want)
-            {
-                self.gpu_prev = self.gpu.replace(more);
-                self.gpu_bytes = want;
-            }
-            return Some((self.image_gen, false));
-        }
-        {
-            let bytes = self.gpu_bytes_for(image);
-            // 원본 크기(Full)로 바꿀 때는 축소본의 텍스처 몫을 먼저 돌려준다: 100 MP급은 둘을 함께 잡으면 예산을 넘는다.
-            // 그 밖에는 새 예약을 먼저 잡은 뒤 이전 것을 놓는다(업로드 중에는 둘 다 장치에 있을 수 있다).
-            if image.level == Level::Full {
-                self.gpu = None;
-                self.gpu_prev = None;
-            }
-            let reserved = if bytes == 0 {
-                Ok(None)
-            } else {
-                self.viewer.reserve_gpu(bytes).map(Some)
-            };
-            match reserved {
-                Ok(reservation) => {
-                    // 옛 예약은 놓지 않고 다음 프레임까지 쥔다(`gpu_prev`).
-                    self.gpu_prev = std::mem::replace(&mut self.gpu, reservation);
-                }
-                // 원본 크기의 텍스처 몫을 못 잡으면 오류가 아니라 축소본으로 돌아간다.
-                Err(_) if self.viewer.full_in_use() => {
-                    self.viewer.deny_full();
-                    return None;
-                }
-                Err(e) => {
-                    let source = if self.in_second {
-                        self.viewer.partner_source().cloned()
-                    } else {
-                        self.viewer.source().cloned()
-                    };
-                    if let Some(source) = source {
-                        self.viewer.on_failed(&source, e);
-                    }
-                    return None;
-                }
-            }
-            self.gpu_bytes = bytes;
-            self.shown = Some(Arc::clone(image));
-            self.shown_frame = frame;
-            self.image_gen += 1;
-            self.gen_at = Instant::now();
-        }
-        Some((self.image_gen, false))
-    }
-
-    /// 둘째 자리(짝 쪽)용 `texture_id`: 둘째 자리 상태를 첫째 자리 필드와 맞바꿔 같은 코드를 쓴다.
-    fn texture_id_second(
-        &mut self,
-        image: &Arc<DecodedImage>,
-        frame: Option<u32>,
-    ) -> Option<(u64, bool)> {
-        self.swap_slots();
-        self.in_second = true;
-        let id = self.texture_id(image, frame);
-        self.in_second = false;
-        self.swap_slots();
-        id
-    }
-
-    fn swap_slots(&mut self) {
-        std::mem::swap(&mut self.shown, &mut self.second.shown);
-        std::mem::swap(&mut self.shown_frame, &mut self.second.shown_frame);
-        std::mem::swap(&mut self.image_gen, &mut self.second.image_gen);
-        std::mem::swap(&mut self.gpu, &mut self.second.gpu);
-        std::mem::swap(&mut self.gpu_prev, &mut self.second.gpu_prev);
-        std::mem::swap(&mut self.gpu_bytes, &mut self.second.gpu_bytes);
     }
 
     /// 한 프레임을 그린다. 창(eframe)과 헤드리스 테스트가 함께 쓴다.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        #[cfg(feature = "control")]
+        let started = Instant::now();
+        self.begin_frame(&ctx);
+        self.banners(ui);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(self.background_color()))
+            .show(ui, |ui| self.canvas(ui));
+        self.overlays(&ctx);
+        self.end_frame(&ctx);
+        #[cfg(feature = "control")]
+        self.note_draw_time(started.elapsed());
+    }
+
+    /// 프레임 앞부분: 끝난 일(디코드·해석·스캔·제어 채널)을 반영하고, 재생·웹툰 시계를 진행하고, 놓은 파일을 받는다.
+    fn begin_frame(&mut self, ctx: &egui::Context) {
         // 지난 프레임에 올린 새 텍스처가 장치에 있다: 옛 텍스처 몫을 이제 놓는다.
-        self.gpu_prev = None;
-        self.second.gpu_prev = None;
+        self.slots
+            .iter_mut()
+            .for_each(pages::TexSlot::release_previous);
         // 애니메이션 재생을 진행하고 다음 프레임 시각에 다시 그리게 예약한다.
         let now = Instant::now();
         self.viewer.tick_animation(now);
@@ -616,11 +463,12 @@ impl ViewerApp {
             ctx.request_repaint_after(due.saturating_duration_since(now));
         }
         #[cfg(feature = "control")]
-        self.poll_control(&ctx);
-        self.poll_lang(&ctx);
+        self.poll_control(ctx);
+        self.poll_lang(ctx);
         self.poll_upload_failure();
         self.poll_resolved();
         self.poll_decoded();
+        self.drive_webtoon(ctx, now);
         // 배율이 100%를 넘나들면 원본 크기(Full) 요구가 달라진다.
         if self.viewer.take_demand_dirty() {
             self.sync_demand();
@@ -641,8 +489,11 @@ impl ViewerApp {
             self.handle_drop(dropped, shift);
         }
         #[cfg(feature = "control")]
-        self.bench_tick(&ctx);
+        self.bench_tick(ctx);
+    }
 
+    /// 오류·알림 배너.
+    fn banners(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         if let Some(error) = self.viewer.error().cloned() {
             let message = error.message(lang);
@@ -657,21 +508,27 @@ impl ViewerApp {
                 self.run(Command::DismissError);
             }
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(self.background_color()))
-            .show(ui, |ui| self.canvas(ui));
+    }
 
+    /// 캔버스 위에 얹는 것들: 삭제 확인(모달)·줌 컨트롤·도움말·창 제목·설정 저장.
+    fn overlays(&mut self, ctx: &egui::Context) {
         // 삭제 확인(모달). 닫히면 키보드 초점을 캔버스로 돌려준다.
         if let Some(confirm) = self.viewer.pending_delete().cloned() {
-            self.delete_dialog(&ctx, &confirm);
+            self.delete_dialog(ctx, &confirm);
         } else if std::mem::take(&mut self.dialog_open) {
             self.focus_requested = false;
         }
-        self.zoom_controls(&ctx);
-        self.help_overlay(&ctx);
-        self.sync_window(&ctx);
-        self.note_settings(&ctx);
+        self.zoom_controls(ctx);
+        self.help_overlay(ctx);
+        self.sync_window(ctx);
+        self.note_settings(ctx);
+    }
 
+    /// 프레임 뒷부분: 캔버스의 입력이 바꾼 요구를 서비스에 알리고, 열기 대화상자·종료 요청을 처리한다.
+    fn end_frame(&mut self, ctx: &egui::Context) {
+        if self.viewer.take_demand_dirty() {
+            self.sync_demand();
+        }
         if std::mem::take(&mut self.pending_dialog) {
             self.dialog_requests += 1;
             if let Some(path) = self.dialogs.then(|| self.pick_file()).flatten() {
@@ -731,261 +588,6 @@ impl ViewerApp {
         }
         if let Some(wait) = self.viewer.time_until_cursor_hide(now) {
             ctx.request_repaint_after(wait);
-        }
-    }
-
-    /// 키 눌림을 코어 `Keymap`으로 찾아 명령으로 실행한다.
-    fn handle_keys(&mut self, ctx: &egui::Context) {
-        let presses: Vec<_> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        repeat,
-                        ..
-                    } => Some((*key, *modifiers, *repeat)),
-                    _ => None,
-                })
-                .collect()
-        });
-        for (key, mods, repeat) in presses {
-            let Some(chord) = chord_from_egui(key, mods) else {
-                continue;
-            };
-            // 같은 키에 명령이 여럿이면(방향키: 패닝/이전·다음) 지금 켜진 첫 명령이다.
-            let Some(def) = self
-                .keymap
-                .resolve(self.viewer.state().mode, chord, &self.viewer)
-            else {
-                continue;
-            };
-            if repeat && !REPEATABLE.contains(&def.id.as_str()) {
-                continue;
-            }
-            // 스페이스를 길게 눌러 스크롤하다 끝에 닿아도 다음 사진으로 줄줄이 넘어가지 않는다(처음 누를 때만).
-            if repeat
-                && chord.key == tailview_core::Key::Space
-                && !matches!(def.id.as_str(), "view.page_down" | "view.page_up")
-            {
-                continue;
-            }
-            self.run((def.build)());
-        }
-    }
-
-    /// 이미지 영역: 입력(끌기·휠·키), 이미지 그리기, 빈 화면·진행 중 표시.
-    fn canvas(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let resp = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
-        let rect = resp.rect;
-        // 화면 낭독기가 그림 영역을 "<파일 이름> 3 / 120 …"(없으면 안내 문구)로 읽게 한다.
-        let name = self
-            .viewer
-            .status_line(self.lang)
-            .unwrap_or_else(|| text(self.lang, MsgKey::EmptyHint).to_owned());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
-        self.viewer.set_viewport(Viewport {
-            size: Vec2::new(rect.width(), rect.height()),
-            pixels_per_point: ctx.pixels_per_point(),
-        });
-        if !self.focus_requested {
-            // 키보드 초점 표시가 처음부터 보이게 한다.
-            resp.request_focus();
-            self.focus_requested = true;
-        }
-
-        self.handle_keys(&ctx);
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            self.run(Command::Pan {
-                delta: Vec2::new(d.x, d.y),
-            });
-        }
-        if resp.hovered() {
-            let (scroll, pinch, hover) = ctx.input(|i| {
-                (
-                    i.smooth_scroll_delta.y,
-                    i.zoom_delta(),
-                    i.pointer.hover_pos(),
-                )
-            });
-            let speed = f32::from(self.viewer.options().wheel_percent) / 100.0;
-            let factor = wheel_factor(scroll * speed) * pinch;
-            if let (Some(pos), true) = (hover, (factor - 1.0).abs() > 1e-6) {
-                let cursor = Vec2::new(pos.x - rect.min.x, pos.y - rect.min.y);
-                self.run(Command::ZoomAt { factor, cursor });
-            }
-        }
-
-        let painter = ui.painter_at(rect);
-        // 한 장 보기는 자리 하나, 두 쪽 보기는 둘(왼쪽부터). 리드는 첫째 렌더러, 짝은 둘째 렌더러가 그린다.
-        let placements = self.viewer.layout();
-        let lead = self.viewer.source().cloned();
-        let mut painted: Option<egui::Rect> = None;
-        let mut second_used = false;
-        for p in &placements {
-            let second = Some(&p.source) != lead.as_ref();
-            second_used |= second;
-            if let Some(image_rect) = self.paint_page(&ctx, &painter, rect, p, second) {
-                painted = Some(painted.map_or(image_rect, |u| u.union(image_rect)));
-            }
-        }
-        if !second_used && self.second.shown.take().is_some() {
-            // 짝이 없어졌다(한 장 보기로 돌아옴·짝이 펼침면·쌍이 넘어감): 둘째 자리 텍스처와 예약을 놓는다.
-            self.second.shown_frame = None;
-            self.second.gpu = None;
-            self.second.gpu_prev = None;
-            self.second.gpu_bytes = 0;
-            painter.add(egui_wgpu::Callback::new_paint_callback(
-                rect,
-                ClearSecondCallback,
-            ));
-        }
-        if let Some(image_rect) = painted {
-            self.paint_scrollbars_later = Some(image_rect);
-        } else {
-            // 이미지를 닫았거나 못 열었다: CPU 사본을 놓고 GPU 텍스처도 한 번 놓는다.
-            if self.viewer.image().is_none() && self.shown.take().is_some() {
-                self.shown_frame = None;
-                self.gpu = None;
-                self.gpu_prev = None;
-                painter.add(egui_wgpu::Callback::new_paint_callback(rect, ClearCallback));
-            }
-            self.empty_state(ui, rect);
-        }
-        if let Some(image_rect) = self.paint_scrollbars_later.take() {
-            self.paint_scrollbars(&painter, rect, image_rect);
-        }
-        // 전체 화면에서 커서가 숨은 동안에는 상태 줄도 숨겨 사진만 보이게 한다.
-        if !(self.viewer.fullscreen().is_active()
-            && self.viewer.time_until_cursor_hide(Instant::now()).is_none())
-        {
-            self.status_overlay(&painter, rect);
-        }
-        if resp.has_focus() {
-            self.paint_focus_ring(&painter, rect);
-        }
-    }
-
-    /// 한 쪽(`p`)을 그린다: 텍스처를 올리고(`second`면 둘째 렌더러) 그리기 콜백을 낸다. 그린 화면 사각형을 돌려준다
-    /// (텍스처를 못 올렸으면 `None`).
-    fn paint_page(
-        &mut self,
-        ctx: &egui::Context,
-        painter: &egui::Painter,
-        rect: egui::Rect,
-        p: &tailview_core::Placement,
-        second: bool,
-    ) -> Option<egui::Rect> {
-        let (image, frame) = if second {
-            (
-                self.viewer.partner_image().cloned(),
-                self.viewer.partner_animation_frame(),
-            )
-        } else {
-            (self.viewer.image().cloned(), self.viewer.animation_frame())
-        };
-        let image = image?;
-        // 애니메이션이면 지금 프레임의 픽셀. 아직 안 풀렸으면 올라간 앞 프레임을 그대로 두고 곧 다시 본다.
-        let frame_key = frame.as_ref().and_then(|(i, px)| px.as_ref().map(|_| *i));
-        if matches!(frame, Some((_, None))) {
-            ctx.request_repaint_after(Duration::from_millis(8));
-        }
-        let (id, in_place) = if second {
-            self.texture_id_second(&image, frame_key)?
-        } else {
-            self.texture_id(&image, frame_key)?
-        };
-        let source = match frame {
-            Some((_, Some(pixels))) => Source::Frame { pixels, in_place },
-            Some((_, None)) => Source::Keep,
-            None => Source::Still,
-        };
-        let image_rect = egui::Rect::from_min_size(
-            rect.min + egui::vec2(p.rect.min.x, p.rect.min.y),
-            egui::vec2(p.rect.size.x, p.rect.size.y),
-        );
-        self.paint_checker(painter, image_rect);
-        // 둘째 자리의 그리기 기록은 따로 둔다(벤치가 읽는 첫째 자리 기록을 덮지 않는다).
-        let (first_paint, paints) = if second {
-            (Arc::new(OnceLock::new()), PaintLog::default())
-        } else {
-            (Arc::clone(&self.first_paint), Arc::clone(&self.paints))
-        };
-        painter.add(egui_wgpu::Callback::new_paint_callback(
-            rect,
-            ImageCallback {
-                second,
-                id,
-                source,
-                image,
-                rect: p.rect,
-                canvas: rect.size(),
-                orientation: p.orientation,
-                first_paint,
-                paints,
-                failure: Arc::clone(&self.upload_failure),
-                ctx: ctx.clone(),
-            },
-        ));
-        Some(image_rect)
-    }
-
-    /// 이미지가 없을 때: 여는 중 표시, 오류면 빈 화면(배너가 말한다), 처음이면 안내와 열기 버튼.
-    fn empty_state(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let lang = self.lang;
-        let loading = self.is_busy();
-        let idle = self.viewer.source().is_none();
-        if loading {
-            ui.ctx().request_repaint();
-        }
-        let mut open = false;
-        let mut pick: Option<PathBuf> = None;
-        // 최근 폴더(#A8): 기록을 켰고 있을 때만, 처음 화면에서 바로 다시 열 수 있게 한다.
-        let recent: Vec<PathBuf> = if idle && self.settings.recent_enabled {
-            self.settings.recent.iter().take(5).cloned().collect()
-        } else {
-            Vec::new()
-        };
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::centered_and_justified(
-                    egui::Direction::TopDown,
-                )),
-            |ui| {
-                if loading {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(rect.height() / 2.0 - 24.0);
-                        ui.add(egui::Spinner::new());
-                        ui.label(text(lang, MsgKey::Loading));
-                    });
-                } else if idle {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(rect.height() / 2.0 - 36.0);
-                        ui.label(text(lang, MsgKey::EmptyHint));
-                        open = ui.button(text(lang, MsgKey::CmdOpenDialog)).clicked();
-                        if !recent.is_empty() {
-                            ui.add_space(16.0);
-                            ui.label(text(lang, MsgKey::RecentFolders));
-                            for folder in &recent {
-                                if ui.button(folder.display().to_string()).clicked() {
-                                    pick = Some(folder.clone());
-                                }
-                            }
-                        }
-                    });
-                }
-            },
-        );
-        if open {
-            self.run(Command::OpenDialog);
-        }
-        if let Some(folder) = pick {
-            self.open_path(folder);
         }
     }
 }

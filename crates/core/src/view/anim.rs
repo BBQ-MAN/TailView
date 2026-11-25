@@ -5,6 +5,7 @@ use super::Viewer;
 use crate::animation::{AnimationHandle, MAX_RING, Playback};
 use crate::i18n::{Lang, MsgKey, text, tr};
 use crate::pixels::PixelBuffer;
+use crate::source::SourceId;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,6 +21,16 @@ pub(super) struct AnimState {
     /// 시작한다. 몫이 커지는 쪽(짝이 사라짐)은 작은 링을 그대로 쓴다(낭비일 뿐 상한은 지킨다).
     share: u64,
 }
+
+/// 재생 중인 한 장: 어느 소스의 상태인가(리드·짝·웹툰의 보이는 장 모두 같은 목록에 든다, D-62).
+#[derive(Debug)]
+pub(super) struct AnimSlot {
+    source: SourceId,
+    state: AnimState,
+}
+
+/// 웹툰에서 동시에 재생하는 애니메이션 장 수 상한(장당 스레드 하나·링 몫 = 캐시/4/이 값). 넘는 장은 정지 화면이다.
+pub const WEBTOON_ANIM_SLOTS: usize = 4;
 
 impl Drop for AnimState {
     fn drop(&mut self) {
@@ -43,66 +54,89 @@ pub struct AnimStatus {
 }
 
 impl Viewer {
-    /// 프레임을 풀 수 있는 애니메이션을 보고 있는가(재생·프레임 이동 명령이 켜지는 조건). 두 쪽 보기는 두 쪽 중 하나라도.
+    /// 프레임을 풀 수 있는 애니메이션을 보고 있는가(재생·프레임 이동 명령이 켜지는 조건). 두 쪽·웹툰은 하나라도.
     pub fn has_animation(&self) -> bool {
-        self.anim.as_ref().is_some_and(|a| a.active)
-            || self.partner_anim().is_some_and(|a| a.active)
+        self.anims.iter().any(|a| a.state.active)
+    }
+
+    fn slot_of(&self, source: Option<&SourceId>) -> Option<&AnimState> {
+        let source = source?;
+        self.anims
+            .iter()
+            .find(|a| &a.source == source)
+            .map(|a| &a.state)
+    }
+
+    /// 리드(현재) 쪽의 재생 상태.
+    fn lead_anim(&self) -> Option<&AnimState> {
+        self.slot_of(self.source.as_ref())
     }
 
     fn partner_anim(&self) -> Option<&AnimState> {
-        self.partner.as_ref()?.anim.as_ref()
+        self.slot_of(self.partner.as_ref().map(|p| &p.source))
     }
 
-    /// 링 예산을 나눌 애니메이션 수: 두 쪽 보기에서 짝이 있는 쌍이면 2(장당 캐시/8), 아니면 1(캐시/4). 합산이 캐시/4를 넘지 않는다.
+    /// 링 예산을 나눌 애니메이션 수: 웹툰은 고정 `WEBTOON_ANIM_SLOTS`(스크롤하며 몫이 바뀌어 재시작하지 않게),
+    /// 두 쪽 보기에서 짝이 있는 쌍이면 2(장당 캐시/8), 아니면 1(캐시/4). 합산이 캐시/4를 넘지 않는다.
     fn anim_share(&self) -> u64 {
-        if self.spread().is_some_and(|s| s.trail.is_some()) {
+        if self.webtoon_active() {
+            WEBTOON_ANIM_SLOTS as u64
+        } else if self.spread().is_some_and(|s| s.trail.is_some()) {
             2
         } else {
             1
         }
     }
 
-    /// 지금 이미지에 맞게 재생 상태를 만들거나 버린다.
-    fn sync_anim(&mut self, now: Instant) {
-        let handle = self.image.as_ref().and_then(|i| i.animation()).cloned();
-        let share = self.anim_share();
-        match (&self.anim, handle) {
-            (Some(a), Some(h)) if a.handle == h && a.share >= share => {}
-            (_, Some(h)) => {
-                self.anim = None; // 옛 예약을 먼저 돌려준다
-                self.anim = Some(self.start_anim(h, now, share));
+    /// 지금 재생해야 할 (소스, 핸들): 리드, 짝, 웹툰이면 보이는 장 중 애니메이션(위에서부터 `WEBTOON_ANIM_SLOTS`장까지).
+    fn wanted_anims(&self) -> Vec<(SourceId, AnimationHandle)> {
+        let mut out: Vec<(SourceId, AnimationHandle)> = Vec::new();
+        let mut push = |source: &SourceId, image: &crate::pixels::DecodedImage| {
+            if let Some(h) = image.animation()
+                && !out.iter().any(|(s, _)| s == source)
+            {
+                out.push((source.clone(), h.clone()));
             }
-            (_, None) => self.anim = None,
+        };
+        if self.webtoon_active() {
+            for (source, image) in self.webtoon_visible_images() {
+                push(&source, &image);
+            }
+            out.truncate(WEBTOON_ANIM_SLOTS);
+            return out;
+        }
+        if let (Some(s), Some(i)) = (self.source.as_ref(), self.image.as_ref()) {
+            push(s, i);
+        }
+        if let Some(p) = self.partner.as_ref().filter(|p| !p.failed)
+            && let Some(i) = p.image.as_ref()
+        {
+            push(&p.source, i);
+        }
+        out
+    }
+
+    /// 재생 상태 목록을 지금 보이는 것에 맞춘다: 안 보이는 장·바뀐 핸들·몫이 더 잘게 나뉜 것은 예약을 먼저 돌려주고,
+    /// 없는 장은 새로 시작한다.
+    fn sync_anims(&mut self, now: Instant) {
+        let wanted = self.wanted_anims();
+        let share = self.anim_share();
+        self.anims.retain(|a| {
+            wanted
+                .iter()
+                .any(|(s, h)| *s == a.source && *h == a.state.handle && a.state.share >= share)
+        });
+        for (source, handle) in wanted {
+            if self.anims.iter().all(|a| a.source != source) {
+                let state = self.start_anim(handle, now, share);
+                self.anims.push(AnimSlot { source, state });
+            }
         }
     }
 
-    /// 짝 쪽의 재생 상태를 맞춘다(리드와 같은 규칙, 링 예산은 절반씩).
-    fn sync_partner_anim(&mut self, now: Instant) {
-        let handle = self
-            .partner
-            .as_ref()
-            .and_then(|p| p.image.as_ref())
-            .and_then(|i| i.animation())
-            .cloned();
-        let share = self.anim_share();
-        let current = self.partner_anim().map(|a| (a.handle.clone(), a.share));
-        match (current, handle) {
-            (Some((c, s)), Some(h)) if c == h && s >= share => {}
-            (_, Some(h)) => {
-                if let Some(p) = self.partner.as_mut() {
-                    p.anim = None; // 옛 예약을 먼저 돌려준다
-                }
-                let state = self.start_anim(h, now, share);
-                if let Some(p) = self.partner.as_mut() {
-                    p.anim = Some(state);
-                }
-            }
-            (_, None) => {
-                if let Some(p) = self.partner.as_mut() {
-                    p.anim = None;
-                }
-            }
-        }
+    /// `source`의 재생을 멈추고 예약을 돌려준다(화면에서 빠졌다).
+    pub(super) fn drop_anim(&mut self, source: &SourceId) {
+        self.anims.retain(|a| &a.source != source);
     }
 
     /// 재생을 시작한다. 링 크기는 ≤ 8개·캐시/4(`share`장이 나눠 쓴다) 이내이고, 프레임 + 디코더 캔버스 바이트를 캐시
@@ -133,69 +167,60 @@ impl Viewer {
         state
     }
 
-    /// 매 프레임 부른다: 시각 `now`로 재생을 진행하고 프레임이 바뀌었으면 `true`.
+    /// 매 프레임 부른다: 시각 `now`로 모든 재생 상태를 진행하고 프레임이 바뀐 것이 있으면 `true`.
     pub fn tick_animation(&mut self, now: Instant) -> bool {
         self.anim_now = Some(now);
-        self.sync_anim(now);
-        let partner_changed = self.tick_partner_animation(now);
-        let Some(a) = self.anim.as_mut().filter(|a| a.active) else {
-            return partner_changed;
-        };
-        let avail = a.handle.available_count();
-        if avail < a.playback.count() {
-            a.playback.truncate(avail);
+        self.sync_anims(now);
+        let mut changed = false;
+        for a in self.anims.iter_mut().filter(|a| a.state.active) {
+            let state = &mut a.state;
+            let avail = state.handle.available_count();
+            if avail < state.playback.count() {
+                state.playback.truncate(avail);
+            }
+            changed |= state.playback.tick(now);
+            state.handle.frame(state.playback.index()); // 지금 프레임을 알려 앞을 미리 풀게 한다
         }
-        let changed = a.playback.tick(now);
-        a.handle.frame(a.playback.index()); // 지금 프레임을 알려 앞을 미리 풀게 한다
-        changed || partner_changed
-    }
-
-    /// 두 쪽 보기의 짝 쪽 재생을 진행한다. 바뀌었으면 `true`.
-    fn tick_partner_animation(&mut self, now: Instant) -> bool {
-        self.sync_partner_anim(now);
-        let Some(a) = self
-            .partner
-            .as_mut()
-            .and_then(|p| p.anim.as_mut())
-            .filter(|a| a.active)
-        else {
-            return false;
-        };
-        let avail = a.handle.available_count();
-        if avail < a.playback.count() {
-            a.playback.truncate(avail);
-        }
-        let changed = a.playback.tick(now);
-        a.handle.frame(a.playback.index());
         changed
     }
 
     /// 다음 프레임으로 넘어갈 시각(멈췄으면 `None`; 두 쪽이면 이른 쪽). UI가 이때 다시 그리게 예약한다.
     pub fn animation_due(&self) -> Option<Instant> {
-        let due = |a: Option<&AnimState>| a.filter(|a| a.active)?.playback.due();
-        match (due(self.anim.as_ref()), due(self.partner_anim())) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        self.anims
+            .iter()
+            .filter(|a| a.state.active)
+            .filter_map(|a| a.state.playback.due())
+            .min()
     }
 
     /// 지금 보여 줄 프레임 번호와 그 픽셀(아직 풀리지 않았으면 `None`). 애니메이션이 아니면 `None`.
     pub fn animation_frame(&self) -> Option<(u32, Option<Arc<PixelBuffer>>)> {
-        let a = self.anim.as_ref()?;
+        Self::frame_of(self.lead_anim()?)
+    }
+
+    /// 소스 `source`의 지금 프레임 번호와 픽셀(웹툰의 보이는 장 등. 재생 중인 애니메이션이 아니면 `None`).
+    pub fn animation_frame_of(&self, source: &SourceId) -> Option<(u32, Option<Arc<PixelBuffer>>)> {
+        Self::frame_of(self.slot_of(Some(source))?)
+    }
+
+    fn frame_of(a: &AnimState) -> Option<(u32, Option<Arc<PixelBuffer>>)> {
         let index = if a.active { a.playback.index() } else { 0 };
         Some((index, a.handle.frame(index)))
     }
 
     /// 짝 쪽의 지금 프레임 번호와 픽셀(짝이 애니메이션이 아니면 `None`).
     pub fn partner_animation_frame(&self) -> Option<(u32, Option<Arc<PixelBuffer>>)> {
-        let a = self.partner_anim()?;
-        let index = if a.active { a.playback.index() } else { 0 };
-        Some((index, a.handle.frame(index)))
+        Self::frame_of(self.partner_anim()?)
     }
 
     /// 정보 표시용 요약(애니메이션이 아니면 `None`).
     pub fn animation_status(&self) -> Option<AnimStatus> {
-        Self::status_of(self.anim.as_ref()?)
+        Self::status_of(self.lead_anim()?)
+    }
+
+    /// 소스 `source`의 요약(웹툰의 보이는 장 등. 재생 상태가 없으면 `None`).
+    pub fn animation_status_of(&self, source: &SourceId) -> Option<AnimStatus> {
+        Self::status_of(self.slot_of(Some(source))?)
     }
 
     /// 짝 쪽의 요약(짝이 애니메이션이 아니면 `None`).
@@ -242,23 +267,13 @@ impl Viewer {
         ))
     }
 
-    /// 재생 명령을 리드와 짝(있으면)에 함께 건다.
+    /// 재생 명령을 재생 중인 모든 장(리드·짝·웹툰의 보이는 장)에 함께 건다.
     fn anim_apply(&mut self, mut f: impl FnMut(&mut Playback, Instant)) {
         let now = self.anim_now.unwrap_or_else(Instant::now);
-        self.sync_anim(now);
-        if let Some(a) = self.anim.as_mut().filter(|a| a.active) {
-            f(&mut a.playback, now);
-            a.handle.frame(a.playback.index());
-        }
-        self.sync_partner_anim(now);
-        if let Some(a) = self
-            .partner
-            .as_mut()
-            .and_then(|p| p.anim.as_mut())
-            .filter(|a| a.active)
-        {
-            f(&mut a.playback, now);
-            a.handle.frame(a.playback.index());
+        self.sync_anims(now);
+        for a in self.anims.iter_mut().filter(|a| a.state.active) {
+            f(&mut a.state.playback, now);
+            a.state.handle.frame(a.state.playback.index());
         }
     }
 

@@ -2,6 +2,7 @@
 """제어 채널 클라이언트(스크린샷 증거용).
 사용: control_client.py shot <포트> <토큰파일> <이미지> <출력.png>
       control_client.py book <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <기대 쪽 수>   (두 쪽 보기: 열고 `nav.next`를 N번 누른 뒤 찍는다)
+      control_client.py toon <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <축소 횟수> <기대 장 수 이상>   (웹툰: 열고 `nav.next`·`view.zoom_out`을 누른 뒤 찍는다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -112,7 +113,36 @@ def book(port, token_file, path, out, nexts, pages):
                       "rects": st["rects"], "position": st["position"], "file": st["file"]}, ensure_ascii=False))
 
 
+def toon(port, token_file, path, out, nexts, zooms, min_pages):
+    """웹툰 증거: 시작 때 설정으로 켠 웹툰에서 `path`를 열고 `nav.next`를 `nexts`번(다음 장 맨 위로), `view.zoom_out`을 `zooms`번
+    (폭 배율 한 단계 줄임) 누른 뒤, 그려질 장이 `min_pages`장 이상이 될 때까지 기다려 화면을 저장한다."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    ch.settle(None)
+    for cmd, n in (("nav.next", nexts), ("view.zoom_out", zooms)):
+        for _ in range(int(n)):
+            r = ch.call({"cmd": cmd})
+            if not r.get("ok"):
+                sys.exit(f"{cmd} 거부: {r}")
+            ch.settle(None)
+    deadline = time.time() + 30
+    while True:
+        st = ch.settle(None)
+        if st["mode"] == "Webtoon" and len(st["rects"]) >= int(min_pages):
+            break
+        if time.time() > deadline:
+            sys.exit(f"웹툰 장 {min_pages}개 이상이 안 됨: {st}")
+        time.sleep(0.05)
+    r = ch.shot(out)
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "mode": st["mode"], "rects": st["rects"],
+                      "webtoon": st.get("webtoon"), "position": st["position"], "file": st["file"]}, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 9 and sys.argv[1] == "toon":
+        return toon(*sys.argv[2:9])
     if len(sys.argv) == 8 and sys.argv[1] == "book":
         return book(*sys.argv[2:8])
     if len(sys.argv) == 6 and sys.argv[1] == "flow":

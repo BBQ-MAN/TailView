@@ -119,6 +119,11 @@ msg_keys! {
     CmdSpreadCover => ("표지는 혼자 보기", "Show the cover alone"),
     CmdSpreadShift => ("한 장 뒤로 밀기(짝 맞추기)", "Shift pairing forward one page"),
     CmdSpreadShiftBack => ("한 장 앞으로 밀기(짝 맞추기)", "Shift pairing back one page"),
+    CmdWebtoon => ("웹툰 모드(세로 이어 보기)", "Webtoon mode (vertical strip)"),
+    CmdWebtoonGapUp => ("웹툰 이미지 간격 늘리기", "Widen the webtoon gap"),
+    CmdWebtoonGapDown => ("웹툰 이미지 간격 줄이기", "Narrow the webtoon gap"),
+    CmdWebtoonWidthUp => ("웹툰 폭 늘리기", "Make the webtoon wider"),
+    CmdWebtoonWidthDown => ("웹툰 폭 줄이기", "Make the webtoon narrower"),
     AnimInfo => (
         "프레임 {frame} / {count}  ·  {seconds}초  ·  {state}",
         "Frame {frame} / {count}  ·  {seconds} s  ·  {state}"

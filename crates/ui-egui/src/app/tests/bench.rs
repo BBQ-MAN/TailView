@@ -12,8 +12,8 @@ fn run_bench(h: &mut Harness) -> serde_json::Value {
             return report;
         }
         if h.app.viewer().image().is_some() {
-            let id = h.app.image_gen;
-            if let Ok(mut log) = h.app.paints.lock() {
+            let id = h.app.slots[0].image_gen;
+            if let Ok(mut log) = h.app.slots[0].paints.lock() {
                 *log = Some((id, Instant::now()));
             }
         }

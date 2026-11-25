@@ -221,6 +221,7 @@ impl Settings {
             ("spread", &mut s.view.spread),
             ("spread_rtl", &mut s.view.rtl),
             ("spread_cover_alone", &mut s.view.cover_alone),
+            ("webtoon", &mut s.view.webtoon),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
@@ -234,6 +235,16 @@ impl Settings {
         }
         if let Some(e) = get("name_encoding").and_then(crate::archive::NameEncoding::parse) {
             s.view.name_encoding = e;
+        }
+        // 웹툰 간격·폭 배율은 범위 안으로 맞춘다(범위 밖·잘못된 값은 기본값 그대로).
+        if let Some(v) = num("webtoon_gap") {
+            s.view.webtoon_gap = u16::try_from(v)
+                .unwrap_or(u16::MAX)
+                .min(crate::view::WEBTOON_GAP_MAX);
+        }
+        if let Some(v) = num("webtoon_width") {
+            let (lo, hi) = crate::view::WEBTOON_WIDTH_RANGE;
+            s.view.webtoon_width = u16::try_from(v).unwrap_or(u16::MAX).clamp(lo, hi);
         }
         // 휠 속도는 허용 단계 중 가장 가까운 값으로.
         if let Some(v) = num("wheel_percent") {
@@ -361,6 +372,7 @@ impl Settings {
             ("spread", v.spread),
             ("spread_rtl", v.rtl),
             ("spread_cover_alone", v.cover_alone),
+            ("webtoon", v.webtoon),
         ] {
             line(key, on.to_string());
         }
@@ -371,6 +383,8 @@ impl Settings {
             line(key, format!("#{r:02x}{g:02x}{b:02x}"));
         }
         line("wheel_percent", v.wheel_percent.to_string());
+        line("webtoon_gap", v.webtoon_gap.to_string());
+        line("webtoon_width", v.webtoon_width.to_string());
         line("name_encoding", v.name_encoding.as_str().to_owned());
         if self.recent_enabled {
             let history = self

@@ -115,8 +115,10 @@ fn view_commands_are_disabled_without_an_image_but_open_is_always_enabled() {
             "view.spread",
             "view.spread_rtl",
             "view.spread_cover",
+            "view.webtoon",
         ];
-        if id.starts_with("view.") && !toggles.contains(&id) {
+        // 간격·폭 배율 명령은 웹툰 모드에서만 켜진다(webtoon_view_tests).
+        if id.starts_with("view.") && !toggles.contains(&id) && !id.starts_with("view.webtoon_") {
             assert!(!(d.enabled)(&empty), "{id}");
             // 방향키 패닝·한 페이지 스크롤은 이미지가 창보다 클 때만 켜진다(아래 시험·options_tests).
             if !id.starts_with("view.pan_")
@@ -225,12 +227,27 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::ToggleCoverAlone,
         Command::SpreadShiftForward,
         Command::SpreadShiftBack,
+        Command::ToggleWebtoon,
+        Command::WebtoonGapUp,
+        Command::WebtoonGapDown,
+        Command::WebtoonWidthUp,
+        Command::WebtoonWidthDown,
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
     }
+    // 같은 명령을 다른 키·조건으로 한 번 더 거는 행(웹툰의 PageUp·PageDown, 웹툰에서 재생·정지를 하는 `p`)은 따로 센다.
+    let aliases: Vec<&str> = COMMANDS
+        .iter()
+        .filter(|d| (d.build)().id() != d.id)
+        .map(|d| d.id.as_str())
+        .collect();
     assert_eq!(
-        all.len(),
+        aliases,
+        ["webtoon.page_down", "webtoon.page_up", "anim.play_pause"]
+    );
+    assert_eq!(
+        all.len() + aliases.len(),
         COMMANDS.len(),
         "표에 없는 명령이 있거나 남는 행이 있다"
     );
@@ -514,7 +531,10 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     let names: Vec<_> = shared.iter().map(|(_, v)| v.clone()).collect();
     // 방향키(패닝이 먼저, 아니면 이동)와 Esc(도움말 → 오류 배너 → 삭제 확인 → 전체 화면) 말고는 공유 키가 없다.
     // 스페이스는 재생·정지 → 한 페이지 스크롤 → 다음 사진(Shift는 이전 방향) 순서다.
-    assert_eq!(shared.len(), 5, "{shared:?}");
+    // M5: PageUp·PageDown은 웹툰에서만 스크롤이고(`webtoon.page_*`가 `nav.*`보다 앞) 한 장 보기에서는 이전·다음 사진 그대로다.
+    assert_eq!(shared.len(), 7, "{shared:?}");
+    assert!(names.contains(&vec!["webtoon.page_down", "nav.next"]));
+    assert!(names.contains(&vec!["webtoon.page_up", "nav.prev"]));
     assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
     assert!(names.contains(&vec!["view.page_up", "nav.prev"]));
     assert!(names.contains(&vec!["view.pan_left", "nav.prev"]));

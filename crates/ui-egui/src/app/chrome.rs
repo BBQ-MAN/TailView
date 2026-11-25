@@ -90,7 +90,8 @@ impl ViewerApp {
         }
     }
 
-    /// 그림이 창보다 클 때 오른쪽·아래 가장자리에 위치 막대를 그린다(끌 수는 없다).
+    /// 그림이 창보다 클 때 오른쪽·아래 가장자리에 위치 막대를 그린다(끌 수는 없다). 웹툰은 세로 막대 하나이고
+    /// 줄 전체(추정 포함) 길이 안의 스크롤 위치를 보인다.
     pub(super) fn paint_scrollbars(
         &self,
         painter: &egui::Painter,
@@ -102,11 +103,15 @@ impl ViewerApp {
         }
         let track = Color32::from_white_alpha(40);
         let bar = Color32::from_white_alpha(170);
-        if let Some((pos, len)) = thumb(
-            canvas.height(),
-            image_rect.height(),
-            canvas.min.y - image_rect.min.y,
-        ) {
+        let vertical = match self.viewer.webtoon_scroll() {
+            Some((y, total)) => thumb(canvas.height(), total as f32, y as f32),
+            None => thumb(
+                canvas.height(),
+                image_rect.height(),
+                canvas.min.y - image_rect.min.y,
+            ),
+        };
+        if let Some((pos, len)) = vertical {
             let x = canvas.max.x - BAR_WIDTH - 2.0;
             let top = canvas.min.y;
             painter.rect_filled(
@@ -123,6 +128,7 @@ impl ViewerApp {
                 bar,
             );
         }
+        // 웹툰의 가로는 줄 폭(창 폭 × 배율)이 창보다 넓을 때만 `image_rect` 폭으로 같은 방식으로 보인다.
         if let Some((pos, len)) = thumb(
             canvas.width(),
             image_rect.width(),

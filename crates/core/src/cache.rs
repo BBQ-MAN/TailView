@@ -329,6 +329,15 @@ impl ImageCache {
         }
     }
 
+    /// 항목의 현재 거리(시험용: 거리를 다시 매겼는지 본다).
+    #[cfg(test)]
+    pub(crate) fn distance_of(&self, key: &CacheKey) -> Option<u32> {
+        self.entries
+            .iter()
+            .find(|e| &e.key == key)
+            .map(|e| e.distance)
+    }
+
     /// 항목 하나를 버린다(예산을 돌려준다).
     pub fn remove(&mut self, key: &CacheKey) {
         self.entries.retain(|e| &e.key != key);

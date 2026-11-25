@@ -40,13 +40,7 @@ fn the_t_key_shows_two_pages_as_two_paint_callbacks_and_a_range_in_the_status_li
     assert_eq!(h.callbacks, 1, "한 장 보기는 그리기 콜백 하나");
     let single_gpu = h.app.budget().used(Kind::Gpu);
     press(&mut h, egui::Key::T, NONE);
-    assert_eq!(
-        h.app.viewer().state().mode,
-        ViewMode::Spread {
-            rtl: false,
-            cover_alone: false
-        }
-    );
+    assert_eq!(h.app.viewer().state().mode, ViewMode::Spread);
     settle_pair(&mut h);
     assert_eq!(h.callbacks, 2, "두 쪽은 그리기 콜백 둘");
     assert!(
@@ -230,13 +224,7 @@ fn toggling_the_options_saves_them_and_a_new_app_starts_in_spread_view() {
     );
     let mut h2 = Harness::from_app(ctx, app);
     h2.until("열림", |h| h.app.viewer().image().is_some());
-    assert_eq!(
-        h2.app.viewer().state().mode,
-        ViewMode::Spread {
-            rtl: true,
-            cover_alone: true
-        }
-    );
+    assert_eq!(h2.app.viewer().state().mode, ViewMode::Spread);
     let o: ViewOptions = *h2.app.viewer().options();
     assert!(o.spread && o.rtl && o.cover_alone);
 }
@@ -317,7 +305,7 @@ fn upload_failures_of_both_slots_in_one_frame_are_both_handled() {
     h.until("목록", |h| h.app.viewer().list().len() == 4);
     press(&mut h, egui::Key::T, NONE);
     settle_pair(&mut h);
-    let (lead, partner) = (h.app.image_gen, h.app.second.image_gen);
+    let (lead, partner) = (h.app.slots[0].image_gen, h.app.slots[1].image_gen);
     assert_ne!(lead, partner);
     // 한 프레임에 두 자리가 모두 실패했다: 뒤에 온 짝의 실패가 리드의 실패(배너)를 덮어쓰면 안 된다.
     *h.app.upload_failure.lock().unwrap() = vec![

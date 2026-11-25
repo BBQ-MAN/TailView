@@ -111,22 +111,10 @@ fn the_spread_options_are_off_by_default_and_toggle_the_view_mode() {
     assert_eq!(v.state().mode, ViewMode::Single);
     assert!(!v.options().spread && !v.options().rtl && !v.options().cover_alone);
     v.execute(Command::ToggleSpread);
-    assert_eq!(
-        v.state().mode,
-        ViewMode::Spread {
-            rtl: false,
-            cover_alone: false
-        }
-    );
+    assert_eq!(v.state().mode, ViewMode::Spread);
     v.execute(Command::ToggleSpreadRtl);
     v.execute(Command::ToggleCoverAlone);
-    assert_eq!(
-        v.state().mode,
-        ViewMode::Spread {
-            rtl: true,
-            cover_alone: true
-        }
-    );
+    assert_eq!(v.state().mode, ViewMode::Spread);
     v.execute(Command::ToggleSpread);
     assert_eq!(v.state().mode, ViewMode::Single, "끄면 한 장 보기");
     assert!(
@@ -134,13 +122,7 @@ fn the_spread_options_are_off_by_default_and_toggle_the_view_mode() {
         "방향·표지 따로는 기억해 둔다"
     );
     v.execute(Command::ToggleSpread);
-    assert_eq!(
-        v.state().mode,
-        ViewMode::Spread {
-            rtl: true,
-            cover_alone: true
-        }
-    );
+    assert_eq!(v.state().mode, ViewMode::Spread);
 }
 
 #[test]
@@ -151,10 +133,7 @@ fn options_loaded_from_settings_set_the_mode_and_a_fresh_open_keeps_it() {
         rtl: true,
         ..ViewOptions::default()
     });
-    let want = ViewMode::Spread {
-        rtl: true,
-        cover_alone: false,
-    };
+    let want = ViewMode::Spread;
     assert_eq!(v.state().mode, want);
     v.execute(Command::Open("/x/a.png".into()));
     assert_eq!(v.state().mode, want, "새 이미지를 열어도 모드는 그대로");
@@ -764,17 +743,7 @@ fn the_spread_commands_are_in_the_table_with_free_keys_in_both_modes_and_not_rem
         ("view.spread_shift", 'j', false),
         ("view.spread_shift_back", 'j', true),
     ];
-    let modes = [
-        ViewMode::Single,
-        ViewMode::Spread {
-            rtl: true,
-            cover_alone: false,
-        },
-        ViewMode::Spread {
-            rtl: false,
-            cover_alone: true,
-        },
-    ];
+    let modes = [ViewMode::Single, ViewMode::Spread, ViewMode::Webtoon];
     for (id, key, shift) in table {
         let def = find_command(id).unwrap_or_else(|| panic!("{id} 없음"));
         assert_eq!(def.keys, &[plain(key, shift)], "{id}");

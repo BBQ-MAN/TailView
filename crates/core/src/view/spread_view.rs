@@ -1,9 +1,8 @@
 //! `Viewer`의 두 쪽 보기(D-53): 리드 쪽 = 목록의 현재 위치, 짝 쪽은 `partner`가 쥔다. 쪽 배치 규칙은 `spread.rs`(순수 함수)이고
 //! 여기는 상태·넘기기·묶음 기하·요구 창을 맡는다. 묶음(두 쪽)이 확대·이동·맞춤의 단위다.
 
-use super::anim::AnimState;
 use super::spread::{Pages, Spread};
-use super::{Vec2, ViewMode, Viewer};
+use super::{Vec2, Viewer};
 use crate::cache::CacheKey;
 use crate::command::Effect;
 use crate::pixels::{DecodedImage, Level};
@@ -21,8 +20,6 @@ pub(super) struct Partner {
     pub(super) image: Option<Arc<DecodedImage>>,
     /// 디코드가 실패했다: 리드만 보인다.
     pub(super) failed: bool,
-    /// 짝이 애니메이션일 때의 재생 상태(`anim.rs`).
-    pub(super) anim: Option<AnimState>,
 }
 
 /// 묶음의 한 쪽: 출처·이미지·묶음 안에서의 너비(공통 높이로 맞춘 가상 픽셀).
@@ -38,19 +35,19 @@ pub(super) struct Bundle<'a> {
     pub(super) size: Vec2,
 }
 
-fn usable(d: Vec2) -> bool {
+pub(super) fn usable(d: Vec2) -> bool {
     d.x.is_finite() && d.y.is_finite() && d.x > 0.0 && d.y > 0.0
 }
 
 impl Viewer {
     /// 두 쪽 보기가 켜져 있는가.
     pub fn spread_active(&self) -> bool {
-        self.options.spread
+        self.options.spread && !self.options.webtoon
     }
 
     /// 지금 보이는 쪽(리드·짝). 한 장 보기이거나 목록에 현재 위치가 없으면 `None`.
     pub fn spread(&self) -> Option<Spread> {
-        if !self.options.spread {
+        if !self.spread_active() {
             return None;
         }
         let lead = self.list.current_index()?;
@@ -98,7 +95,9 @@ impl Viewer {
         let (w, h) = image
             .orientation
             .display_size(image.source_width as f32, image.source_height as f32);
-        self.dims.insert(source.clone(), (w, h));
+        if self.dims.insert(source.clone(), (w, h)) != Some((w, h)) {
+            self.web.dirty = true; // 웹툰 배치의 높이가 바뀐다
+        }
     }
 
     /// 지금 쌍의 짝이 `partner`와 맞도록 고친다: 짝이 바뀌었으면 캐시에서 가져오고(없으면 기다림), 짝이 없어졌으면
@@ -112,6 +111,7 @@ impl Viewer {
             (Some(p), Some(w)) if p.source == w => {}
             (None, None) => {}
             (_, None) => {
+                self.release_partner_anim();
                 self.partner = None;
                 self.demand_dirty = true;
             }
@@ -128,14 +128,21 @@ impl Viewer {
                     self.open_generation += 1;
                     self.rejected.clear();
                 }
+                self.release_partner_anim();
                 self.partner = Some(Partner {
                     source: w,
                     image,
                     failed: false,
-                    anim: None,
                 });
                 self.demand_dirty = true;
             }
+        }
+    }
+
+    /// 짝 쪽 재생을 멈추고 예약을 돌려준다(짝이 사라지거나 바뀐다).
+    fn release_partner_anim(&mut self) {
+        if let Some(source) = self.partner.as_ref().map(|p| p.source.clone()) {
+            self.drop_anim(&source);
         }
     }
 
@@ -197,7 +204,7 @@ impl Viewer {
             width: d1.x * height / d1.y,
         };
         let size = Vec2::new(lead.width + trail.width, height);
-        let pages = if matches!(self.state.mode, ViewMode::Spread { rtl: true, .. }) {
+        let pages = if self.options.rtl {
             vec![trail, lead]
         } else {
             vec![lead, trail]
@@ -209,10 +216,13 @@ impl Viewer {
     pub(super) fn apply_spread_options(&mut self) -> Vec<Effect> {
         self.state.mode = self.options.view_mode();
         self.lone = false;
+        self.release_partner_anim();
         self.partner = None;
         self.sync_partner();
         self.state.offset = self.anchor_offset();
+        self.webtoon_sync_mode();
         self.reselect();
+        self.webtoon_refresh();
         if self.list.current_index().is_some() {
             vec![Effect::DemandChanged]
         } else {

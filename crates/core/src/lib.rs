@@ -19,6 +19,7 @@ pub mod list;
 pub mod notice;
 pub mod orientation;
 pub mod pixels;
+pub mod probe;
 pub mod service;
 pub mod settings;
 pub mod source;
@@ -56,6 +57,7 @@ pub use orientation::Orientation;
 pub use pixels::{
     AnimationHandle, ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat, Transfer,
 };
+pub use probe::{ProbeResult, SizeProbe};
 pub use service::{DecodeService, Demand, DemandItem, Outcome, Priority, ServiceConfig, Waker};
 pub use settings::{
     Os, SETTINGS_VERSION, Settings, load_from as load_settings, load_session,
@@ -68,7 +70,7 @@ pub use source::{
 };
 pub use view::{
     Anchor, AnimStatus, BACKGROUNDS, Placement, Rect, Vec2, ViewMode, ViewOptions, ViewState,
-    Viewer, Viewport, ZoomMode,
+    Viewer, Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode,
 };
 
 /// 앱 버전(Cargo 패키지 버전).

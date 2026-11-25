@@ -97,7 +97,8 @@ impl FileList {
         Some(isize::try_from(i).ok()? - isize::try_from(cur).ok()?)
     }
 
-    fn index_of(&self, id: &SourceId) -> Option<usize> {
+    /// 목록 안 위치(0부터). 없으면 `None`.
+    pub fn index_of(&self, id: &SourceId) -> Option<usize> {
         self.entries.iter().position(|e| &e.id == id)
     }
 

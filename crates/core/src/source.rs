@@ -282,6 +282,24 @@ impl SourceReader {
     }
 }
 
+/// 일반 파일의 지금 지문을 열지 않고 `stat`으로만 본다(웹툰 변경 감지용). 거부 경로·일반 파일이 아님·읽을 수 없음은 `None`.
+/// 압축 항목·메모리 소스는 `None`(압축 파일 자체의 변경 감지는 M6).
+pub fn stat_stamp(id: &SourceId) -> Option<FileStamp> {
+    let SourceId::File { path } = id else {
+        return None;
+    };
+    if is_rejected_path(path) {
+        return None;
+    }
+    let meta = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    Some(FileStamp {
+        len: meta.len(),
+        mtime: meta.modified().ok(),
+    })
+}
+
 /// 압축 항목의 지문: 크기는 선언된 풀린 크기, 시각은 압축 파일의 것(압축이 바뀌면 캐시 키가 바뀐다).
 pub fn archive_entry_stamp(archive: &FileStamp, size: u64) -> FileStamp {
     FileStamp {

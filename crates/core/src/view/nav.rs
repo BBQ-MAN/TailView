@@ -75,6 +75,9 @@ impl Viewer {
     }
     /// 다음 사진이 있는가.
     pub fn has_next(&self) -> bool {
+        if self.webtoon_active() {
+            return self.webtoon_can_step(true);
+        }
         if self.spread_active() {
             return self.spread_has_next();
         }
@@ -82,6 +85,9 @@ impl Viewer {
     }
     /// 이전 사진이 있는가.
     pub fn has_prev(&self) -> bool {
+        if self.webtoon_active() {
+            return self.webtoon_can_step(false);
+        }
         if self.spread_active() {
             return self.spread_has_prev();
         }
@@ -149,6 +155,9 @@ impl Viewer {
     }
     /// 방향키로 세로로 밀 수 있는가.
     pub fn pannable_y(&self) -> bool {
+        if self.webtoon_active() {
+            return self.webtoon_can_scroll(true) || self.webtoon_can_scroll(false);
+        }
         self.geometry()
             .is_some_and(|(_, shown)| shown.y - self.viewport().size.y > OVERFLOW_EPS)
     }
@@ -170,6 +179,9 @@ impl Viewer {
 
     /// 미리 디코드할 이웃 창: (현재 기준 위치, 우선순위). 두 쪽 보기는 쌍 단위 창이고, `refresh_focus`가 같은 창을 쓴다.
     fn prefetch_window(&self) -> Vec<(isize, Priority)> {
+        if self.webtoon_active() && self.list.current().is_some() {
+            return self.webtoon_window_offsets();
+        }
         if self.spread_active() && self.list.current().is_some() {
             return self.spread_window();
         }
@@ -234,7 +246,12 @@ impl Viewer {
         }
         Demand {
             items,
-            screen_max_side,
+            // 웹툰은 폭에 맞춘 긴 세로 이미지라 창 크기 기준 한도로는 흐려진다: 보이는 장 높이로 정한다(D-62).
+            screen_max_side: if self.webtoon_active() {
+                self.webtoon_screen_max_side()
+            } else {
+                screen_max_side
+            },
             generation: self.open_generation,
         }
     }
@@ -270,8 +287,16 @@ impl Viewer {
         }
     }
 
+    /// 목록이나 위치가 바뀌었다: 웹툰이면 앵커를 현재 파일에 맞추고 거리를 다시 매긴다.
+    pub(super) fn refresh_focus(&mut self) {
+        if self.webtoon_active() {
+            self.webtoon_follow_current();
+        }
+        self.refresh_distances();
+    }
+
     /// 위치가 바뀌었다: 캐시 항목의 거리를 다시 매기고, 창 밖이 된 거절 기록은 버린다.
-    fn refresh_focus(&mut self) {
+    pub(super) fn refresh_distances(&mut self) {
         // 요구하는 창은 거리를 매기는 범위 안에 있어야 한다(밖이면 방금 미리 푼 쪽이 가장 먼저 쫓겨난다).
         let offsets: Vec<isize> = FOCUS
             .chain(self.prefetch_window().into_iter().map(|(d, _)| d))
@@ -351,13 +376,16 @@ impl Viewer {
             self.partner_arrived(source, &image);
         }
         if is_current {
-            self.take_current(level, image, cached);
+            self.take_current(level, Arc::clone(&image), cached);
             self.error = None;
             self.loading = false;
         }
         // 도착한 크기가 지금 쌍을 바꿀 수 있다(짝이 펼침면으로 밝혀지면 리드만 보인다).
         if self.spread_active() {
             self.sync_partner();
+        }
+        if self.webtoon_active() {
+            self.webtoon_arrived(source, level, &image, cached);
         }
     }
 
@@ -379,6 +407,7 @@ impl Viewer {
         self.lone = false; // 이웃이 달라졌을 수 있다
         self.refresh_focus();
         self.sync_partner();
+        self.webtoon_refresh();
         vec![Effect::DemandChanged]
     }
 
@@ -395,6 +424,7 @@ impl Viewer {
         self.current_stamp = None;
         self.cache.remove_source(&id);
         self.rejected.clear();
+        self.webtoon_reset_pages();
         // 요구가 먼저(P2): 파일 디코드를 시작하게 하고 폴더 목록은 UI가 뒤에서 만든다.
         let mut effects = vec![Effect::DemandChanged];
         if self.list.select(&id) {
@@ -432,8 +462,10 @@ impl Viewer {
         self.scan_root = None;
         self.list = FileList::new(self.list.sort());
         self.dims.clear();
+        self.web.probe_failed.clear();
         self.lone = false;
         self.cache = crate::cache::ImageCache::new(Arc::clone(&self.budget));
+        self.webtoon_reset_pages();
         vec![Effect::DemandChanged]
     }
 
@@ -472,6 +504,7 @@ impl Viewer {
                 }
             }
         }
+        self.webtoon_reset_pages();
         self.refresh_focus();
         self.sync_partner();
         vec![Effect::DemandChanged]
@@ -562,6 +595,7 @@ impl Viewer {
         // `entries_from_paths`가 상한에서 멈췄을 수도 있어 상한만큼 온 것도 잘림으로 본다.
         let capped = self.list.replace(entries, None) || self.list.len() >= self.list.limit();
         self.dims.clear();
+        self.web.probe_failed.clear();
         self.list.first();
         self.open_generation += 1;
         self.rejected.clear();

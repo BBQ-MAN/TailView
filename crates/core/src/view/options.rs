@@ -20,6 +20,14 @@ pub const BACKGROUNDS: [Option<[u8; 3]>; 4] = [
     Some([128, 128, 128]),
     Some([255, 255, 255]),
 ];
+/// 웹툰 간격 단계(논리 픽셀). 명령은 이 표를 오르내리고 설정은 `0..=WEBTOON_GAP_MAX` 아무 값이나 받는다.
+pub const WEBTOON_GAP_STEPS: &[u16] = &[0, 8, 16, 32, 64, 128, 256, 400];
+/// 웹툰 간격 상한.
+pub const WEBTOON_GAP_MAX: u16 = 400;
+/// 웹툰 폭 배율 단계(%).
+pub const WEBTOON_WIDTH_STEPS: &[u16] = &[25, 33, 50, 66, 75, 100, 125, 150, 200, 300, 400];
+/// 웹툰 폭 배율 범위(%).
+pub const WEBTOON_WIDTH_RANGE: (u16, u16) = (10, 400);
 /// 투명 격자 기본색(밝은 칸·어두운 칸).
 pub const CHECKER_LIGHT: [u8; 3] = [204, 204, 204];
 pub const CHECKER_DARK: [u8; 3] = [153, 153, 153];
@@ -66,16 +74,21 @@ pub struct ViewOptions {
     pub rtl: bool,
     /// 두 쪽 보기에서 첫 쪽(표지)은 혼자 보이고 둘째 쪽부터 짝을 짓는다.
     pub cover_alone: bool,
+    /// 웹툰 모드(D-61): 목록의 이미지를 세로 한 줄로 이어 붙여 스크롤한다. 두 쪽 보기보다 앞선다.
+    pub webtoon: bool,
+    /// 웹툰 모드에서 이미지 사이 간격(논리 픽셀, 0 ~ `WEBTOON_GAP_MAX`).
+    pub webtoon_gap: u16,
+    /// 웹툰 모드의 폭 배율(%, 창 폭 대비). 100이면 창 폭에 맞춘다.
+    pub webtoon_width: u16,
 }
 
 impl ViewOptions {
-    /// 옵션이 가리키는 보기 방식.
+    /// 옵션이 가리키는 보기 방식(웹툰이 두 쪽 보기보다 앞선다).
     pub fn view_mode(&self) -> super::ViewMode {
-        if self.spread {
-            super::ViewMode::Spread {
-                rtl: self.rtl,
-                cover_alone: self.cover_alone,
-            }
+        if self.webtoon {
+            super::ViewMode::Webtoon
+        } else if self.spread {
+            super::ViewMode::Spread
         } else {
             super::ViewMode::Single
         }
@@ -102,6 +115,9 @@ impl Default for ViewOptions {
             spread: false,
             rtl: false,
             cover_alone: false,
+            webtoon: false,
+            webtoon_gap: 0,
+            webtoon_width: 100,
         }
     }
 }
@@ -138,12 +154,23 @@ impl Anchor {
 }
 
 /// 방향(-1·0·1)을 오프셋 표지로: 왼쪽·위에 붙이려면 +무한(`clamp_offset`이 가장자리로 풀어 준다).
-fn edge(d: i8) -> f32 {
+pub(super) fn edge(d: i8) -> f32 {
     match d {
         d if d < 0 => f32::INFINITY,
         d if d > 0 => f32::NEG_INFINITY,
         _ => 0.0,
     }
+}
+
+/// 단계 표에서 `current`보다 큰(`up`) 또는 작은 첫 값(없으면 끝 값).
+fn step_u16(current: u16, steps: &[u16], up: bool) -> u16 {
+    let next = if up {
+        steps.iter().copied().find(|&s| s > current)
+    } else {
+        steps.iter().rev().copied().find(|&s| s < current)
+    };
+    next.or_else(|| if up { steps.last() } else { steps.first() }.copied())
+        .unwrap_or(current)
 }
 
 /// 목록에서 `current`보다 큰(`up`) 또는 작은 첫 값.
@@ -172,6 +199,10 @@ impl Viewer {
             options.wheel_percent = 100;
         }
         options.borderless = false; // 테두리 숨김은 저장하지 않는다
+        options.webtoon_gap = options.webtoon_gap.min(WEBTOON_GAP_MAX);
+        options.webtoon_width = options
+            .webtoon_width
+            .clamp(WEBTOON_WIDTH_RANGE.0, WEBTOON_WIDTH_RANGE.1);
         self.options = options;
         self.state.mode = self.options.view_mode();
         self.lone = false;
@@ -179,6 +210,8 @@ impl Viewer {
         if self.image.is_none() {
             self.state.offset = self.anchor_offset();
         }
+        self.webtoon_sync_mode();
+        self.webtoon_refresh();
     }
 
     /// 열 때·모드를 바꿀 때의 오프셋: 중앙 기준이면 0, 아니면 왼쪽 위(`clamp_offset`이 창보다 작은 축은 가운데로 되돌린다).
@@ -244,6 +277,21 @@ impl Viewer {
             C::ToggleCoverAlone => {
                 o.cover_alone = !o.cover_alone;
                 return self.apply_spread_options();
+            }
+            C::ToggleWebtoon => {
+                o.webtoon = !o.webtoon;
+                return self.apply_spread_options();
+            }
+            C::WebtoonGapUp | C::WebtoonGapDown => {
+                o.webtoon_gap = step_u16(
+                    o.webtoon_gap,
+                    WEBTOON_GAP_STEPS,
+                    matches!(command, C::WebtoonGapUp),
+                );
+            }
+            C::WebtoonWidthUp | C::WebtoonWidthDown => {
+                let up = matches!(command, C::WebtoonWidthUp);
+                o.webtoon_width = step_u16(o.webtoon_width, WEBTOON_WIDTH_STEPS, up);
             }
             _ => {}
         }
@@ -345,12 +393,18 @@ impl Viewer {
 
     /// 아래쪽에 아직 볼 부분이 있는가(스페이스 한 페이지 스크롤이 켜지는 조건. 끝이면 스페이스는 다음 사진이다).
     pub fn can_scroll_down(&self) -> bool {
+        if self.webtoon_active() {
+            return self.webtoon_can_scroll(true);
+        }
         self.scroll_state()
             .is_some_and(|(o, room)| room.y > EDGE_EPS && o.y > -room.y + EDGE_EPS)
     }
 
     /// 위쪽에 아직 볼 부분이 있는가.
     pub fn can_scroll_up(&self) -> bool {
+        if self.webtoon_active() {
+            return self.webtoon_can_scroll(false);
+        }
         self.scroll_state()
             .is_some_and(|(o, room)| room.y > EDGE_EPS && o.y < room.y - EDGE_EPS)
     }

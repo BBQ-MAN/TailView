@@ -12,6 +12,8 @@
 | 폴더 목록 벤치(P5) | 빈 파일 N개(한글·숫자·대소문자 섞인 이름, 이미지 90%·그 밖 10%)를 코드로 만든다. `cargo run --release -p tailview-core --example bench_list -- [개수=10000] [반복=21]` | `target/bench-fixtures/list-<개수>/` | 안 함 |
 | 두 쪽 보기 벤치 | `bench_fixtures -- spread`: 세로로 긴 4000×6000(24 MP) JPEG 12쪽(서로 다른 4장 + 하드 링크). 실행은 `scripts/bench-spread.sh` | `target/bench-fixtures/spread-24mp/` | 안 함 |
 | 넘김 벤치(P3·P4·P6) | `bench_fixtures -- flip`: `flip-small`(서로 다른 1280×960 JPEG 105장, 시드마다 다름)과 `flip-24mp`(서로 다른 24 MP JPEG 4장 + 하드 링크 101개). 실행은 `scripts/bench-flip.sh` | `target/bench-fixtures/flip-*` | 안 함 |
+| 웹툰 스크롤 벤치(P9) | `bench_fixtures -- webtoon`: 폭 800 · 높이 3600·3800·4000·4200·4400 JPEG(품질 90, 고정 시드 노이즈+그라디언트) 1000장. 서로 다른 5장 + 하드 링크 995개(높이가 섞여 추정 → 확정 보정도 일어난다). 실행은 `scripts/bench-scroll.sh`(`--bench-scroll <폴더> --seconds N --speed 3000`) | `target/bench-fixtures/webtoon-1000/` | 안 함 |
+| 웹툰 스크린샷 입력(M5) | `scripts/make_webtoon_fixtures.py`: 폭 400 · 높이 300·500·700·900 PNG 12장(장마다 배경색·큰 순번·위아래 눈금 띠를 코드로 그림)과 같은 장들의 CBZ(저장). 실행은 `scripts/shots-webtoon.sh` | `target/webtoon-fixtures/` | 안 함 |
 | 스크린샷 증거 입력(M2) | `scripts/make_shot_fixtures.py`: 한글 이름(`사진 1·2·10.png`)·자연순 확인용(`img2`·`img10`·`photo`) PNG 6장, 장마다 배경색과 순번 숫자를 코드로 그린다. 실행은 `scripts/shots-flow.sh` | `target/shot-fixtures/` | 안 함 |
 | 퍼징 말뭉치 | 생성 코드 | `fuzz/corpus/` | 안 함 |
 | 아이콘 변환물(M3) | `scripts/make-icons.sh`(macOS 전용): `sips`로 원본 `assets/icon-1024.png`를 줄여 `iconutil`로 `.icns`, 7개 크기(16·24·32·48·64·128·256)를 `scripts/make_ico.py`(표준 라이브러리만, PNG-in-ICO: 헤더 6 B + 항목 16 B씩 + PNG 바이트)로 묶어 `.ico`, 256 px PNG는 창 아이콘용 | `assets/` | 함 |

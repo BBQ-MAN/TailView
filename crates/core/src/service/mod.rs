@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// 예약 없이 먼저 읽는 파일 머리의 크기. 이만큼으로 형식·크기를 알아내 필요한 예약량을 정한다(작업자 수 × 이 값이
 /// 예약 밖에서 쥐는 바이트의 상한이다). 머리가 이보다 길면(큰 메타데이터가 앞서는 파일) 전체를 읽고 판단한다.
-const HEADER_PEEK: usize = 64 * 1024;
+pub(crate) const HEADER_PEEK: usize = 64 * 1024;
 
 /// 우선순위(앞쪽이 높다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

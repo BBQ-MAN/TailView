@@ -22,11 +22,15 @@ mod nav;
 mod options;
 pub mod spread;
 mod spread_view;
+mod webtoon;
+mod webtoon_view;
 
-pub use anim::AnimStatus;
+pub use anim::{AnimStatus, WEBTOON_ANIM_SLOTS};
 pub use options::{
-    Anchor, BACKGROUNDS, CHECKER_DARK, CHECKER_LIGHT, ViewOptions, WHEEL_PERCENTS, ZOOM_STEPS,
+    Anchor, BACKGROUNDS, CHECKER_DARK, CHECKER_LIGHT, ViewOptions, WEBTOON_GAP_MAX,
+    WEBTOON_GAP_STEPS, WEBTOON_WIDTH_RANGE, WEBTOON_WIDTH_STEPS, WHEEL_PERCENTS, ZOOM_STEPS,
 };
+pub use webtoon_view::{WEBTOON_MAX_PAGES, WebtoonPage};
 
 /// 최소·최대 확대(100% = 원본 픽셀 1:1).
 const MIN_PERCENT: f32 = 2.0;
@@ -81,29 +85,14 @@ impl Viewport {
     }
 }
 
-/// 보기 방식: 한 장, 또는 두 쪽 보기(오른쪽→왼쪽·표지 따로는 옵션 값의 사본이다. 그리는 쪽은 `ViewOptions`가 정한다).
+/// 보기 방식: 한 장, 두 쪽 보기, 웹툰(세로 이음). 방향·표지 따로 같은 세부는 `ViewOptions`가 단일 출처다(D-61).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ViewMode {
     #[default]
     Single,
-    Spread {
-        rtl: bool,
-        cover_alone: bool,
-    },
-}
-
-impl ViewMode {
-    /// 단축키 표를 찾을 때 쓰는 모드(두 쪽 보기는 옵션 값과 상관없이 한 칸이다).
-    pub const fn keys_mode(self) -> Self {
-        match self {
-            Self::Single => Self::Single,
-            Self::Spread { .. } => Self::Spread {
-                rtl: false,
-                cover_alone: false,
-            },
-        }
-    }
+    Spread,
+    Webtoon,
 }
 
 /// 배율 방식. `Fit`은 큰 이미지만 줄이고 작은 이미지는 100%로 둔다.
@@ -186,8 +175,8 @@ pub struct Viewer {
     trasher: Option<Arc<dyn Trasher>>,
     notice: Option<Notice>,
     fullscreen: Fullscreen,
-    /// 지금 보는 이미지가 애니메이션일 때의 재생 상태(`tick_animation`이 맞춘다).
-    anim: Option<anim::AnimState>,
+    /// 재생 중인 애니메이션 장들(리드·짝·웹툰의 보이는 장; `tick_animation`이 보이는 것에 맞춘다).
+    anims: Vec<anim::AnimSlot>,
     /// 현재 소스의 화면 맞춤 축소본과 원본 크기본(`detail.rs`). `image`는 이 둘 중 지금 보여 주는 쪽이다.
     screen_img: Option<Arc<DecodedImage>>,
     full_img: Option<Arc<DecodedImage>>,
@@ -208,6 +197,8 @@ pub struct Viewer {
     fit_hold: Option<(bool, f32)>,
     /// 두 쪽 보기의 짝 쪽(`spread_view.rs`).
     partner: Option<spread_view::Partner>,
+    /// 웹툰 모드의 배치·앵커·보이는 장(`webtoon_view.rs`).
+    web: webtoon_view::WebState,
     /// 지금까지 본 쪽들의 방향 적용 크기(쪽 배치가 이웃이 펼침면인지 아는 근거).
     dims: HashMap<SourceId, (f32, f32)>,
     /// 지금 리드가 "혼자 보이기"로 와 있다(앞 쌍으로 거슬러 와 겹침을 피한 경우). 다른 이동이 풀어 준다.
@@ -250,7 +241,7 @@ impl Viewer {
             trasher: None,
             notice: None,
             fullscreen: Fullscreen::default(),
-            anim: None,
+            anims: Vec::new(),
             anim_now: None,
             screen_img: None,
             full_img: None,
@@ -262,6 +253,7 @@ impl Viewer {
             options: ViewOptions::default(),
             fit_hold: None,
             partner: None,
+            web: webtoon_view::WebState::default(),
             dims: HashMap::new(),
             lone: false,
             next_lone: false,
@@ -302,6 +294,7 @@ impl Viewer {
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.viewport = Some(viewport);
         self.reselect();
+        self.webtoon_refresh();
     }
 
     /// 디코드가 끝났다(지문을 모르는 호출). 현재 소스면 보여 주고, 지문을 알면 캐시에도 넣는다.
@@ -315,8 +308,19 @@ impl Viewer {
         if error.kind == ErrorKind::Cancelled {
             return;
         }
+        // 웹툰: 현재 장이 아니어도 그 장을 내려놓고 실패로 기록한다. 그대로 두면 다음 프레임에 같은 이미지를 다시 올리다
+        // 실패하는 일이 프레임마다 되풀이된다. 자리는 회색 칸으로 남고(배너는 현재 장만) 창을 벗어났다 돌아오면 한 번 다시 시도한다.
+        if self.webtoon_active() {
+            self.webtoon_drop_failed(source);
+        }
         if self.source.as_ref() == Some(source) {
-            self.forget_images();
+            if self.webtoon_active() {
+                // 한 장의 실패가 다른 보이는 장의 재생을 끊지 않는다.
+                self.image = None;
+                self.screen_img = None;
+            } else {
+                self.forget_images();
+            }
             self.error = Some(error);
             self.loading = false;
         } else if self.partner_failed(source) {
@@ -362,6 +366,11 @@ impl Viewer {
 
     fn scale_for(&self, d: Vec2, vp: Viewport) -> f32 {
         let actual = 1.0 / vp.pixels_per_point;
+        if self.webtoon_active() {
+            // 웹툰: 장은 늘 (창 폭 × 폭 배율)에 맞춘다.
+            let s = (self.webtoon_content_width() / f64::from(d.x)) as f32;
+            return if s.is_finite() && s > 0.0 { s } else { actual };
+        }
         let fit_w = vp.size.x / d.x;
         let fit_h = vp.size.y / d.y;
         let s = match self.state.zoom {
@@ -410,6 +419,9 @@ impl Viewer {
     /// 보이는 `Placement`: 한 장이면 0개 또는 1개, 두 쪽 보기면 왼쪽부터 0~2개. 짝을 기다리는 동안은 0개다
     /// (한쪽만 그렸다가 짝이 오면 자리가 튀지 않게).
     pub fn layout(&self) -> Vec<Placement> {
+        if self.webtoon_active() {
+            return self.webtoon_layout();
+        }
         if self.partner_pending() {
             return Vec::new();
         }
@@ -502,6 +514,12 @@ impl Viewer {
     /// 명령을 실행하고 UI·OS가 할 일을 돌려준다. 보기 명령은 이미지가 없으면 아무 일도 하지 않는다.
     /// 삭제 확인이 떠 있는 동안에는 확인·취소(와 열기·닫기·끝내기)만 받는다.
     pub fn execute(&mut self, command: Command) -> Vec<Effect> {
+        let effects = self.execute_command(command);
+        self.webtoon_refresh();
+        effects
+    }
+
+    fn execute_command(&mut self, command: Command) -> Vec<Effect> {
         let modal_ok = matches!(
             command,
             Command::DeleteConfirm
@@ -523,6 +541,11 @@ impl Viewer {
         {
             return Vec::new();
         }
+        if self.webtoon_active()
+            && let Some(effects) = self.webtoon_execute(&command)
+        {
+            return effects;
+        }
         match command {
             Command::Open(path) => return self.open(path),
             Command::HelpToggle => self.help_open = !self.help_open,
@@ -543,7 +566,12 @@ impl Viewer {
             | Command::ToggleBorderless
             | Command::ToggleSpread
             | Command::ToggleSpreadRtl
-            | Command::ToggleCoverAlone) => return self.execute_option(c),
+            | Command::ToggleCoverAlone
+            | Command::ToggleWebtoon
+            | Command::WebtoonGapUp
+            | Command::WebtoonGapDown
+            | Command::WebtoonWidthUp
+            | Command::WebtoonWidthDown) => return self.execute_option(c),
             Command::DismissError => {
                 // 알림과 오류만 닫는다. 이미지 없이 오류만 있던 화면은 처음 화면(안내)으로 돌아간다.
                 self.notice = None;
@@ -651,3 +679,11 @@ mod spread_anim_tests;
 mod spread_view_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod webtoon_fix_tests;
+#[cfg(test)]
+mod webtoon_load_tests;
+#[cfg(test)]
+mod webtoon_tests;
+#[cfg(test)]
+mod webtoon_view_tests;

@@ -114,6 +114,12 @@ pub enum Command {
     ToggleCoverAlone,
     SpreadShiftForward,
     SpreadShiftBack,
+    /// 웹툰 모드(M5, 모두 원격 불가): 켜고 끄기, 이미지 사이 간격·폭 배율 단계 올리기·내리기.
+    ToggleWebtoon,
+    WebtoonGapUp,
+    WebtoonGapDown,
+    WebtoonWidthUp,
+    WebtoonWidthDown,
 }
 
 impl Command {
@@ -203,6 +209,11 @@ impl Command {
             Self::ToggleCoverAlone => "view.spread_cover",
             Self::SpreadShiftForward => "view.spread_shift",
             Self::SpreadShiftBack => "view.spread_shift_back",
+            Self::ToggleWebtoon => "view.webtoon",
+            Self::WebtoonGapUp => "view.webtoon_gap_up",
+            Self::WebtoonGapDown => "view.webtoon_gap_down",
+            Self::WebtoonWidthUp => "view.webtoon_width_up",
+            Self::WebtoonWidthDown => "view.webtoon_width_down",
         })
     }
 }
@@ -346,6 +357,19 @@ fn can_shift_forward(v: &Viewer) -> bool {
 fn can_shift_back(v: &Viewer) -> bool {
     v.can_shift_spread(false)
 }
+fn in_webtoon(v: &Viewer) -> bool {
+    v.webtoon_active()
+}
+// 웹툰에서는 스페이스가 스크롤이라 재생·정지는 따로 `p`로 한다(웹툰이 아닐 때만 스페이스가 재생·정지를 먼저 받는다).
+fn has_animation_outside_webtoon(v: &Viewer) -> bool {
+    v.has_animation() && !v.webtoon_active()
+}
+fn webtoon_can_page_down(v: &Viewer) -> bool {
+    v.webtoon_active() && v.can_scroll_down()
+}
+fn webtoon_can_page_up(v: &Viewer) -> bool {
+    v.webtoon_active() && v.can_scroll_up()
+}
 fn help_is_open(v: &Viewer) -> bool {
     v.help_open()
 }
@@ -378,14 +402,8 @@ const fn plain(key: Key) -> KeyChord {
     }
 }
 
-/// 모든 명령은 한 장 보기와 두 쪽 보기에서 같은 키를 쓴다(`ViewMode::keys_mode`).
-const ALL_MODES: &[ViewMode] = &[
-    ViewMode::Single,
-    ViewMode::Spread {
-        rtl: false,
-        cover_alone: false,
-    },
-];
+/// 모든 명령은 모든 보기 방식에서 같은 키를 쓴다(웹툰 전용 동작은 `enabled`가 가른다).
+const ALL_MODES: &[ViewMode] = &[ViewMode::Single, ViewMode::Spread, ViewMode::Webtoon];
 
 macro_rules! row {
     ($id:literal, $label:ident, $keys:expr, $enabled:ident, $remote:expr, $build:expr) => {
@@ -612,7 +630,7 @@ pub static COMMANDS: &[CommandDef] = &[
         "anim.toggle",
         CmdAnimToggle,
         &[plain(Key::Space)],
-        has_animation,
+        has_animation_outside_webtoon,
         false,
         Command::AnimToggle
     ),
@@ -629,6 +647,23 @@ pub static COMMANDS: &[CommandDef] = &[
         CmdPageUp,
         &[with(Key::Space, false, true, false)],
         can_page_up,
+        false,
+        Command::PageUp
+    ),
+    // 웹툰의 PageUp·PageDown은 한 쪽 스크롤이다(한 장 보기에서는 아래 `nav.next`·`nav.prev`가 이전·다음 사진).
+    row!(
+        "webtoon.page_down",
+        CmdPageDown,
+        &[plain(Key::PageDown)],
+        webtoon_can_page_down,
+        false,
+        Command::PageDown
+    ),
+    row!(
+        "webtoon.page_up",
+        CmdPageUp,
+        &[plain(Key::PageUp)],
+        webtoon_can_page_up,
         false,
         Command::PageUp
     ),
@@ -1049,6 +1084,54 @@ pub static COMMANDS: &[CommandDef] = &[
         Command::SpreadShiftBack
     ),
     row!(
+        "view.webtoon",
+        CmdWebtoon,
+        &[chord('m', false, false)],
+        always,
+        false,
+        Command::ToggleWebtoon
+    ),
+    row!(
+        "view.webtoon_gap_up",
+        CmdWebtoonGapUp,
+        &[with(Key::Char(']'), false, false, true)],
+        in_webtoon,
+        false,
+        Command::WebtoonGapUp
+    ),
+    row!(
+        "view.webtoon_gap_down",
+        CmdWebtoonGapDown,
+        &[with(Key::Char('['), false, false, true)],
+        in_webtoon,
+        false,
+        Command::WebtoonGapDown
+    ),
+    row!(
+        "view.webtoon_width_up",
+        CmdWebtoonWidthUp,
+        &[with(Key::Right, false, false, true)],
+        in_webtoon,
+        false,
+        Command::WebtoonWidthUp
+    ),
+    row!(
+        "view.webtoon_width_down",
+        CmdWebtoonWidthDown,
+        &[with(Key::Left, false, false, true)],
+        in_webtoon,
+        false,
+        Command::WebtoonWidthDown
+    ),
+    row!(
+        "anim.play_pause",
+        CmdAnimToggle,
+        &[chord('p', false, false)],
+        has_animation,
+        false,
+        Command::AnimToggle
+    ),
+    row!(
         "anim.next",
         CmdAnimNext,
         &[chord('.', false, false)],
@@ -1129,10 +1212,7 @@ impl Keymap {
         let mut map = HashMap::new();
         for (mode, chord, id) in entries {
             let def = find_command(id).ok_or(KeymapError::UnknownCommand)?;
-            if map
-                .insert((mode.keys_mode(), chord), vec![def.id])
-                .is_some()
-            {
+            if map.insert((mode, chord), vec![def.id]).is_some() {
                 return Err(KeymapError::Conflict);
             }
         }
@@ -1154,7 +1234,7 @@ impl Keymap {
 
     /// 키에 걸린 첫 명령(여럿이면 표 순서상 앞).
     pub fn lookup(&self, mode: ViewMode, chord: KeyChord) -> Option<CommandId> {
-        self.map.get(&(mode.keys_mode(), chord))?.first().copied()
+        self.map.get(&(mode, chord))?.first().copied()
     }
 
     /// 키에 걸린 명령 중 지금 `enabled`인 첫 것(방향키 충돌 규칙: 패닝이 가능할 때만 패닝, 아니면 이전·다음).
@@ -1165,7 +1245,7 @@ impl Keymap {
         viewer: &Viewer,
     ) -> Option<&'static CommandDef> {
         self.map
-            .get(&(mode.keys_mode(), chord))?
+            .get(&(mode, chord))?
             .iter()
             .filter_map(|id| COMMANDS.iter().find(|d| d.id == *id))
             .find(|d| (d.enabled)(viewer))
@@ -1173,9 +1253,7 @@ impl Keymap {
 
     /// 키에 걸린 모든 명령(도움말용).
     pub fn bound(&self, mode: ViewMode, chord: KeyChord) -> &[CommandId] {
-        self.map
-            .get(&(mode.keys_mode(), chord))
-            .map_or(&[], Vec::as_slice)
+        self.map.get(&(mode, chord)).map_or(&[], Vec::as_slice)
     }
 }
 

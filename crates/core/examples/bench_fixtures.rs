@@ -2,6 +2,7 @@
 //!   cargo run --release -p tailview-core --example bench_fixtures -- gen
 //!   cargo run --release -p tailview-core --example bench_fixtures -- flip   (넘김 벤치용 폴더 둘)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- spread (두 쪽 보기 벤치용 세로로 긴 24 MP 12쪽)
+//!   cargo run --release -p tailview-core --example bench_fixtures -- webtoon (웹툰 스크롤 벤치용 800×4000 안팎 JPEG 1000장)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- decode <파일> [반복 수]
 
 use image::codecs::jpeg::JpegEncoder;
@@ -95,6 +96,30 @@ fn gen_spread(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// 웹툰 스크롤 벤치 입력(P9): 폭 800, 높이 3600~4400(5종)인 JPEG 1000장. 서로 다른 5장을 만들고 나머지는 하드 링크
+/// (경로가 다르니 목록·캐시에서는 다른 쪽이고 디코드 비용은 같다. 높이가 섞여 있어 추정 → 확정 보정도 일어난다).
+const WEBTOON_PAGES: u32 = 1000;
+const WEBTOON_HEIGHTS: [u32; 5] = [3600, 3800, 4000, 4200, 4400];
+
+fn gen_webtoon(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = root.join("webtoon-1000");
+    std::fs::create_dir_all(&dir)?;
+    for i in 0..WEBTOON_PAGES {
+        let p = dir.join(format!("w{i:04}.jpg"));
+        if p.exists() {
+            continue;
+        }
+        let kind = (i as usize) % WEBTOON_HEIGHTS.len();
+        if i < WEBTOON_HEIGHTS.len() as u32 {
+            let h = WEBTOON_HEIGHTS.get(kind).copied().unwrap_or(4000);
+            make_jpeg_seeded(&p, 800, h, u64::from(i) + 1)?;
+        } else {
+            std::fs::hard_link(dir.join(format!("w{kind:04}.jpg")), &p)?;
+        }
+    }
+    Ok(())
+}
+
 /// 애니메이션 GIF(재생 중 프레임 시간 표본용): 800×600, 60프레임, 프레임마다 40 ms(25 fps), 무한 반복.
 /// 프레임마다 다른 그라디언트 + 움직이는 띠라 인코더가 프레임을 합치지 못한다.
 fn make_anim_gif(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -142,6 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             gen_spread(dir)?;
             println!("생성: {}/spread-24mp", dir.display());
         }
+        Some("webtoon") => {
+            let dir = Path::new("target/bench-fixtures");
+            gen_webtoon(dir)?;
+            println!("생성: {}/webtoon-1000", dir.display());
+        }
         Some("anim") => {
             let dir = Path::new("target/bench-fixtures");
             std::fs::create_dir_all(dir)?;
@@ -170,7 +200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
         }
-        _ => println!("사용: gen | flip | anim | decode <파일> [반복 수]"),
+        _ => println!("사용: gen | flip | spread | webtoon | anim | decode <파일> [반복 수]"),
     }
     Ok(())
 }
