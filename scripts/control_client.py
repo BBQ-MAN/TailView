@@ -140,7 +140,32 @@ def toon(port, token_file, path, out, nexts, zooms, min_pages):
                       "webtoon": st.get("webtoon"), "position": st["position"], "file": st["file"]}, ensure_ascii=False))
 
 
+def meta(port, token_file, path, out, files, mode):
+    """사진 정보 증거(M7): `path`를 열고, 정보 요약(`mode`=summary) 또는 정보 창(`mode`=window; 앱을 `--meta-tab`으로 띄웠다)이
+    떠서 `files`개 파일의 메타가 모두 읽힐(ready 또는 failed) 때까지 기다린 뒤 화면을 저장하고 state의 meta를 출력한다."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    deadline = time.time() + 30
+    while True:
+        st = ch.settle(None)
+        m = st["meta"]
+        shown = m["open"] if mode == "window" else m["summary"]
+        done = all(f["state"] == "ready" or f["state"].startswith("failed") for f in m["files"])
+        if shown and len(m["files"]) == int(files) and done:
+            break
+        if time.time() > deadline:
+            sys.exit(f"정보가 안 뜸: {m} rects={st.get('rects')} mode={st.get('mode')} pos={st.get('position')}")
+        time.sleep(0.05)
+    time.sleep(0.6)  # 창 크기가 잡히고 글자가 한 프레임 이상 그려지게 한다.
+    r = ch.shot(out)
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "meta": m}, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 8 and sys.argv[1] == "meta":
+        return meta(*sys.argv[2:8])
     if len(sys.argv) == 9 and sys.argv[1] == "toon":
         return toon(*sys.argv[2:9])
     if len(sys.argv) == 8 and sys.argv[1] == "book":

@@ -19,6 +19,8 @@ flate2 = { workspace = true }
 lzma-rust2 = { workspace = true }
 ruzstd = { workspace = true }
 encoding_rs = { workspace = true }
+# M7 메타데이터(D-74): XMP 파싱(DTD 거부·엔티티 확장 없음). tech-candidates 6절. (JSON은 직접 읽는다: serde_json은 배포 빌드 그래프에 없어야 한다.)
+quick-xml = { workspace = true }
 
 # S3: Unix에서 `O_NONBLOCK` 상수만 쓴다(unsafe 호출 없음). 이미 전이 의존성이던 것을 직접 의존으로 올림.
 [target.'cfg(unix)'.dependencies]

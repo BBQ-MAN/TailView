@@ -11,6 +11,7 @@ mod control_glue;
 mod dialog;
 mod effects;
 mod help;
+mod meta;
 mod pages;
 mod prefs;
 mod webtoon;
@@ -26,8 +27,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use tailview_core::{
     ArchiveCollection, CancelToken, Command, DecodeService, Demand, ErrorKind, Keymap, Lang,
-    MemoryBudget, MsgKey, NameEncoding, Notice, ServiceConfig, Settings, SizeProbe, SourceId,
-    Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image, is_image_path,
+    MemoryBudget, MetaService, MsgKey, NameEncoding, Notice, ServiceConfig, Settings, SizeProbe,
+    SourceId, Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image, is_image_path,
     is_rejected_path, text, tr,
 };
 
@@ -152,6 +153,8 @@ pub struct ViewerApp {
     window_size: Option<(u32, u32)>,
     /// 도움말 목록의 마지막 세로 스크롤 위치(시험용 관찰값).
     help_scroll: f32,
+    /// 사진 정보 창(`meta.rs`)의 UI 상태: 검색어, 복사 알림 시각, 내장 썸네일 텍스처, 시작 때 열 탭(스크린샷), 지난 프레임에 열려 있었는가.
+    meta: meta::MetaPanel,
     /// 마지막으로 egui에 적용한 다크 모드(옵션이 바뀌면 다시 적용한다).
     applied_dark: bool,
     #[cfg(feature = "control")]
@@ -196,6 +199,10 @@ impl ViewerApp {
         );
         let mut viewer = Viewer::with_budget(Arc::clone(&budget));
         viewer.set_trasher(Arc::new(SystemTrash::new()));
+        viewer.set_meta_service(Arc::new(MetaService::new(
+            settings.limits(),
+            Arc::clone(&waker),
+        )));
         viewer.set_default_zoom(settings.zoom);
         viewer.set_sort(settings.sort);
         viewer.set_options(settings.view_options());
@@ -237,6 +244,7 @@ impl ViewerApp {
             settings_failures: 0,
             window_size: None,
             help_scroll: 0.0,
+            meta: meta::MetaPanel::default(),
             applied_dark,
             #[cfg(feature = "control")]
             control: None,
@@ -254,6 +262,10 @@ impl ViewerApp {
             let _ = start;
             args.open
         };
+        #[cfg(feature = "control")]
+        {
+            app.meta.pending_tab = args.meta_tab;
+        }
         if let Some(path) = initial {
             app.open_path(path);
         }
@@ -475,6 +487,7 @@ impl ViewerApp {
         }
         self.poll_scan();
         self.poll_drop();
+        self.meta_begin_frame();
         let (dropped, shift) = ctx.input(|i| {
             let paths: Vec<PathBuf> = i
                 .raw
@@ -520,6 +533,7 @@ impl ViewerApp {
         }
         self.zoom_controls(ctx);
         self.help_overlay(ctx);
+        self.meta_overlay(ctx);
         self.sync_window(ctx);
         self.note_settings(ctx);
     }

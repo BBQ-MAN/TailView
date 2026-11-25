@@ -238,6 +238,7 @@ mod archive;
 mod bench;
 mod full;
 mod help;
+mod meta;
 mod nav;
 mod options;
 mod prefs;

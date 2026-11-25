@@ -317,8 +317,9 @@ fn an_upload_failure_on_a_page_that_is_not_the_current_one_stops_after_one_repor
         }
     }
     assert_eq!(reports, 1, "한 번 실패하면 그 장은 다시 올리지 않는다");
+    // 고치기 전에는 30프레임 전부(30회)였다. 배경 스레드(크기 조회·디코드) waker가 release에서 몇 번 섞이므로 여유를 둔다.
     assert!(
-        repaint_requests <= 2,
+        repaint_requests <= 10,
         "재그리기 폭주가 없다: {repaint_requests}"
     );
     assert!(

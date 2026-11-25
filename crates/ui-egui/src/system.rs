@@ -114,6 +114,41 @@ pub fn reveal_spec(path: &Path) -> Option<LaunchSpec> {
     }
 }
 
+/// 지도 주소를 기본 브라우저로 여는 명령(셸 없이). 코어가 만든 고정 템플릿(`https://www.openstreetmap.org/?mlat=<수>&mlon=<수>#map=16/<수>/<수>`)
+/// 모양만 받는다: 수는 숫자·`-`·`.`뿐이어야 한다(다른 문자열이 새어 들어가도 실행하지 않는다). macOS `/usr/bin/open <url>`,
+/// Windows `%SystemRoot%\explorer.exe <url>`. 그 밖의 OS는 `None`.
+pub fn open_url_spec(url: &str) -> Option<LaunchSpec> {
+    const HEAD: &str = "https://www.openstreetmap.org/?mlat=";
+    let rest = url.strip_prefix(HEAD)?;
+    let ok = rest.chars().all(|c| {
+        c.is_ascii_digit()
+            || matches!(
+                c,
+                '-' | '.' | '&' | '=' | '#' | '/' | 'm' | 'l' | 'o' | 'n' | 'a' | 'p'
+            )
+    }) && rest.matches("&mlon=").count() == 1
+        && rest.matches("#map=16/").count() == 1;
+    if !ok {
+        return None;
+    }
+    if cfg!(target_os = "macos") {
+        Some(LaunchSpec {
+            program: PathBuf::from("/usr/bin/open"),
+            args: vec![OsString::from(url)],
+            raw_args: Vec::new(),
+        })
+    } else if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        Some(LaunchSpec {
+            program: PathBuf::from(root).join("explorer.exe"),
+            args: vec![OsString::from(url)],
+            raw_args: Vec::new(),
+        })
+    } else {
+        None
+    }
+}
+
 /// 새 창: 지금 실행 파일을 파일 경로 인자로 다시 띄운다.
 pub fn new_window_spec(exe: PathBuf, args: Vec<OsString>) -> LaunchSpec {
     LaunchSpec {
@@ -244,6 +279,45 @@ mod tests {
             raw_args: Vec::new(),
         };
         assert_eq!(spawn(&spec).unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    const MAP: &str =
+        "https://www.openstreetmap.org/?mlat=37.566500&mlon=126.978000#map=16/37.566500/126.978000";
+
+    #[test]
+    fn open_url_accepts_only_the_fixed_map_template() {
+        let spec = open_url_spec(MAP);
+        if cfg!(any(target_os = "macos", windows)) {
+            let spec = spec.unwrap();
+            assert_eq!(spec.args, vec![OsString::from(MAP)]);
+            assert!(spec.raw_args.is_empty());
+            if cfg!(target_os = "macos") {
+                assert_eq!(spec.program, PathBuf::from("/usr/bin/open"));
+            } else {
+                assert!(spec.program.ends_with("explorer.exe"));
+            }
+        } else {
+            assert!(spec.is_none(), "다른 OS에는 지도 열기가 없다");
+        }
+    }
+
+    #[test]
+    fn open_url_rejects_anything_that_is_not_the_template() {
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "https://evil.example/?mlat=1&mlon=2#map=16/1/2",
+            "http://www.openstreetmap.org/?mlat=1&mlon=2#map=16/1/2",
+            "https://www.openstreetmap.org/?mlat=1;rm -rf /&mlon=2#map=16/1/2",
+            "https://www.openstreetmap.org/?mlat=1&mlon=2#map=16/1/2 --flag",
+            "https://www.openstreetmap.org/?mlat=1&mlon=2&mlon=3#map=16/1/2",
+            "https://www.openstreetmap.org/?mlat=1&mlon=2",
+            "https://www.openstreetmap.org/?mlat=$(id)&mlon=2#map=16/1/2",
+            "https://www.openstreetmap.org/?mlat=1\"&mlon=2#map=16/1/2",
+            "-a Calculator",
+        ] {
+            assert!(open_url_spec(bad).is_none(), "{bad}");
+        }
     }
 
     #[cfg(unix)]

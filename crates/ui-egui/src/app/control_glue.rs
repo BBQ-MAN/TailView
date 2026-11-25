@@ -41,6 +41,48 @@ impl ViewerApp {
         }
     }
 
+    /// 사진 정보 상태(읽기 전용: 평가가 요약·창이 맞게 떴는지 본다). 값은 코어가 정화한 짧은 문자열뿐이다.
+    fn meta_state_json(&self) -> Value {
+        use tailview_core::MetaState;
+        let v = &self.viewer;
+        let files: Vec<Value> = v
+            .meta_states()
+            .iter()
+            .map(|(id, state)| {
+                let name = tailview_core::source_label(id);
+                match state {
+                    None => json!({ "name": name, "state": "idle" }),
+                    Some(MetaState::Loading) => json!({ "name": name, "state": "loading" }),
+                    Some(MetaState::Failed(k)) => {
+                        json!({ "name": name, "state": format!("failed:{k:?}") })
+                    }
+                    Some(MetaState::Ready(r)) => {
+                        let s = r.exif.as_ref().map(tailview_core::ExifInfo::summary);
+                        json!({
+                            "name": name,
+                            "state": "ready",
+                            "camera": s.as_ref().and_then(|s| s.camera.clone()),
+                            "date": s.as_ref().and_then(|s| s.date_time.clone()),
+                            "exposure": s.as_ref().and_then(|s| s.exposure.clone()),
+                            "tags": r.exif.as_ref().map(|e| e.tags.len()),
+                            "gps": r.exif.as_ref().and_then(|e| e.gps).map(|g| g.display()),
+                            "xmp_title": r.xmp.as_ref().and_then(|x| x.title.clone()),
+                            "prompt": r.prompt.as_ref().map(|p| format!("{:?}", p.kind)),
+                            "text_chunks": r.texts.len(),
+                            "notes": r.notes.len(),
+                        })
+                    }
+                }
+            })
+            .collect();
+        json!({
+            "summary": v.meta_summary_on(),
+            "open": v.meta_open(),
+            "tab": format!("{:?}", v.meta_tab()),
+            "files": files,
+        })
+    }
+
     /// 상태 요약(제어 채널 `state`).
     pub(super) fn state_json(&self) -> Value {
         let v = &self.viewer;
@@ -60,6 +102,7 @@ impl ViewerApp {
             "rect": v.layout().first().map(|p| [p.rect.min.x, p.rect.min.y, p.rect.size.x, p.rect.size.y]),
             // 두 쪽 보기(M4b): 보기 방식·리드와 짝의 목록 위치(0부터)·그려질 자리들(왼쪽부터). 읽기 전용이라 원격에 보여도 된다.
             "mode": format!("{:?}", v.state().mode),
+            "meta": self.meta_state_json(),
             "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
             // 웹툰(M5b): 스크롤 위치(논리 px)·줄 전체 길이(추정 포함)·이미지를 쥔 장 수. 웹툰이 아니면 null.
             "webtoon": v.webtoon_scroll().map(|(y, total)| json!({ "y": y, "total": total, "resident": v.webtoon_resident() })),

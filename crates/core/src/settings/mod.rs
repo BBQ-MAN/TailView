@@ -222,6 +222,7 @@ impl Settings {
             ("spread_rtl", &mut s.view.rtl),
             ("spread_cover_alone", &mut s.view.cover_alone),
             ("webtoon", &mut s.view.webtoon),
+            ("meta_summary", &mut s.view.meta_summary),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
@@ -373,6 +374,7 @@ impl Settings {
             ("spread_rtl", v.rtl),
             ("spread_cover_alone", v.cover_alone),
             ("webtoon", v.webtoon),
+            ("meta_summary", v.meta_summary),
         ] {
             line(key, on.to_string());
         }

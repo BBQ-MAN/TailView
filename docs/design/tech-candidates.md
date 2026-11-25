@@ -343,3 +343,12 @@ C/C++를 빌드하는 크레이트는 없다. `build.rs`가 있는 새 크레이
 `image`의 디코더 `zune-jpeg`·`image-webp`는 순수 Rust이고 `build.rs`가 없다(레지스트리 소스 확인 2026-11-18).
 
 공개 6개월 미만·채택 적은 크레이트 없음(`trash`는 7년 된 크레이트이나 최신 릴리스가 하루 전이라 위에 주의를 적었다). C/C++를 빌드하는 크레이트 없음.
+
+### M7 채택·미채택 판정 (2026-11-26, 메타데이터, decisions D-74)
+
+| 크레이트 | 버전 | 라이선스(원 출처) | 순수 Rust | `build.rs`·C 빌드 검토 | 쓰는 곳 | 판정 |
+|----------|------|-------------------|-----------|------------------------|---------|------|
+| quick-xml | **0.41.0**(`default-features = false`) | MIT — https://github.com/tafia/quick-xml (로컬 레지스트리 소스의 `Cargo.toml` `license = "MIT"`·`repository`, `LICENSE-MIT.md` "Copyright (c) 2016 Johann Tuffe" 직접 확인 2026-11-26) | 예 | `build = false`. 의존성은 `memchr`뿐(선택 기능 `encoding`·`serialize`·`async-tokio` 등은 모두 끔). 이미 `Cargo.lock`에 전이 의존성으로 있던 버전을 직접 의존으로 올림(새 크레이트·새 전이 의존성 없음) | core `meta/xmp.rs`: XMP 요약. **DTD 거부**, 사용자 정의 엔티티 미확장 | 채택 |
+| serde_json | — | — | — | — | — | **core에 쓰지 않음**: 배포 빌드 의존성 그래프에는 제어 채널용 serde_json이 없어야 한다(verify.sh nocontrol, S1). ComfyUI·NovelAI JSON은 자체 읽기(`meta/json.rs`)로 처리 |
+| kamadak-exif | 0.6.2 | BSD-2 | 예 | **미확인**: 이 세션에서 원본 소스를 받아 `Cargo.toml`·`LICENSE`·`build.rs`를 열어 보지 못했다 | — | **미채택**: S7 상한(IFD 방문·깊이·오프셋 집합·시간)을 안쪽 순회에 걸 수 없고 소스 확인이 안 돼서 EXIF는 자체 파서(`meta/exif.rs`, 약 400줄)로 쓴다(D-74). 나중에 M9~M10에서 HEIC·RAW용 파서가 필요하면 그때 소스를 확인하고 다시 판단 |
+| `png` 텍스트 청크 | — | — | — | — | — | 쓰지 않음: `png` 0.18의 텍스트 읽기는 상한·CRC 정책을 우리가 바꿀 수 없어 청크 순회기를 자체로 쓰고 `flate2`(기존)·`flate2::Crc`만 쓴다 |

@@ -15,7 +15,7 @@ fn primary_name() -> &'static str {
 }
 
 /// 이번 프레임의 키보드 스크롤 양(논리 픽셀, 위로 가는 것이 +). 한 줄 40, 한 화면은 보이는 높이의 90%.
-fn scroll_delta(ctx: &egui::Context, view_h: f32) -> f32 {
+pub(super) fn scroll_delta(ctx: &egui::Context, view_h: f32) -> f32 {
     use egui::Key;
     ctx.input(|i| {
         let mut d = 0.0;

@@ -46,6 +46,9 @@ pub struct Args {
     /// `--speed <N>`: 스크롤 속도(논리 px/s, 기본 3000).
     #[cfg(feature = "control")]
     pub scroll_speed: u64,
+    /// `--meta-tab <exif|xmp|prompt>`: 시작하면 사진 정보 창을 그 탭으로 연다(스크린샷용, 제어 채널 빌드만).
+    #[cfg(feature = "control")]
+    pub meta_tab: Option<tailview_core::MetaTab>,
 }
 
 #[cfg(feature = "control")]
@@ -64,6 +67,7 @@ impl Default for Args {
             bench_scroll: None,
             scroll_seconds: 30,
             scroll_speed: 3000,
+            meta_tab: None,
         }
     }
 }
@@ -135,6 +139,7 @@ enum Awaiting {
     Interval,
     Seconds,
     Speed,
+    MetaTab,
 }
 
 /// 프로그램 이름을 뺀 인자 목록을 해석한다. `--` 뒤는 모두 경로다.
@@ -165,6 +170,13 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
                 Awaiting::Speed => {
                     out.scroll_speed = number.filter(|&n| n > 0).unwrap_or(out.scroll_speed);
                 }
+                Awaiting::MetaTab => {
+                    out.meta_tab = match arg.to_str() {
+                        Some("xmp") => Some(tailview_core::MetaTab::Xmp),
+                        Some("prompt") => Some(tailview_core::MetaTab::Prompt),
+                        _ => Some(tailview_core::MetaTab::Exif),
+                    };
+                }
             }
             continue;
         }
@@ -191,6 +203,8 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             Some("--interval-ms") => awaiting = Some(Awaiting::Interval),
             #[cfg(feature = "control")]
             Some("--no-prefetch") => out.no_prefetch = true,
+            #[cfg(feature = "control")]
+            Some("--meta-tab") => awaiting = Some(Awaiting::MetaTab),
             Some(f) if f.starts_with("--") => out.unknown.push(f.to_owned()),
             _ => {
                 if out.open.is_none() {

@@ -118,3 +118,12 @@ M5a(코어)와 M5b(UI·렌더러)를 함께 본다. 이 Mac 세션에서는 코�
 | M5-12 | macOS·Windows | VoiceOver·NVDA로 웹툰의 그림 영역 | "<파일 이름>   37 / 500 …"처럼 현재 위치가 읽힌다 | 미확인 |
 | M5-13 | macOS·Windows | 웹툰 → `M`로 한 장 보기, 두 쪽 보기(`T`)와 번갈아 | 같은 장에서 이어지고 한 장·두 쪽 보기가 예전과 같이 동작한다(GPU 메모리가 웹툰을 나온 뒤 줄어든다) | 미확인 |
 | M5-14 | macOS·Windows | P9 프레임 시간 실측(창이 보이는 세션): `cargo run --release -p tailview-core --example bench_fixtures -- webtoon` 뒤 `scripts/bench-scroll.sh 4 15`, 그리고 `--seconds 120` 이상 한 번(RSS 추세) | 출력 JSON의 `forced_captures`가 0이다(캡처를 강제하지 않은 실제 제시). 이때 렌더 패스 간격 p95 ≤ 16.7 ms면 P9 프레임 시간 통과, 넘으면 미달(performance.md의 "미판정"을 이 값으로 바꾼다). 장 1000개를 다 훑는 동안 최대 RSS가 계속 늘지 않는다 | 미확인 |
+
+| M7-01 | macOS·Windows | 실제 카메라 JPEG(최근 스마트폰 아닌 DSLR/미러리스 가능하면 2대)를 열고 `X`(요약), `Shift+X`(정보 창) | 촬영 일시·카메라·렌즈·노출 요약·크기가 실제 값과 같다. 표에 MakerNote 줄은 "해석하지 않음"으로만 나온다. 창이 1 초 안에 뜬다 | 미확인 |
+| M7-02 | macOS·Windows | Stable Diffusion WebUI·ComfyUI·NovelAI로 만든 실제 PNG(그리고 WebUI JPEG/WebP)를 열고 AI 프롬프트 탭 | 프롬프트·부정 프롬프트·Steps/Sampler/CFG/Seed/Size/Model이 갈라져 보이고, 모르는 도구의 PNG는 "원문 텍스트 청크"로 보인다 | 미확인 |
+| M7-03 | macOS·Windows | GPS가 있는 사진에서 "지도에서 열기"(버튼 또는 `Shift+G`) | 기본 브라우저가 OpenStreetMap의 그 위치(줌 16)를 연다. 남·서반구 사진은 부호가 맞다. 위치 없는 사진엔 버튼이 없다. Windows는 `explorer.exe <URL>`이 `&`·`#`이 든 주소를 브라우저로 넘기는지 확인 | 미확인 |
+| M7-04 | macOS·Windows | 정보 창에서 `Ctrl/Cmd+C`와 "복사" 버튼 뒤 메모장·메모 등에 붙여넣기(EXIF·XMP·프롬프트 탭 각각) | 현재 탭 내용이 줄바꿈 그대로 붙고 "복사했습니다"가 잠깐 보인다. 두 쪽 보기에서는 `# 파일이름` 머리줄이 붙는다. 제어 문자·이상한 방향 문자가 없다 | 미확인 |
+| M7-05 | macOS·Windows | 한글 긴 값(UserComment·XP 제목)·긴 태그가 있는 파일, 창을 작게·크게 | 값이 줄바꿈되고 창 밖으로 넘치지 않으며 한글이 깨지지 않는다. 세로 스크롤·↑↓·PgUp/PgDn이 된다 | 미확인 |
+| M7-06 | macOS·Windows | SD 카드·네트워크 공유 위의 큰 JPEG(20 MB 이상)에서 정보 창 열기·닫기를 빠르게 반복, 두 쪽 보기·웹툰에서 넘기며 | 창을 여는 것이 이미지 표시·넘김을 눈에 띄게 늦추지 않는다. 파일을 덮어쓰면(1~2초) 정보가 새 내용으로 바뀐다 | 미확인 |
+| M7-07 | macOS·Windows | VoiceOver·NVDA로 정보 창·요약 | "사진 정보"(창 제목)·탭 이름·표의 이름/값이 읽히고 `Tab`으로 검색·복사·지도·닫기로 초점이 이동한다. Esc로 닫으면 이미지로 돌아간다 | 미확인 |
+| M7-08 | macOS | 휴대폰 HEIC·RAW는 M9~M10(이 마일스톤 범위 밖) | — | 해당 없음 |

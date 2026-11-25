@@ -31,6 +31,10 @@ const REPEATABLE: &[&str] = &[
 impl ViewerApp {
     /// 키 눌림을 코어 `Keymap`으로 찾아 명령으로 실행한다.
     pub(super) fn handle_keys(&mut self, ctx: &egui::Context) {
+        // 글자 입력 칸(사진 정보 창의 검색)에 초점이 있으면 키는 그 칸의 것이다.
+        if ctx.text_edit_focused() {
+            return;
+        }
         let presses: Vec<_> = ctx.input(|i| {
             i.events
                 .iter()

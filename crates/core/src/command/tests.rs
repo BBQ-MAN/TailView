@@ -94,6 +94,7 @@ fn every_command_executes_with_and_without_an_image() {
                         | "file.drop"
                         | "ui.help"
                         | "ui.help_close"
+                        | "meta.window"
                 ),
             "{} 효과 없음",
             d.id.as_str()
@@ -232,6 +233,13 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::WebtoonGapDown,
         Command::WebtoonWidthUp,
         Command::WebtoonWidthDown,
+        Command::ToggleMetaSummary,
+        Command::ToggleMetaWindow,
+        Command::MetaClose,
+        Command::MetaTabNext,
+        Command::MetaTabPrev,
+        Command::MetaCopy,
+        Command::MetaOpenMap(0),
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
@@ -359,8 +367,9 @@ fn arrow_keys_pan_and_escape_dismisses_the_error_in_the_default_keymap() {
     let id = |k: Key| km.lookup(ViewMode::Single, key(k)).map(|i| i.as_str());
     assert_eq!(id(Key::Up), Some("view.pan_up"));
     assert_eq!(id(Key::Down), Some("view.pan_down"));
-    assert_eq!(id(Key::Left), Some("view.pan_left"));
-    assert_eq!(id(Key::Right), Some("view.pan_right"));
+    // ←→는 사진 정보 창이 열려 있을 때만 탭 이동이고(`enabled`), 아니면 패닝·이동이다(표 순서).
+    assert_eq!(id(Key::Left), Some("meta.tab_prev"));
+    assert_eq!(id(Key::Right), Some("meta.tab_next"));
     // Esc는 여러 명령이 나눠 쓴다(열려 있는 도움말이 먼저, 그다음 오류 닫기…). 오류 닫기도 Esc에 걸려 있다.
     assert_eq!(id(Key::Escape), Some("ui.help_close"));
     assert!(
@@ -537,10 +546,11 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     assert!(names.contains(&vec!["webtoon.page_up", "nav.prev"]));
     assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
     assert!(names.contains(&vec!["view.page_up", "nav.prev"]));
-    assert!(names.contains(&vec!["view.pan_left", "nav.prev"]));
-    assert!(names.contains(&vec!["view.pan_right", "nav.next"]));
+    assert!(names.contains(&vec!["meta.tab_prev", "view.pan_left", "nav.prev"]));
+    assert!(names.contains(&vec!["meta.tab_next", "view.pan_right", "nav.next"]));
     assert!(names.contains(&vec![
         "ui.help_close",
+        "meta.close",
         "ui.dismiss_error",
         "file.delete_cancel",
         "window.fullscreen_exit"

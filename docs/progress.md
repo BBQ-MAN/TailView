@@ -26,5 +26,7 @@
 | 10a | M5a 웹툰 코어 + 구조 정리 | tdd-guide(sonnet) | done | 세로 이음 배치·앵커·가상화·SizeProbe·변경 감지, ViewMode 단위 variant, anims 통합. D-61~D-65 |
 | 10b | M5b 렌더러 N슬롯·UI·벤치 | tdd-guide(sonnet) | done | TexSlot 풀(≤16), app.rs 1063→665줄 분할, --bench-scroll, 스크린샷 5장. D-66~D-68. P9 프레임 시간은 **미판정**(창이 제시되지 않아 캡처 강제 렌더) |
 | 10c | M5 평가·리뷰·수정 | sonnet | done | 평가 PASS 7.43, Rust 리뷰 HIGH 2(비현재 장 실패 폭주·긴 장 영구 흐림) 수정 2회차 반영, verify 통과(직접 확인). D-69~D-73. M5 상태 awaiting-device(실기기 M5-01~14) |
+| 11a | M7 메타데이터 | tdd-guide(sonnet) | done | 자체 EXIF·PNG 청크·XMP(quick-xml)·AI 프롬프트(A1111·ComfyUI·NovelAI) 파서, 메타 서비스·정보 창·요약·GPS 지도·복사. kamadak-exif·serde_json 미사용(D-74). D-74~D-77 |
+| 11b | M7 평가·보안 리뷰·수정 | sonnet | done | 1회차 평가 FAIL 7.4(프롬프트 파서 제곱 시간 41 s)+보안 HIGH 2(썸네일 텍스처 패닉 가능) → 수정 2회차(28 ms, 메타 스레드 썸네일 축소, 서비스 데드라인) → 재평가 PASS 8.3. D-78~D-82(D-82: GPS 외부 전송 안내 사용자 판단). #J2는 M9 이후. 실기기 M7-01~08. 07 스크린샷은 수정 뒤 다시 안 찍음 |
 
 ## 메모

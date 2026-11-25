@@ -4,7 +4,7 @@ use crate::archive::{Archive, ReadCtx, resolve_entry};
 use crate::collection::{NaturalKey, is_image_path};
 use crate::error::{ErrorKind, ViewerError};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -126,6 +126,29 @@ impl OpenSource {
                 ctx,
             } => archive.read_entry(*index, Some(max), ctx),
         }
+    }
+
+    /// 파일 소스의 `offset`부터 최대 `len` 바이트(끝을 넘으면 짧게). 메타데이터 순회기가 필요한 구간만 읽는다(M7).
+    /// 압축 항목은 구간 읽기를 지원하지 않아 `Internal`이다(`read_prefix`로 앞쪽을 읽는다).
+    pub fn read_range(&mut self, offset: u64, len: usize) -> Result<Vec<u8>, ViewerError> {
+        let Backing::File(file) = &self.backing else {
+            return Err(ViewerError::new(ErrorKind::Internal, "not a file"));
+        };
+        let left = self.stamp.len.saturating_sub(offset);
+        let n = usize::try_from(left)
+            .map_or(len, |l| l.min(len))
+            .min(MAX_RANGE_BYTES);
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(n).map_err(|_| no_memory())?;
+        let mut f = file;
+        f.seek(SeekFrom::Start(offset))?;
+        f.take(n as u64).read_to_end(&mut buf)?;
+        Ok(buf)
+    }
+
+    /// 파일 핸들로 열린 소스인가(구간 읽기가 되는가).
+    pub fn is_file(&self) -> bool {
+        matches!(self.backing, Backing::File(_))
     }
 
     /// `read_prefix`로 읽은 `head`에 이어 나머지를 읽어 전체(검사한 크기까지)를 돌려준다.
@@ -281,6 +304,9 @@ impl SourceReader {
         Ok((open.read_all()?, stamp))
     }
 }
+
+/// 구간 읽기 한 번의 상한(16 MiB). 호출자가 터무니없는 `len`을 줘도 파일 크기만큼 한꺼번에 올리지 않는다.
+pub const MAX_RANGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// 일반 파일의 지금 지문을 열지 않고 `stat`으로만 본다(웹툰 변경 감지용). 거부 경로·일반 파일이 아님·읽을 수 없음은 `None`.
 /// 압축 항목·메모리 소스는 `None`(압축 파일 자체의 변경 감지는 M6).

@@ -30,6 +30,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "optimization"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 encoding_rs = "0.8.44"
+# M7 메타데이터(D-74): 이미 전이 의존성이던 0.41.0을 직접 의존으로 올린다(Cargo.lock 그대로). 기본 기능 없음.
+quick-xml = { version = "0.41.0", default-features = false }
 # M2: 표시 이름 NFC 정규화(macOS NFD 파일 이름). tech-candidates 6절 판정.
 unicode-normalization = "0.1.26"
 # M2b: 휴지통(UI 전용). 5.4.0 정확히 고정, 올릴 때마다 변경점을 본다(tech-candidates 6절).

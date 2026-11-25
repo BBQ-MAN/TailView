@@ -437,6 +437,7 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "webtoon",
                 "webtoon_gap",
                 "webtoon_width",
+                "meta_summary",
                 "wheel_percent",
                 "name_encoding",
                 "lang",
@@ -480,6 +481,7 @@ fn view_options_round_trip_through_the_text_form() {
         scrollbars: true,
         title_details: false,
         wheel_percent: 200,
+        meta_summary: true,
         ..s.view_options()
     };
     assert!(s.set_view_options(&changed));

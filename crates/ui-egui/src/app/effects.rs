@@ -48,6 +48,13 @@ impl ViewerApp {
                         .viewer
                         .set_notice(Notice::LaunchFailed(ErrorKind::Internal)),
                 },
+                Effect::CopyText(text) => self.copy_text(text),
+                Effect::OpenUrl(url) => match system::open_url_spec(&url) {
+                    Some(spec) => self.launch(&spec),
+                    None => self
+                        .viewer
+                        .set_notice(Notice::LaunchFailed(ErrorKind::Internal)),
+                },
                 Effect::NewWindow(args) => match std::env::current_exe() {
                     Ok(exe) => self.launch(&system::new_window_spec(exe, args)),
                     Err(e) => self

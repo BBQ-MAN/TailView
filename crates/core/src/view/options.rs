@@ -80,6 +80,8 @@ pub struct ViewOptions {
     pub webtoon_gap: u16,
     /// 웹툰 모드의 폭 배율(%, 창 폭 대비). 100이면 창 폭에 맞춘다.
     pub webtoon_width: u16,
+    /// 사진 정보 요약(M7)을 화면 모서리에 보인다.
+    pub meta_summary: bool,
 }
 
 impl ViewOptions {
@@ -118,6 +120,7 @@ impl Default for ViewOptions {
             webtoon: false,
             webtoon_gap: 0,
             webtoon_width: 100,
+            meta_summary: false,
         }
     }
 }

@@ -7,7 +7,7 @@
 
 mod collection;
 mod guard;
-mod names;
+pub(crate) mod names;
 mod sevenz;
 mod solid;
 mod store;

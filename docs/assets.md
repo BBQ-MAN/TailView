@@ -33,3 +33,7 @@
 ## M4b 두 쪽 보기 시험 입력
 
 타사 이미지 없음. `scripts/make_book_fixtures.py <폴더>`(표준 라이브러리만)가 `target/book-fixtures/`에 세로로 긴 400×600 PNG 6장(`book/page-1.png`…, 쪽마다 배경색이 다르고 쪽 번호를 7세그먼트 모양으로 그림)과 같은 쪽의 압축 없는 `book.cbz`를 만든다(커밋하지 않음). 헤드리스 시험의 PNG·GIF·ZIP은 시험 코드가 만든다. 스크린샷: `scripts/shots-spread.sh <출력 폴더>` → `_workspace/gan/M4/shots/`.
+
+## M7 메타데이터 시험 입력
+
+타사 이미지 없음. 전부 코드로 만든다: `tailview_core::meta::samples`(시험·예제만 부르는 생성기: TIFF/EXIF 빌더 `build_tiff`·`IfdSpec`, `jpeg_with_exif`·`jpeg_with_xmp`·`png_with_chunks`·`text_chunk`/`ztxt_chunk`/`itxt_chunk`, A1111·ComfyUI·NovelAI 본문). `cargo run --release -p tailview-core --example meta_fixtures -- gen target/meta-fixtures`가 `exif-camera.jpg`(EXIF·내장 썸네일), `gps-seoul.jpg`(북·동), `gps-buenos-aires.jpg`(남·서), `xmp.jpg`, `long-korean.jpg`(긴 한글 UserComment), `sd-a1111.png`·`comfy.png`·`novelai.png`·`raw-text.png`, 손상 `broken-exif.jpg`·`truncated.png`·`ztxt-bomb.png`(32 MiB 0을 압축), `pair/a.jpg`·`pair/b.jpg`를 만든다(커밋하지 않음). 촬영 일시·카메라 이름 등은 모두 가상 값("ACME"). `meta_fixtures -- bench`는 12 MiB 24 MP JPEG를 임시 폴더에 만들어 읽기 시간을 잰다. 스크린샷: `scripts/shots-meta.sh <폴더>`.

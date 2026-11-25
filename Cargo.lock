@@ -3411,6 +3411,7 @@ dependencies = [
  "image",
  "libc",
  "lzma-rust2",
+ "quick-xml",
  "ruzstd",
  "sevenz-rust2",
  "tar",

@@ -120,6 +120,15 @@ pub enum Command {
     WebtoonGapDown,
     WebtoonWidthUp,
     WebtoonWidthDown,
+    /// 사진 정보(M7, 모두 원격 불가): 요약 켜기·끄기, 정보 창 열기·닫기, 탭 이동, 현재 탭 복사, 지도에서 열기(`n`번째 파일,
+    /// 키로는 0: 위치가 있는 첫 파일).
+    ToggleMetaSummary,
+    ToggleMetaWindow,
+    MetaClose,
+    MetaTabNext,
+    MetaTabPrev,
+    MetaCopy,
+    MetaOpenMap(usize),
 }
 
 impl Command {
@@ -214,6 +223,13 @@ impl Command {
             Self::WebtoonGapDown => "view.webtoon_gap_down",
             Self::WebtoonWidthUp => "view.webtoon_width_up",
             Self::WebtoonWidthDown => "view.webtoon_width_down",
+            Self::ToggleMetaSummary => "meta.summary",
+            Self::ToggleMetaWindow => "meta.window",
+            Self::MetaClose => "meta.close",
+            Self::MetaTabNext => "meta.tab_next",
+            Self::MetaTabPrev => "meta.tab_prev",
+            Self::MetaCopy => "meta.copy",
+            Self::MetaOpenMap(_) => "meta.map",
         })
     }
 }
@@ -239,6 +255,10 @@ pub enum Effect {
     ResizeWindow { width: u32, height: u32 },
     /// 창 테두리·제목줄을 켜거나 끈다.
     SetDecorations(bool),
+    /// 텍스트를 클립보드에 넣는다(사진 정보 복사).
+    CopyText(String),
+    /// 지도 같은 http(s) 주소를 기본 브라우저로 연다(셸 없이 OS 열기 명령. 코어가 만든 고정 템플릿 주소만 온다).
+    OpenUrl(String),
 }
 
 /// 키.
@@ -373,6 +393,12 @@ fn webtoon_can_page_up(v: &Viewer) -> bool {
 fn help_is_open(v: &Viewer) -> bool {
     v.help_open()
 }
+fn meta_is_open(v: &Viewer) -> bool {
+    v.meta_open()
+}
+fn meta_map_ready(v: &Viewer) -> bool {
+    v.meta_open() && v.meta_gps(0).is_some()
+}
 fn can_page_down(v: &Viewer) -> bool {
     v.can_scroll_down()
 }
@@ -437,6 +463,63 @@ pub static COMMANDS: &[CommandDef] = &[
         always,
         false,
         Command::HelpToggle
+    ),
+    // 사진 정보 창(M7)은 열려 있는 동안 Esc·←→·복사를 먼저 받는다(표 앞쪽).
+    row!(
+        "meta.close",
+        CmdMetaClose,
+        &[plain(Key::Escape)],
+        meta_is_open,
+        false,
+        Command::MetaClose
+    ),
+    row!(
+        "meta.tab_next",
+        CmdMetaTabNext,
+        &[plain(Key::Right)],
+        meta_is_open,
+        false,
+        Command::MetaTabNext
+    ),
+    row!(
+        "meta.tab_prev",
+        CmdMetaTabPrev,
+        &[plain(Key::Left)],
+        meta_is_open,
+        false,
+        Command::MetaTabPrev
+    ),
+    row!(
+        "meta.copy",
+        CmdMetaCopy,
+        &[chord('c', true, false)],
+        meta_is_open,
+        false,
+        Command::MetaCopy
+    ),
+    row!(
+        "meta.map",
+        CmdMetaMap,
+        &[chord('g', false, true)],
+        meta_map_ready,
+        false,
+        Command::MetaOpenMap(0)
+    ),
+    row!(
+        "meta.window",
+        CmdMetaWindow,
+        &[chord('x', false, true)],
+        has_source,
+        false,
+        Command::ToggleMetaWindow
+    ),
+    row!(
+        "meta.summary",
+        CmdMetaSummary,
+        &[chord('x', false, false)],
+        has_source,
+        false,
+        Command::ToggleMetaSummary
     ),
     row!(
         "file.open",

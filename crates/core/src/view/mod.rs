@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 mod anim;
 mod detail;
+mod meta_view;
 mod nav;
 mod options;
 pub mod spread;
@@ -26,6 +27,8 @@ mod webtoon;
 mod webtoon_view;
 
 pub use anim::{AnimStatus, WEBTOON_ANIM_SLOTS};
+use meta_view::meta_modal_allows;
+pub use meta_view::source_label;
 pub use options::{
     Anchor, BACKGROUNDS, CHECKER_DARK, CHECKER_LIGHT, ViewOptions, WEBTOON_GAP_MAX,
     WEBTOON_GAP_STEPS, WEBTOON_WIDTH_RANGE, WEBTOON_WIDTH_STEPS, WHEEL_PERCENTS, ZOOM_STEPS,
@@ -189,6 +192,8 @@ pub struct Viewer {
     default_zoom: ZoomMode,
     /// 도움말 화면이 떠 있는가.
     help_open: bool,
+    /// 사진 정보 창·탭·메타 서비스(`meta_view.rs`).
+    meta: meta_view::MetaUi,
     /// 마지막으로 `tick_animation`에 받은 시각(재생 명령이 쓴다).
     anim_now: Option<std::time::Instant>,
     /// 보기 옵션(`options.rs`).
@@ -250,6 +255,7 @@ impl Viewer {
             demand_dirty: false,
             default_zoom: ZoomMode::Fit,
             help_open: false,
+            meta: meta_view::MetaUi::default(),
             options: ViewOptions::default(),
             fit_hold: None,
             partner: None,
@@ -532,6 +538,10 @@ impl Viewer {
         if self.pending_delete.is_some() && !modal_ok {
             return Vec::new();
         }
+        // 사진 정보 창이 떠 있는 동안은 정보 명령과 끝내기만 받는다(뒤의 이미지가 키 입력에 움직이지 않는다).
+        if self.meta_open() && !meta_modal_allows(&command) {
+            return Vec::new();
+        }
         // 도움말이 떠 있는 동안은 닫기·끝내기만 받는다(뒤의 이미지가 키 입력에 움직이지 않는다).
         if self.help_open
             && !matches!(
@@ -548,6 +558,13 @@ impl Viewer {
         }
         match command {
             Command::Open(path) => return self.open(path),
+            c @ (Command::ToggleMetaSummary
+            | Command::ToggleMetaWindow
+            | Command::MetaClose
+            | Command::MetaTabNext
+            | Command::MetaTabPrev
+            | Command::MetaCopy
+            | Command::MetaOpenMap(_)) => return self.meta_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
             Command::OpenDialog => return vec![Effect::ShowOpenDialog],
@@ -669,6 +686,8 @@ mod archive_tests;
 mod detail_tests;
 #[cfg(test)]
 mod flip_tests;
+#[cfg(test)]
+mod meta_tests;
 #[cfg(test)]
 mod nav_tests;
 #[cfg(test)]

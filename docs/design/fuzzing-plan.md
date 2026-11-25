@@ -36,3 +36,7 @@
 ## 4. 리뷰
 
 - 입력 경로를 바꾸는 마일스톤은 `ecc:security-reviewer`가 리뷰한다(오케스트레이터 5단계).
+
+### M7 메타데이터 시험(결정적 변이, D-74·D-77)
+
+`crates/core/src/meta/tests_hostile.rs`: 시드 4종(JPEG·PNG·WebP·TIFF)의 모든 잘라내기(앞 4 KiB는 전 길이), 바이트 뒤집기 4종, xorshift 변이(덮어쓰기·자르기·끼워 넣기·4바이트 0xFF/0) 1,200건, 순수 쓰레기·퇴화 입력을 `read_meta_bytes`·`exif_parse`·`xmp_parse`·`png_text_parse`에 넣어 패닉·무한 루프·과다 할당이 없음을 본다. 상한별 시험: IFD 자기 참조·순환 사슬·65개 이상 사슬·깊이 5 이상·IFD당 4,097개 이상·전체 8,192개·거대 개수/길이(`u32::MAX`)·범위 밖 오프셋·64 KiB+1 값, 시간 0, zTXt 폭탄(64 MiB)·압축률·텍스트 합계·CRC 불일치·청크 홍수, XMP DOCTYPE(엔티티 폭탄)·UTF-16·NUL·1 MiB+1·중첩 5,000·이벤트 홍수. `cargo-fuzz` 하네스(`fuzz/`)는 아직 없다.

@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod launch;
 pub mod limits;
 pub mod list;
+pub mod meta;
 pub mod notice;
 pub mod orientation;
 pub mod pixels;
@@ -52,6 +53,10 @@ pub use i18n::{Lang, MsgKey, text, tr};
 pub use launch::new_window_args;
 pub use limits::Limits;
 pub use list::FileList;
+pub use meta::{
+    AiPrompt, ExifInfo, GpsPosition, MetaEntry, MetaFormat, MetaNote, MetaReport, MetaService,
+    MetaState, MetaTab, PromptKind, ThumbPreview, XmpInfo, exif_parse, png_text_parse, xmp_parse,
+};
 pub use notice::Notice;
 pub use orientation::Orientation;
 pub use pixels::{
@@ -70,7 +75,7 @@ pub use source::{
 };
 pub use view::{
     Anchor, AnimStatus, BACKGROUNDS, Placement, Rect, Vec2, ViewMode, ViewOptions, ViewState,
-    Viewer, Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode,
+    Viewer, Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode, source_label,
 };
 
 /// 앱 버전(Cargo 패키지 버전).
