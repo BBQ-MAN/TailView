@@ -10,6 +10,7 @@
 | 벤치 입력 | 고정 시드 노이즈+그라디언트, 품질 90 JPEG. `cargo run --release -p tailview-core --example bench_fixtures -- gen` (24 MP·100 MP). 코어 디코드 시간: `... -- decode <파일> [횟수]` | `target/bench-fixtures/` | 안 함 |
 | 압축 벤치(P7·솔리드) | `bench_archive -- gen`이 1400×1000 노이즈 JPEG 200쪽(시드마다 다름, 합계 약 103 MB)을 만들어 `cbz-200.cbz`(zip 저장), `solid-200.7z`(LZMA2 한 블록), `tar-200.tar.gz`·`.tar.xz`·`.tar.zst`로 묶는다. 측정: `bench_archive -- open <파일> [반복]`(목록 → 첫 쪽 디코드, 반복마다 기억한 압축을 비움), `-- page <파일>`(앞에서 뒤로 쪽마다 읽기). 앱: `target/control/release/tailview --control --bench-open <파일>`. 시험의 압축은 모두 `crates/core/src/archive/testgen.rs`가 코드로 만든다(저장소에 바이너리 없음) | `target/bench-fixtures/` | 안 함 |
 | 폴더 목록 벤치(P5) | 빈 파일 N개(한글·숫자·대소문자 섞인 이름, 이미지 90%·그 밖 10%)를 코드로 만든다. `cargo run --release -p tailview-core --example bench_list -- [개수=10000] [반복=21]` | `target/bench-fixtures/list-<개수>/` | 안 함 |
+| 두 쪽 보기 벤치 | `bench_fixtures -- spread`: 세로로 긴 4000×6000(24 MP) JPEG 12쪽(서로 다른 4장 + 하드 링크). 실행은 `scripts/bench-spread.sh` | `target/bench-fixtures/spread-24mp/` | 안 함 |
 | 넘김 벤치(P3·P4·P6) | `bench_fixtures -- flip`: `flip-small`(서로 다른 1280×960 JPEG 105장, 시드마다 다름)과 `flip-24mp`(서로 다른 24 MP JPEG 4장 + 하드 링크 101개). 실행은 `scripts/bench-flip.sh` | `target/bench-fixtures/flip-*` | 안 함 |
 | 스크린샷 증거 입력(M2) | `scripts/make_shot_fixtures.py`: 한글 이름(`사진 1·2·10.png`)·자연순 확인용(`img2`·`img10`·`photo`) PNG 6장, 장마다 배경색과 순번 숫자를 코드로 그린다. 실행은 `scripts/shots-flow.sh` | `target/shot-fixtures/` | 안 함 |
 | 퍼징 말뭉치 | 생성 코드 | `fuzz/corpus/` | 안 함 |
@@ -26,3 +27,7 @@
 | `assets/icon-256.png` | 같은 스크립트의 256 px 결과. `ViewportBuilder::with_icon`이 `include_bytes!`로 쓴다 | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음 |
 
 변환물의 알려진 한계: 원본 `icon-1024.png`가 8비트 RGB(알파 없음, 꽉 찬 정사각형 배경)라 `.icns`·`.ico`도 투명 모서리가 없다. macOS Dock에서 둥근 사각형(squircle) 마스크가 자동으로 안 씌워질 수 있다 → 실기기 확인(M3P-02), 필요하면 M15에서 모서리를 투명하게 다시 만든다.
+
+## M4b 두 쪽 보기 시험 입력
+
+타사 이미지 없음. `scripts/make_book_fixtures.py <폴더>`(표준 라이브러리만)가 `target/book-fixtures/`에 세로로 긴 400×600 PNG 6장(`book/page-1.png`…, 쪽마다 배경색이 다르고 쪽 번호를 7세그먼트 모양으로 그림)과 같은 쪽의 압축 없는 `book.cbz`를 만든다(커밋하지 않음). 헤드리스 시험의 PNG·GIF·ZIP은 시험 코드가 만든다. 스크린샷: `scripts/shots-spread.sh <출력 폴더>` → `_workspace/gan/M4/shots/`.

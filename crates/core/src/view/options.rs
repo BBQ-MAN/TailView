@@ -60,6 +60,26 @@ pub struct ViewOptions {
     pub borderless: bool,
     /// #A5 압축 안 이름의 문자 부호(UTF-8이 아닐 때). 압축 파일마다가 아니라 전역 기본 하나(D-47).
     pub name_encoding: NameEncoding,
+    /// 두 쪽 보기(D-53). 켜면 목록의 두 쪽을 나란히 보인다.
+    pub spread: bool,
+    /// 두 쪽 보기에서 오른쪽→왼쪽으로 읽는다(만화).
+    pub rtl: bool,
+    /// 두 쪽 보기에서 첫 쪽(표지)은 혼자 보이고 둘째 쪽부터 짝을 짓는다.
+    pub cover_alone: bool,
+}
+
+impl ViewOptions {
+    /// 옵션이 가리키는 보기 방식.
+    pub fn view_mode(&self) -> super::ViewMode {
+        if self.spread {
+            super::ViewMode::Spread {
+                rtl: self.rtl,
+                cover_alone: self.cover_alone,
+            }
+        } else {
+            super::ViewMode::Single
+        }
+    }
 }
 
 impl Default for ViewOptions {
@@ -79,6 +99,9 @@ impl Default for ViewOptions {
             wheel_percent: 100,
             borderless: false,
             name_encoding: NameEncoding::Auto,
+            spread: false,
+            rtl: false,
+            cover_alone: false,
         }
     }
 }
@@ -150,6 +173,9 @@ impl Viewer {
         }
         options.borderless = false; // 테두리 숨김은 저장하지 않는다
         self.options = options;
+        self.state.mode = self.options.view_mode();
+        self.lone = false;
+        self.sync_partner();
         if self.image.is_none() {
             self.state.offset = self.anchor_offset();
         }
@@ -167,6 +193,7 @@ impl Viewer {
     /// 다시 열 때의 보기 상태(설정의 확대 방식 + 중앙/왼쪽 위 기준).
     pub(super) fn fresh_view_state(&self) -> ViewState {
         ViewState {
+            mode: self.options.view_mode(),
             zoom: self.default_zoom,
             offset: self.anchor_offset(),
             ..ViewState::default()
@@ -206,6 +233,18 @@ impl Viewer {
                 o.borderless = !o.borderless;
                 return vec![Effect::SetDecorations(!o.borderless)];
             }
+            C::ToggleSpread => {
+                o.spread = !o.spread;
+                return self.apply_spread_options();
+            }
+            C::ToggleSpreadRtl => {
+                o.rtl = !o.rtl;
+                return self.apply_spread_options();
+            }
+            C::ToggleCoverAlone => {
+                o.cover_alone = !o.cover_alone;
+                return self.apply_spread_options();
+            }
             _ => {}
         }
         // 배율·기준이 바뀌므로 원본 크기 요구를 다시 따진다.
@@ -215,8 +254,7 @@ impl Viewer {
 
     /// "꽉 차게" 배율(작은 그림도 늘려 창에 들어가는 값). 이미지가 없으면 `None`.
     fn fit_scale(&self) -> Option<f32> {
-        let image = self.image.as_ref()?;
-        let d = self.display_pixels(image);
+        let d = self.bundle()?.size;
         let vp = self.viewport();
         let f = (vp.size.x / d.x).min(vp.size.y / d.y);
         (f.is_finite() && f > 0.0).then_some(f)
@@ -261,8 +299,9 @@ impl Viewer {
         let vp = self.viewport();
         let ppp = vp.pixels_per_point;
         let s1 = (s0 * factor).clamp(MIN_PERCENT / 100.0 / ppp, MAX_PERCENT / 100.0 / ppp);
-        let Some(image) = &self.image else { return };
-        let d = self.display_pixels(image);
+        let Some(d) = self.bundle().map(|b| b.size) else {
+            return;
+        };
         let c = Vec2::new(cursor.x - vp.size.x / 2.0, cursor.y - vp.size.y / 2.0);
         let o = Self::clamp_offset(self.state.offset, Vec2::new(d.x * s0, d.y * s0), vp);
         let k = s1 / s0;
@@ -330,10 +369,9 @@ impl Viewer {
 
     /// 창 안쪽 크기를 그림에 맞춘다(#D3): 지금 배율(맞춤류는 원본 크기)로 그린 그림 크기.
     pub(super) fn fit_window(&self) -> Vec<Effect> {
-        let Some(image) = &self.image else {
+        let Some(d) = self.bundle().map(|b| b.size) else {
             return Vec::new();
         };
-        let d = self.display_pixels(image);
         let s = match self.state.zoom {
             ZoomMode::Custom => self.state.scale,
             _ => 1.0 / self.viewport().pixels_per_point,

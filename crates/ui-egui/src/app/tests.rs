@@ -241,6 +241,7 @@ mod help;
 mod nav;
 mod options;
 mod prefs;
+mod spread;
 
 #[test]
 fn empty_app_shows_hint_and_open_button_from_message_table() {
@@ -763,11 +764,11 @@ fn a_renderer_upload_failure_becomes_the_error_banner_and_the_image_is_not_retri
     assert!(h.app.shown.is_some() && h.app.viewer().image().is_some());
     let id = h.app.image_gen;
     // 렌더 스레드가 (낡은 이미지 번호로) 실패를 남기면 무시한다.
-    *h.app.upload_failure.lock().unwrap() = Some((id + 99, UploadError::TooLarge));
+    *h.app.upload_failure.lock().unwrap() = vec![(id + 99, UploadError::TooLarge)];
     h.frame();
     assert!(h.app.viewer().error().is_none() && h.app.viewer().image().is_some());
     // 지금 보이는 이미지의 실패는 배너가 되고 이미지는 내려간다.
-    *h.app.upload_failure.lock().unwrap() = Some((id, UploadError::TooLarge));
+    *h.app.upload_failure.lock().unwrap() = vec![(id, UploadError::TooLarge)];
     h.frame();
     assert_eq!(
         h.app.viewer().error().map(|e| e.kind),
@@ -781,7 +782,7 @@ fn a_renderer_upload_failure_becomes_the_error_banner_and_the_image_is_not_retri
     assert!(h.has_text("열 수 없음: 이미지가 너무 큼"), "{:?}", h.texts);
     assert!(h.app.shown.is_none(), "CPU 사본도 놓는다");
     assert!(
-        h.app.upload_failure.lock().unwrap().is_none(),
+        h.app.upload_failure.lock().unwrap().is_empty(),
         "칸은 비워진다"
     );
 }

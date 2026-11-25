@@ -431,6 +431,9 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "zoom_controls",
                 "scrollbars",
                 "title_details",
+                "spread",
+                "spread_rtl",
+                "spread_cover_alone",
                 "wheel_percent",
                 "name_encoding",
                 "lang",
@@ -855,4 +858,25 @@ fn the_archive_name_encoding_is_saved_loaded_and_bad_values_fall_back_to_auto() 
     }
     let t = format!("version = {SETTINGS_VERSION}\nname_encoding = utf-16\n");
     assert_eq!(Settings::parse(&t).view.name_encoding, NameEncoding::Auto);
+}
+
+#[test]
+fn the_spread_options_are_saved_loaded_default_off_and_bad_values_fall_back_item_by_item() {
+    let mut s = Settings::default();
+    assert!(!s.view.spread && !s.view.rtl && !s.view.cover_alone);
+    s.view.spread = true;
+    s.view.rtl = true;
+    let back = Settings::parse(&s.to_text());
+    assert!(back.view.spread && back.view.rtl && !back.view.cover_alone);
+    let o = back.view_options();
+    assert!(
+        o.spread && o.rtl && !o.cover_alone,
+        "뷰어로 오가도 보존된다"
+    );
+    // 잘못된 값은 항목별로 기본값(꺼짐), 다른 항목은 영향이 없다.
+    let t = format!(
+        "version = {SETTINGS_VERSION}\nspread = maybe\nspread_rtl = true\nspread_cover_alone = 7\n"
+    );
+    let got = Settings::parse(&t).view;
+    assert!(!got.spread && got.rtl && !got.cover_alone, "{got:?}");
 }

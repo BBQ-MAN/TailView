@@ -58,6 +58,10 @@ impl ViewerApp {
                 "level": format!("{:?}", i.level),
             })),
             "rect": v.layout().first().map(|p| [p.rect.min.x, p.rect.min.y, p.rect.size.x, p.rect.size.y]),
+            // 두 쪽 보기(M4b): 보기 방식·리드와 짝의 목록 위치(0부터)·그려질 자리들(왼쪽부터). 읽기 전용이라 원격에 보여도 된다.
+            "mode": format!("{:?}", v.state().mode),
+            "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
+            "rects": v.layout().iter().map(|p| [p.rect.min.x, p.rect.min.y, p.rect.size.x, p.rect.size.y]).collect::<Vec<_>>(),
             // 폴더 탐색(M2): 현재 파일 이름·위치("3 / 120")·정렬·창 제목·알림. 읽기 전용이라 원격에 보여도 된다.
             "file": v.display_name(),
             "position": v.list().position().map(|(pos, total)| [pos, total]),

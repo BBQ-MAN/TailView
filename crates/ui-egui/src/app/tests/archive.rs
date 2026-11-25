@@ -17,7 +17,7 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 /// 압축하지 않는(stored) ZIP. 항목마다 (이름 바이트, 내용, 일반 목적 비트: 암호 = 1).
-fn stored_zip(entries: &[(&[u8], &[u8], u16)]) -> Vec<u8> {
+pub(super) fn stored_zip(entries: &[(&[u8], &[u8], u16)]) -> Vec<u8> {
     let (mut out, mut central) = (Vec::new(), Vec::new());
     let u16le = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
     let u32le = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
@@ -61,7 +61,7 @@ fn stored_zip(entries: &[(&[u8], &[u8], u16)]) -> Vec<u8> {
     out
 }
 
-fn png_bytes(d: &Dir, w: u32, h: u32) -> Vec<u8> {
+pub(super) fn png_bytes(d: &Dir, w: u32, h: u32) -> Vec<u8> {
     std::fs::read(d.png("tmp.png", w, h)).unwrap()
 }
 
@@ -155,6 +155,36 @@ fn unsupported_and_locked_archives_show_their_reason() {
         "{:?}",
         h.texts
     );
+}
+
+#[test]
+fn an_archive_with_dropped_entries_tells_how_many_were_skipped_once_on_open() {
+    let d = Dir::new("m4a-skipped");
+    let p = png_bytes(&d, 8, 8);
+    let zip = d.write(
+        "s.zip",
+        &stored_zip(&[
+            (b"a.png", &p, 0),
+            (b"../esc.png", &p, 0),
+            (b"/abs.png", &p, 0),
+        ]),
+    );
+    let mut h = Harness::open(Lang::Ko, &zip);
+    h.until("압축 열림", |h| h.app.viewer().image().is_some());
+    assert_eq!(h.app.viewer().notice(), Some(&Notice::ArchiveSkipped(2)));
+    h.frame();
+    assert!(
+        h.texts
+            .iter()
+            .any(|t| t.contains("압축에서 2개 항목을 건너뜀")),
+        "{:?}",
+        h.texts
+    );
+    // 빠진 것이 없는 압축은 알림이 없다.
+    let clean = d.write("c.zip", &stored_zip(&[(b"a.png", &p, 0)]));
+    let mut h = Harness::open(Lang::Ko, &clean);
+    h.until("압축 열림", |h| h.app.viewer().image().is_some());
+    assert_eq!(h.app.viewer().notice(), None);
 }
 
 #[test]

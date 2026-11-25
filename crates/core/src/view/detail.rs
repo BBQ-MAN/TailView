@@ -17,7 +17,8 @@ impl Viewer {
             i.level == Level::Screen && (i.width < i.source_width || i.height < i.source_height)
         };
         let shrunk = self.full_img.is_some() || self.screen_img.as_deref().is_some_and(downscaled);
-        shrunk && self.zoom_percent() >= FULL_FROM_PERCENT - 0.01
+        // 두 쪽 보기는 축소본으로만 본다(원본 크기는 한 쪽 단위라 묶음에는 맞지 않는다: D-53).
+        shrunk && !self.spread_active() && self.zoom_percent() >= FULL_FROM_PERCENT - 0.01
     }
 
     /// 지금 보이는 것이 원본 크기 이미지인가.
@@ -84,6 +85,7 @@ impl Viewer {
 
     /// 현재 이미지 관련 복사본을 모두 놓는다(닫기·다른 파일 열기·이동).
     pub(super) fn forget_images(&mut self) {
+        self.partner = None;
         self.image = None;
         self.screen_img = None;
         self.full_img = None;

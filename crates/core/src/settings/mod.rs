@@ -218,6 +218,9 @@ impl Settings {
             ("zoom_controls", &mut s.view.zoom_controls),
             ("scrollbars", &mut s.view.scrollbars),
             ("title_details", &mut s.view.title_details),
+            ("spread", &mut s.view.spread),
+            ("spread_rtl", &mut s.view.rtl),
+            ("spread_cover_alone", &mut s.view.cover_alone),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
@@ -355,6 +358,9 @@ impl Settings {
             ("zoom_controls", v.zoom_controls),
             ("scrollbars", v.scrollbars),
             ("title_details", v.title_details),
+            ("spread", v.spread),
+            ("spread_rtl", v.rtl),
+            ("spread_cover_alone", v.cover_alone),
         ] {
             line(key, on.to_string());
         }

@@ -26,6 +26,8 @@ const STALL: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(30);
 /// 조건 변수를 기다리는 한 번의 길이(취소·시간 확인 주기).
 const TICK: Duration = Duration::from_millis(5);
+/// 기억해 두는 실패 위치 수(기다리는 요청자는 몇 개뿐이라 작아도 된다).
+const MAX_FAILED: usize = 8;
 
 /// 패스에 넘기는 계획.
 #[derive(Clone, Copy, Debug)]
@@ -123,8 +125,8 @@ struct State {
     viewer: usize,
     last_request: Instant,
     pass: Option<Pass>,
-    /// 마지막 패스가 대상을 내놓지 못하고 실패했다(대상 위치, 오류).
-    failed: Option<(usize, ViewerError)>,
+    /// 대상을 내놓지 못하고 실패한 패스들(대상 위치, 오류). 위치마다 하나, 오래된 것부터 `MAX_FAILED`개까지.
+    failed: Vec<(usize, ViewerError)>,
     next_id: u64,
 }
 
@@ -153,7 +155,7 @@ impl SolidShared {
                 viewer: 0,
                 last_request: Instant::now(),
                 pass: None,
-                failed: None,
+                failed: Vec::new(),
                 next_id: 0,
             }),
             cv: Condvar::new(),
@@ -267,7 +269,11 @@ impl SolidShared {
             if let (Err(e), false) = (result, delivered)
                 && e.kind != ErrorKind::Cancelled
             {
-                g.failed = Some((target, e));
+                g.failed.retain(|(p, _)| *p != target);
+                if g.failed.len() >= MAX_FAILED {
+                    g.failed.remove(0);
+                }
+                g.failed.push((target, e));
             }
         }
         drop(g);
@@ -299,9 +305,7 @@ impl SolidShared {
                 return self.read_uncached(backend, origin, pos, prefix, ctx);
             }
             // 이전 실패는 다시 시도하게 둔다(같은 항목을 또 요청하면 새 패스).
-            if g.failed.as_ref().is_some_and(|(p, _)| *p == pos) {
-                g.failed = None;
-            }
+            g.failed.retain(|(p, _)| *p != pos);
         }
         loop {
             ctx.check()?;
@@ -310,10 +314,9 @@ impl SolidShared {
             if let Some(hit) = g.cache.get(pos) {
                 return Ok(hit);
             }
-            if let Some((p, e)) = g.failed.take()
-                && p == pos
-            {
-                return Err(e);
+            // 다른 위치를 기다리는 쪽의 실패는 건드리지 않는다.
+            if let Some(i) = g.failed.iter().position(|(p, _)| *p == pos) {
+                return Err(g.failed.remove(i).1);
             }
             enum Act {
                 Wait,
@@ -475,8 +478,10 @@ impl SolidShared {
     }
 }
 
-/// 항목 데이터에서 `prefix`만큼 잘라 돌려준다.
-pub(super) fn cut(v: &[u8], prefix: Option<usize>) -> Vec<u8> {
-    let n = prefix.map_or(v.len(), |p| p.min(v.len()));
-    v.get(..n).unwrap_or(&[]).to_vec()
+/// 항목 데이터에서 `prefix`만큼 잘라 돌려준다. 앞쪽만이 아니고 소유자가 하나뿐이면(캐시 밖 큰 항목) 복사 없이 넘긴다.
+pub(super) fn cut(v: Arc<Vec<u8>>, prefix: Option<usize>) -> Vec<u8> {
+    match prefix {
+        None => Arc::try_unwrap(v).unwrap_or_else(|shared| shared.as_ref().clone()),
+        Some(p) => v.get(..p.min(v.len())).unwrap_or(&[]).to_vec(),
+    }
 }

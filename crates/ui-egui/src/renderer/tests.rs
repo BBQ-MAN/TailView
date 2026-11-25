@@ -403,6 +403,7 @@ fn image_of(pixels: PixelBuffer) -> Arc<DecodedImage> {
 
 fn callback(id: u64, image: Arc<DecodedImage>, failure: &UploadFailure) -> ImageCallback {
     ImageCallback {
+        second: false,
         source: Source::Still,
         id,
         image,
@@ -439,15 +440,15 @@ fn a_bad_buffer_reaches_the_app_as_a_failure_not_silence() {
     let mut bad = buffer(4, 4, id_color);
     bad.bytes.pop();
     prepare(&g, &mut resources, &callback(7, image_of(bad), &failure));
-    assert_eq!(take_failure(&failure), Some((7, UploadError::BadBuffer)));
-    assert_eq!(take_failure(&failure), None, "한 번 꺼내면 비어 있다");
+    assert_eq!(take_failure(&failure), [(7, UploadError::BadBuffer)]);
+    assert!(take_failure(&failure).is_empty(), "한 번 꺼내면 비어 있다");
     // 정상 이미지는 실패를 남기지 않는다.
     prepare(
         &g,
         &mut resources,
         &callback(8, image_of(buffer(2, 2, id_color)), &failure),
     );
-    assert_eq!(take_failure(&failure), None);
+    assert!(take_failure(&failure).is_empty());
 }
 
 #[test]
@@ -889,7 +890,7 @@ fn an_animated_image_without_a_frame_never_draws_the_previous_images_texture() {
         resources.get::<ImageRenderer>().unwrap().resident_tiles(),
         1
     );
-    assert_eq!(take_failure(&failure), None);
+    assert!(take_failure(&failure).is_empty());
 }
 
 // ---- GPU 예약은 실제로 올라갈 타일 수를 덮는다(M3 수정 2회차 #3) --------------------------------------------

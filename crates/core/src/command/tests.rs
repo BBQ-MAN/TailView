@@ -108,10 +108,21 @@ fn view_commands_are_disabled_without_an_image_but_open_is_always_enabled() {
     for d in COMMANDS {
         let id = d.id.as_str();
         // 옵션 토글(늘리기·중앙 기준)은 이미지 없이도 켜져 있다.
-        if id.starts_with("view.") && !matches!(id, "view.stretch" | "view.center_large") {
+        // 두 쪽 보기 옵션 토글(보기 방식·방향·표지)도 이미지 없이 켜져 있고, 한 장씩 밀기는 두 쪽 보기에서만 켜진다.
+        let toggles = [
+            "view.stretch",
+            "view.center_large",
+            "view.spread",
+            "view.spread_rtl",
+            "view.spread_cover",
+        ];
+        if id.starts_with("view.") && !toggles.contains(&id) {
             assert!(!(d.enabled)(&empty), "{id}");
             // 방향키 패닝·한 페이지 스크롤은 이미지가 창보다 클 때만 켜진다(아래 시험·options_tests).
-            if !id.starts_with("view.pan_") && !id.starts_with("view.page_") {
+            if !id.starts_with("view.pan_")
+                && !id.starts_with("view.page_")
+                && !id.starts_with("view.spread_shift")
+            {
                 assert!((d.enabled)(&full), "{id}");
             }
         }
@@ -209,6 +220,11 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::ToggleDark,
         Command::CycleBackground,
         Command::ToggleChecker,
+        Command::ToggleSpread,
+        Command::ToggleSpreadRtl,
+        Command::ToggleCoverAlone,
+        Command::SpreadShiftForward,
+        Command::SpreadShiftBack,
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");

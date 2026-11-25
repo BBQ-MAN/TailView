@@ -21,5 +21,7 @@
 | 6c | M3 평가·리뷰 | sonnet | done | 평가 1회차 PASS 7.28, rust-reviewer HIGH 2(설정) → 수정 2회차(fixlist-002) 반영, verify --windows 통과(직접 확인). 수정 뒤 재평가는 하지 않음. M3 상태 awaiting-device |
 | 7 | 앱 아이콘(Codex) | 직접 | done | assets/icon-1024.png, .icns/.ico/창 아이콘, exe 아이콘 연결(컴파일 확인), docs/assets.md |
 | 8 | 보고서·체크리스트 | 직접 | done | docs/review/tailview-review-20261119.html, device-checklist 갱신 |
+| 9a | M4a 압축 코어 | tdd-guide(sonnet) | done | ZIP·7Z(솔리드)·TAR/TGZ/TXZ/TZST·코드페이지, 중첩 1단계. 평가 PASS 7.73, 보안 리뷰 HIGH 3 수정(7z 파일 수 선언은 부분 해결, D-52 이월). D-45~D-52. 커밋 d5f4389 |
+| 9b | M4b 두 쪽 보기 | tdd-guide(sonnet) | done | Spread·RTL·표지 따로·한 장씩 밀기·두 장 애니메이션. 평가 PASS 7.73, Rust 리뷰 HIGH 1(솔리드 실패 소비) 수정 3회차. D-53~D-60(D-60 사용자 판단: RTL 방향키·Full 레벨·첫 화면 대기). 구조 이월(M-1·M-2·M-3·M-6)은 M5에서 처리. 실기기 M4-01~13 |
 
 ## 메모

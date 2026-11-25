@@ -317,15 +317,19 @@ impl UploadError {
     }
 }
 
-/// 렌더 스레드가 업로드 실패(이미지 번호, 이유)를 앱에 알리는 칸. 앱이 매 프레임 비운다.
-pub type UploadFailure = Arc<Mutex<Option<(u64, UploadError)>>>;
+/// 렌더 스레드가 업로드 실패(이미지 번호, 이유)를 앱에 알리는 칸. 앱이 매 프레임 비운다. 두 쪽 보기에서 두 자리가 같은
+/// 프레임에 실패해도 서로 덮어쓰지 않도록 목록이다(`MAX_PENDING_FAILURES`개까지, 앱이 매 프레임 비우므로 넘칠 일은 없다).
+pub type UploadFailure = Arc<Mutex<Vec<(u64, UploadError)>>>;
+
+/// 한 번에 쌓아 두는 업로드 실패 수 상한.
+const MAX_PENDING_FAILURES: usize = 8;
 
 /// 마지막으로 그려진 이미지의 (텍스처 번호, 시각). 넘김 벤치가 "새 이미지가 화면 패스에 그려진 때"를 읽는다.
 pub type PaintLog = Arc<Mutex<Option<(u64, Instant)>>>;
 
-/// 칸에서 실패를 꺼낸다(비운다).
-pub fn take_failure(slot: &UploadFailure) -> Option<(u64, UploadError)> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+/// 칸에서 실패를 모두 꺼낸다(비운다).
+pub fn take_failure(slot: &UploadFailure) -> Vec<(u64, UploadError)> {
+    std::mem::take(&mut *slot.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// 한 번 폴링해 바로 끝나는 미래의 값(오류 범위의 결과는 네이티브에서 이미 정해져 있다). 못 끝나면 `None`.
@@ -772,14 +776,39 @@ impl Place {
 /// 이미지 전체가 화면을 덮는다고 보는 사각형(모든 타일을 올린다).
 const ALL_VISIBLE: [f32; 4] = [-1.0, 1.0, 1.0, -1.0];
 
-/// 렌더러를 egui_wgpu 콜백 저장소에 넣는다(시작할 때 한 번).
+/// 두 쪽 보기의 둘째 자리(짝 쪽) 렌더러: 첫째와 같은 구조를 따로 하나 더 둔다(텍스처·타일 상한도 따로 센다).
+pub struct SecondRenderer(pub ImageRenderer);
+
+/// 렌더러를 egui_wgpu 콜백 저장소에 넣는다(시작할 때 한 번). 두 쪽 보기를 위해 하나 더 둔다.
 pub fn install(render_state: &egui_wgpu::RenderState) {
-    let renderer = ImageRenderer::new(&render_state.device, render_state.target_format);
-    render_state
-        .renderer
-        .write()
+    let mut writer = render_state.renderer.write();
+    writer.callback_resources.insert(ImageRenderer::new(
+        &render_state.device,
+        render_state.target_format,
+    ));
+    writer
         .callback_resources
-        .insert(renderer);
+        .insert(SecondRenderer(ImageRenderer::new(
+            &render_state.device,
+            render_state.target_format,
+        )));
+}
+
+/// 콜백이 쓸 렌더러(`second`면 둘째 자리).
+fn slot_mut(resources: &mut CallbackResources, second: bool) -> Option<&mut ImageRenderer> {
+    if second {
+        resources.get_mut::<SecondRenderer>().map(|r| &mut r.0)
+    } else {
+        resources.get_mut::<ImageRenderer>()
+    }
+}
+
+fn slot(resources: &CallbackResources, second: bool) -> Option<&ImageRenderer> {
+    if second {
+        resources.get::<SecondRenderer>().map(|r| &r.0)
+    } else {
+        resources.get::<ImageRenderer>()
+    }
 }
 
 /// 이번 프레임에 올릴 픽셀의 출처.
@@ -797,6 +826,8 @@ pub enum Source {
 
 /// 한 프레임에 그릴 이미지 한 장. 캔버스 사각형(콜백 사각형)과 같은 좌표계의 `rect`를 가진다.
 pub struct ImageCallback {
+    /// 두 쪽 보기의 둘째 자리(짝 쪽)에 그린다.
+    pub second: bool,
     /// 같은 이미지면 같은 값(다시 올리지 않는다).
     pub id: u64,
     pub image: Arc<DecodedImage>,
@@ -815,7 +846,34 @@ pub struct ImageCallback {
     pub ctx: egui::Context,
 }
 
-/// 이미지를 닫았다: GPU 텍스처를 놓는다(콜백 한 번).
+/// 두 쪽 보기가 끝났다: 둘째 자리의 GPU 텍스처를 놓는다(콜백 한 번).
+pub struct ClearSecondCallback;
+
+impl CallbackTrait for ClearSecondCallback {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _screen: &ScreenDescriptor,
+        _encoder: &mut wgpu::CommandEncoder,
+        resources: &mut CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        if let Some(r) = slot_mut(resources, true) {
+            r.clear();
+        }
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        _pass: &mut wgpu::RenderPass<'static>,
+        _resources: &CallbackResources,
+    ) {
+    }
+}
+
+/// 이미지를 닫았다: GPU 텍스처를 놓는다(콜백 한 번). 둘째 자리도 함께 비운다.
 pub struct ClearCallback;
 
 impl CallbackTrait for ClearCallback {
@@ -827,8 +885,10 @@ impl CallbackTrait for ClearCallback {
         _encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(r) = resources.get_mut::<ImageRenderer>() {
-            r.clear();
+        for second in [false, true] {
+            if let Some(r) = slot_mut(resources, second) {
+                r.clear();
+            }
         }
         Vec::new()
     }
@@ -851,7 +911,7 @@ impl CallbackTrait for ImageCallback {
         _encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let Some(r) = resources.get_mut::<ImageRenderer>() else {
+        let Some(r) = slot_mut(resources, self.second) else {
             return Vec::new();
         };
         let (pixels, in_place) = match &self.source {
@@ -883,7 +943,11 @@ impl CallbackTrait for ImageCallback {
         ) {
             Ok(()) => {}
             Err(e) => {
-                *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some((self.id, e));
+                let mut pending = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+                if pending.len() < MAX_PENDING_FAILURES {
+                    pending.push((self.id, e));
+                }
+                drop(pending);
                 self.ctx.request_repaint();
             }
         }
@@ -896,10 +960,7 @@ impl CallbackTrait for ImageCallback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        if resources
-            .get::<ImageRenderer>()
-            .is_some_and(|r| r.draw(pass))
-        {
+        if slot(resources, self.second).is_some_and(|r| r.draw(pass)) {
             let now = Instant::now();
             let _ = self.first_paint.set(now);
             *self.paints.lock().unwrap_or_else(PoisonError::into_inner) = Some((self.id, now));

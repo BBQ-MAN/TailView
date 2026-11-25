@@ -114,6 +114,11 @@ msg_keys! {
     CmdAnimPrev => ("이전 프레임", "Previous frame"),
     CmdAnimFirst => ("첫 프레임", "First frame"),
     CmdAnimLast => ("마지막 프레임", "Last frame"),
+    CmdSpread => ("두 쪽 보기", "Two-page view"),
+    CmdSpreadRtl => ("오른쪽에서 왼쪽으로 읽기", "Read right to left"),
+    CmdSpreadCover => ("표지는 혼자 보기", "Show the cover alone"),
+    CmdSpreadShift => ("한 장 뒤로 밀기(짝 맞추기)", "Shift pairing forward one page"),
+    CmdSpreadShiftBack => ("한 장 앞으로 밀기(짝 맞추기)", "Shift pairing back one page"),
     AnimInfo => (
         "프레임 {frame} / {count}  ·  {seconds}초  ·  {state}",
         "Frame {frame} / {count}  ·  {seconds} s  ·  {state}"
@@ -173,6 +178,10 @@ msg_keys! {
     ListTruncated => (
         "파일이 너무 많아 일부만 보여 줍니다",
         "Too many files; only part of them are listed"
+    ),
+    ArchiveSkipped => (
+        "압축에서 {count}개 항목을 건너뜀",
+        "Skipped {count} item(s) in the archive"
     ),
     LaunchFailed => (
         "다른 프로그램을 시작하지 못함: {reason}",

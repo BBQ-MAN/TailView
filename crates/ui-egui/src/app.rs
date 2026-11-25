@@ -15,8 +15,8 @@ mod prefs;
 use crate::cli::Args;
 use crate::input::{chord_from_egui, wheel_factor};
 use crate::renderer::{
-    self, ClearCallback, ImageCallback, PaintLog, Source, TILE_SIDE, UploadFailure, reserved_tiles,
-    take_failure,
+    self, ClearCallback, ClearSecondCallback, ImageCallback, PaintLog, Source, TILE_SIDE,
+    UploadFailure, reserved_tiles, take_failure,
 };
 use crate::system::{self, LaunchSpec, SystemTrash};
 use eframe::egui::{self, Color32};
@@ -28,9 +28,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tailview_core::{
     ArchiveCollection, CancelToken, Command, DecodeService, DecodedImage, Demand, ErrorKind,
-    Keymap, Lang, Level, MemoryBudget, MsgKey, NameEncoding, Reservation, ServiceConfig, Settings,
-    SourceId, Trasher, Vec2, Viewer, ViewerError, Viewport, Waker, archive_hint, find_first_image,
-    is_image_path, is_rejected_path, text, tr,
+    Keymap, Lang, Level, MemoryBudget, MsgKey, NameEncoding, Notice, Reservation, ServiceConfig,
+    Settings, SourceId, Trasher, Vec2, Viewer, ViewerError, Viewport, Waker, archive_hint,
+    find_first_image, is_image_path, is_rejected_path, text, tr,
 };
 
 /// 대화상자가 보여 줄 확장자(코어 디코더가 읽는 형식).
@@ -113,6 +113,31 @@ fn resolve_target(
 /// 다른 프로그램을 시작하는 함수(시험이 바꿔 끼운다).
 pub type Launcher = Arc<dyn Fn(&LaunchSpec) -> std::io::Result<()> + Send + Sync>;
 
+/// 둘째 자리의 텍스처 상태. 이미지 번호는 `SECOND_GEN_BASE`부터 세어 첫째 자리와 겹치지 않는다(업로드 실패 알림이 번호로 가른다).
+struct SecondSlot {
+    shown: Option<Arc<DecodedImage>>,
+    shown_frame: Option<u32>,
+    image_gen: u64,
+    gpu: Option<Reservation>,
+    gpu_prev: Option<Reservation>,
+    gpu_bytes: u64,
+}
+
+const SECOND_GEN_BASE: u64 = 1 << 62;
+
+impl SecondSlot {
+    fn new() -> Self {
+        Self {
+            shown: None,
+            shown_frame: None,
+            image_gen: SECOND_GEN_BASE,
+            gpu: None,
+            gpu_prev: None,
+            gpu_bytes: 0,
+        }
+    }
+}
+
 /// 데스크톱 앱 상태.
 pub struct ViewerApp {
     viewer: Viewer,
@@ -141,6 +166,8 @@ pub struct ViewerApp {
     lang: Lang,
     /// 장치가 허용하는 텍스처 한 변(코어 `demand`에 넘긴다).
     max_side: u32,
+    /// 두 쪽 보기 둘째 자리(짝 쪽)의 텍스처 상태. 첫째 자리 필드들과 같은 뜻이다(`texture_id_second`가 맞바꿔 쓴다).
+    second: SecondSlot,
     /// 렌더러에 마지막으로 준 이미지와 그 세대 번호(같으면 다시 올리지 않는다).
     shown: Option<Arc<DecodedImage>>,
     /// 지금 텍스처에 든 애니메이션 프레임 번호(정지 이미지는 `None`).
@@ -165,6 +192,8 @@ pub struct ViewerApp {
     /// `false`면 파일 대화상자를 띄우지 않는다(헤드리스 시험).
     pub dialogs: bool,
     focus_requested: bool,
+    /// `texture_id`가 지금 둘째 자리 상태로 일하는 중이다(실패한 쪽을 가린다).
+    in_second: bool,
     /// 시작 때 정하지 못한 표시 언어를 OS 조회가 끝나면 받는 채널(UI 스레드는 기다리지 않는다).
     os_lang: Option<Receiver<Lang>>,
     /// 사용자 설정과 그 저장 폴더(없으면 저장하지 않는다). 바뀐 지 `SAVE_DELAY`가 지나면 저장하고 종료 때도 저장한다.
@@ -250,6 +279,7 @@ impl ViewerApp {
             keymap: Keymap::default_keymap(),
             lang,
             max_side,
+            second: SecondSlot::new(),
             shown: None,
             shown_frame: None,
             image_gen: 0,
@@ -265,6 +295,7 @@ impl ViewerApp {
             dialog_requests: 0,
             dialogs: true,
             focus_requested: false,
+            in_second: false,
             os_lang: None,
             settings_base: settings.clone(),
             settings,
@@ -391,10 +422,17 @@ impl ViewerApp {
         match target {
             Ok(Target::File(file)) => self.run(Command::Open(file)),
             // 압축은 놓은 묶음처럼 새 목록으로 연다: 정렬된 첫 이미지가 뜬다.
-            Ok(Target::Archive(archive)) => self.run(Command::Drop {
-                entries: archive.into_entries(),
-                append: false,
-            }),
+            Ok(Target::Archive(archive)) => {
+                let skipped = archive.skipped_total();
+                self.run(Command::Drop {
+                    entries: archive.into_entries(),
+                    append: false,
+                });
+                // 뺀 항목이 있으면 열 때 한 번 알린다(목록이 잘렸다는 알림이 이미 있으면 그것을 남긴다).
+                if skipped > 0 && self.viewer.notice().is_none() {
+                    self.viewer.set_notice(Notice::ArchiveSkipped(skipped));
+                }
+            }
             Err(e) => self.fail_open(path, e),
         }
     }
@@ -448,13 +486,17 @@ impl ViewerApp {
     /// 렌더 스레드가 알린 업로드 실패를 오류 배너로 바꾼다(지금 보이는 이미지의 것만). 이미지는 내려가므로
     /// 같은 이미지를 다시 올리지 않는다.
     fn poll_upload_failure(&mut self) {
-        let Some((id, why)) = take_failure(&self.upload_failure) else {
-            return;
-        };
-        if id == self.image_gen
-            && let Some(source) = self.viewer.source().cloned()
-        {
-            self.viewer.on_failed(&source, why.to_viewer_error());
+        for (id, why) in take_failure(&self.upload_failure) {
+            if id == self.image_gen
+                && let Some(source) = self.viewer.source().cloned()
+            {
+                self.viewer.on_failed(&source, why.to_viewer_error());
+            } else if id == self.second.image_gen
+                && let Some(source) = self.viewer.partner_source().cloned()
+            {
+                // 짝 쪽 업로드 실패: 배너 없이 리드만 보인다.
+                self.viewer.on_failed(&source, why.to_viewer_error());
+            }
         }
     }
 
@@ -518,7 +560,12 @@ impl ViewerApp {
                     return None;
                 }
                 Err(e) => {
-                    if let Some(source) = self.viewer.source().cloned() {
+                    let source = if self.in_second {
+                        self.viewer.partner_source().cloned()
+                    } else {
+                        self.viewer.source().cloned()
+                    };
+                    if let Some(source) = source {
                         self.viewer.on_failed(&source, e);
                     }
                     return None;
@@ -533,11 +580,35 @@ impl ViewerApp {
         Some((self.image_gen, false))
     }
 
+    /// 둘째 자리(짝 쪽)용 `texture_id`: 둘째 자리 상태를 첫째 자리 필드와 맞바꿔 같은 코드를 쓴다.
+    fn texture_id_second(
+        &mut self,
+        image: &Arc<DecodedImage>,
+        frame: Option<u32>,
+    ) -> Option<(u64, bool)> {
+        self.swap_slots();
+        self.in_second = true;
+        let id = self.texture_id(image, frame);
+        self.in_second = false;
+        self.swap_slots();
+        id
+    }
+
+    fn swap_slots(&mut self) {
+        std::mem::swap(&mut self.shown, &mut self.second.shown);
+        std::mem::swap(&mut self.shown_frame, &mut self.second.shown_frame);
+        std::mem::swap(&mut self.image_gen, &mut self.second.image_gen);
+        std::mem::swap(&mut self.gpu, &mut self.second.gpu);
+        std::mem::swap(&mut self.gpu_prev, &mut self.second.gpu_prev);
+        std::mem::swap(&mut self.gpu_bytes, &mut self.second.gpu_bytes);
+    }
+
     /// 한 프레임을 그린다. 창(eframe)과 헤드리스 테스트가 함께 쓴다.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // 지난 프레임에 올린 새 텍스처가 장치에 있다: 옛 텍스처 몫을 이제 놓는다.
         self.gpu_prev = None;
+        self.second.gpu_prev = None;
         // 애니메이션 재생을 진행하고 다음 프레임 시각에 다시 그리게 예약한다.
         let now = Instant::now();
         self.viewer.tick_animation(now);
@@ -750,42 +821,31 @@ impl ViewerApp {
         }
 
         let painter = ui.painter_at(rect);
-        let image = self.viewer.image().cloned();
-        let placement = self.viewer.layout().into_iter().next();
-        // 애니메이션이면 지금 프레임의 픽셀. 아직 안 풀렸으면 올라간 앞 프레임을 그대로 두고 곧 다시 본다.
-        let frame = self.viewer.animation_frame();
-        let frame_key = frame.as_ref().and_then(|(i, px)| px.as_ref().map(|_| *i));
-        if matches!(frame, Some((_, None))) {
-            ctx.request_repaint_after(Duration::from_millis(8));
+        // 한 장 보기는 자리 하나, 두 쪽 보기는 둘(왼쪽부터). 리드는 첫째 렌더러, 짝은 둘째 렌더러가 그린다.
+        let placements = self.viewer.layout();
+        let lead = self.viewer.source().cloned();
+        let mut painted: Option<egui::Rect> = None;
+        let mut second_used = false;
+        for p in &placements {
+            let second = Some(&p.source) != lead.as_ref();
+            second_used |= second;
+            if let Some(image_rect) = self.paint_page(&ctx, &painter, rect, p, second) {
+                painted = Some(painted.map_or(image_rect, |u| u.union(image_rect)));
+            }
         }
-        let tex = image.as_ref().and_then(|i| self.texture_id(i, frame_key));
-        if let (Some(image), Some(p), Some((id, in_place))) = (image, placement, tex) {
-            let source = match frame {
-                Some((_, Some(pixels))) => Source::Frame { pixels, in_place },
-                Some((_, None)) => Source::Keep,
-                None => Source::Still,
-            };
-            let image_rect = egui::Rect::from_min_size(
-                rect.min + egui::vec2(p.rect.min.x, p.rect.min.y),
-                egui::vec2(p.rect.size.x, p.rect.size.y),
-            );
-            self.paint_checker(&painter, image_rect);
-            self.paint_scrollbars_later = Some(image_rect);
+        if !second_used && self.second.shown.take().is_some() {
+            // 짝이 없어졌다(한 장 보기로 돌아옴·짝이 펼침면·쌍이 넘어감): 둘째 자리 텍스처와 예약을 놓는다.
+            self.second.shown_frame = None;
+            self.second.gpu = None;
+            self.second.gpu_prev = None;
+            self.second.gpu_bytes = 0;
             painter.add(egui_wgpu::Callback::new_paint_callback(
                 rect,
-                ImageCallback {
-                    id,
-                    source,
-                    image,
-                    rect: p.rect,
-                    canvas: rect.size(),
-                    orientation: p.orientation,
-                    first_paint: Arc::clone(&self.first_paint),
-                    paints: Arc::clone(&self.paints),
-                    failure: Arc::clone(&self.upload_failure),
-                    ctx: ctx.clone(),
-                },
+                ClearSecondCallback,
             ));
+        }
+        if let Some(image_rect) = painted {
+            self.paint_scrollbars_later = Some(image_rect);
         } else {
             // 이미지를 닫았거나 못 열었다: CPU 사본을 놓고 GPU 텍스처도 한 번 놓는다.
             if self.viewer.image().is_none() && self.shown.take().is_some() {
@@ -808,6 +868,70 @@ impl ViewerApp {
         if resp.has_focus() {
             self.paint_focus_ring(&painter, rect);
         }
+    }
+
+    /// 한 쪽(`p`)을 그린다: 텍스처를 올리고(`second`면 둘째 렌더러) 그리기 콜백을 낸다. 그린 화면 사각형을 돌려준다
+    /// (텍스처를 못 올렸으면 `None`).
+    fn paint_page(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        p: &tailview_core::Placement,
+        second: bool,
+    ) -> Option<egui::Rect> {
+        let (image, frame) = if second {
+            (
+                self.viewer.partner_image().cloned(),
+                self.viewer.partner_animation_frame(),
+            )
+        } else {
+            (self.viewer.image().cloned(), self.viewer.animation_frame())
+        };
+        let image = image?;
+        // 애니메이션이면 지금 프레임의 픽셀. 아직 안 풀렸으면 올라간 앞 프레임을 그대로 두고 곧 다시 본다.
+        let frame_key = frame.as_ref().and_then(|(i, px)| px.as_ref().map(|_| *i));
+        if matches!(frame, Some((_, None))) {
+            ctx.request_repaint_after(Duration::from_millis(8));
+        }
+        let (id, in_place) = if second {
+            self.texture_id_second(&image, frame_key)?
+        } else {
+            self.texture_id(&image, frame_key)?
+        };
+        let source = match frame {
+            Some((_, Some(pixels))) => Source::Frame { pixels, in_place },
+            Some((_, None)) => Source::Keep,
+            None => Source::Still,
+        };
+        let image_rect = egui::Rect::from_min_size(
+            rect.min + egui::vec2(p.rect.min.x, p.rect.min.y),
+            egui::vec2(p.rect.size.x, p.rect.size.y),
+        );
+        self.paint_checker(painter, image_rect);
+        // 둘째 자리의 그리기 기록은 따로 둔다(벤치가 읽는 첫째 자리 기록을 덮지 않는다).
+        let (first_paint, paints) = if second {
+            (Arc::new(OnceLock::new()), PaintLog::default())
+        } else {
+            (Arc::clone(&self.first_paint), Arc::clone(&self.paints))
+        };
+        painter.add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            ImageCallback {
+                second,
+                id,
+                source,
+                image,
+                rect: p.rect,
+                canvas: rect.size(),
+                orientation: p.orientation,
+                first_paint,
+                paints,
+                failure: Arc::clone(&self.upload_failure),
+                ctx: ctx.clone(),
+            },
+        ));
+        Some(image_rect)
     }
 
     /// 이미지가 없을 때: 여는 중 표시, 오류면 빈 화면(배너가 말한다), 처음이면 안내와 열기 버튼.

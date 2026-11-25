@@ -457,7 +457,7 @@ impl Archive {
         let data = self
             .solid
             .fetch(&self.backend, &self.origin, pos, size, prefix, ctx)?;
-        Ok(solid::cut(&data, prefix))
+        Ok(solid::cut(data, prefix))
     }
 
     /// 이 압축 안의 중첩 압축 항목을 바깥 압축으로 풀어 한 단계 더 연다. 이미 중첩 안이면 `NestedTooDeep`.

@@ -5,6 +5,7 @@ use super::*;
 use crate::collection::Collection;
 use crate::error::ErrorKind;
 
+mod concurrency;
 mod hostile;
 mod opened;
 

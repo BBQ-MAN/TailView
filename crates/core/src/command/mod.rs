@@ -108,6 +108,12 @@ pub enum Command {
     ToggleDark,
     CycleBackground,
     ToggleChecker,
+    /// 두 쪽 보기(M4b, 모두 원격 불가): 켜고 끄기, 오른쪽→왼쪽, 표지 따로, 한 장씩 밀기(짝 어긋남 보정).
+    ToggleSpread,
+    ToggleSpreadRtl,
+    ToggleCoverAlone,
+    SpreadShiftForward,
+    SpreadShiftBack,
 }
 
 impl Command {
@@ -192,6 +198,11 @@ impl Command {
             Self::ToggleDark => "ui.dark_mode",
             Self::CycleBackground => "ui.background",
             Self::ToggleChecker => "ui.checker",
+            Self::ToggleSpread => "view.spread",
+            Self::ToggleSpreadRtl => "view.spread_rtl",
+            Self::ToggleCoverAlone => "view.spread_cover",
+            Self::SpreadShiftForward => "view.spread_shift",
+            Self::SpreadShiftBack => "view.spread_shift_back",
         })
     }
 }
@@ -329,6 +340,12 @@ fn in_archive(v: &Viewer) -> bool {
 fn has_animation(v: &Viewer) -> bool {
     v.has_animation()
 }
+fn can_shift_forward(v: &Viewer) -> bool {
+    v.can_shift_spread(true)
+}
+fn can_shift_back(v: &Viewer) -> bool {
+    v.can_shift_spread(false)
+}
 fn help_is_open(v: &Viewer) -> bool {
     v.help_open()
 }
@@ -361,7 +378,14 @@ const fn plain(key: Key) -> KeyChord {
     }
 }
 
-const SINGLE: &[ViewMode] = &[ViewMode::Single];
+/// 모든 명령은 한 장 보기와 두 쪽 보기에서 같은 키를 쓴다(`ViewMode::keys_mode`).
+const ALL_MODES: &[ViewMode] = &[
+    ViewMode::Single,
+    ViewMode::Spread {
+        rtl: false,
+        cover_alone: false,
+    },
+];
 
 macro_rules! row {
     ($id:literal, $label:ident, $keys:expr, $enabled:ident, $remote:expr, $build:expr) => {
@@ -369,7 +393,7 @@ macro_rules! row {
             id: CommandId($id),
             label: MsgKey::$label,
             keys: $keys,
-            modes: SINGLE,
+            modes: ALL_MODES,
             enabled: $enabled,
             remote_allowed: $remote,
             build: || $build,
@@ -985,6 +1009,46 @@ pub static COMMANDS: &[CommandDef] = &[
         Command::NewWindow
     ),
     row!(
+        "view.spread",
+        CmdSpread,
+        &[chord('t', false, false)],
+        always,
+        false,
+        Command::ToggleSpread
+    ),
+    row!(
+        "view.spread_rtl",
+        CmdSpreadRtl,
+        &[chord('y', false, false)],
+        always,
+        false,
+        Command::ToggleSpreadRtl
+    ),
+    row!(
+        "view.spread_cover",
+        CmdSpreadCover,
+        &[chord('u', false, false)],
+        always,
+        false,
+        Command::ToggleCoverAlone
+    ),
+    row!(
+        "view.spread_shift",
+        CmdSpreadShift,
+        &[chord('j', false, false)],
+        can_shift_forward,
+        false,
+        Command::SpreadShiftForward
+    ),
+    row!(
+        "view.spread_shift_back",
+        CmdSpreadShiftBack,
+        &[chord('j', false, true)],
+        can_shift_back,
+        false,
+        Command::SpreadShiftBack
+    ),
+    row!(
         "anim.next",
         CmdAnimNext,
         &[chord('.', false, false)],
@@ -1065,7 +1129,10 @@ impl Keymap {
         let mut map = HashMap::new();
         for (mode, chord, id) in entries {
             let def = find_command(id).ok_or(KeymapError::UnknownCommand)?;
-            if map.insert((mode, chord), vec![def.id]).is_some() {
+            if map
+                .insert((mode.keys_mode(), chord), vec![def.id])
+                .is_some()
+            {
                 return Err(KeymapError::Conflict);
             }
         }
@@ -1087,7 +1154,7 @@ impl Keymap {
 
     /// 키에 걸린 첫 명령(여럿이면 표 순서상 앞).
     pub fn lookup(&self, mode: ViewMode, chord: KeyChord) -> Option<CommandId> {
-        self.map.get(&(mode, chord))?.first().copied()
+        self.map.get(&(mode.keys_mode(), chord))?.first().copied()
     }
 
     /// 키에 걸린 명령 중 지금 `enabled`인 첫 것(방향키 충돌 규칙: 패닝이 가능할 때만 패닝, 아니면 이전·다음).
@@ -1098,7 +1165,7 @@ impl Keymap {
         viewer: &Viewer,
     ) -> Option<&'static CommandDef> {
         self.map
-            .get(&(mode, chord))?
+            .get(&(mode.keys_mode(), chord))?
             .iter()
             .filter_map(|id| COMMANDS.iter().find(|d| d.id == *id))
             .find(|d| (d.enabled)(viewer))
@@ -1106,7 +1173,9 @@ impl Keymap {
 
     /// 키에 걸린 모든 명령(도움말용).
     pub fn bound(&self, mode: ViewMode, chord: KeyChord) -> &[CommandId] {
-        self.map.get(&(mode, chord)).map_or(&[], Vec::as_slice)
+        self.map
+            .get(&(mode.keys_mode(), chord))
+            .map_or(&[], Vec::as_slice)
     }
 }
 

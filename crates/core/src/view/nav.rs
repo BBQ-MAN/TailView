@@ -75,10 +75,16 @@ impl Viewer {
     }
     /// 다음 사진이 있는가.
     pub fn has_next(&self) -> bool {
+        if self.spread_active() {
+            return self.spread_has_next();
+        }
         self.list.entry_at_offset(1).is_some()
     }
     /// 이전 사진이 있는가.
     pub fn has_prev(&self) -> bool {
+        if self.spread_active() {
+            return self.spread_has_prev();
+        }
         self.list.entry_at_offset(-1).is_some()
     }
     /// 지금 파일을 휴지통으로 보낼 수 있는가(휴지통 구현이 있고 일반 파일이며 확인이 떠 있지 않다).
@@ -107,7 +113,7 @@ impl Viewer {
 
     fn list_status_line(&self, lang: Lang) -> Option<String> {
         let name = self.display_name()?;
-        let Some((pos, total)) = self.list.position() else {
+        let Some(position) = self.position_text() else {
             return Some(name);
         };
         let sort = self.list.sort();
@@ -126,7 +132,7 @@ impl Viewer {
             MsgKey::StatusLine,
             &[
                 ("name", &name),
-                ("position", &format!("{pos} / {total}")),
+                ("position", &position),
                 ("sort", text(lang, key)),
                 ("order", text(lang, order)),
             ],
@@ -162,15 +168,23 @@ impl Viewer {
         self.fullscreen.time_until_hide(now)
     }
 
+    /// 미리 디코드할 이웃 창: (현재 기준 위치, 우선순위). 두 쪽 보기는 쌍 단위 창이고, `refresh_focus`가 같은 창을 쓴다.
+    fn prefetch_window(&self) -> Vec<(isize, Priority)> {
+        if self.spread_active() && self.list.current().is_some() {
+            return self.spread_window();
+        }
+        // 압축 안 이웃은 풀어야 하는 비용이 있어 현재 ±2개·선언 크기 합계 256 MiB까지만 미리 푼다(threat-model M4).
+        let in_archive = matches!(self.source, Some(SourceId::ArchiveEntry { .. }));
+        let extra: &[(isize, Priority)] = if in_archive { &ARCHIVE_EXTRA } else { &[] };
+        WINDOW.iter().chain(extra).copied().collect()
+    }
+
     /// 디코드 서비스에 알릴 요구: 현재 → 다음 → 이전 → 그다음(`Level::Screen`). 이미 보여 주는 것과 캐시에 있는
     /// 것은 빼서 서비스가 끝난 것으로 기억하지 않게 한다(캐시가 내보낸 뒤 다시 요구할 수 있다).
     pub fn demand(&self, screen_max_side: u32) -> Demand {
         let mut items = Vec::new();
-        // 압축 안 이웃은 풀어야 하는 비용이 있어 현재 ±2개·선언 크기 합계 256 MiB까지만 미리 푼다(threat-model M4).
-        let in_archive = matches!(self.source, Some(SourceId::ArchiveEntry { .. }));
-        let extra: &[(isize, Priority)] = if in_archive { &ARCHIVE_EXTRA } else { &[] };
         let mut archive_bytes = 0u64;
-        for (delta, priority) in WINDOW.iter().chain(extra).copied() {
+        for (delta, priority) in self.prefetch_window() {
             let source = if delta == 0 {
                 // 아무것도 없을 때, 또는 원본을 보다 배율을 낮춰 축소본을 놓은 뒤 다시 필요할 때.
                 self.source.clone().filter(|_| {
@@ -187,7 +201,9 @@ impl Viewer {
                             return true;
                         }
                         let total = archive_bytes.saturating_add(e.stamp.len);
-                        let fits = total <= crate::archive::PREFETCH_MAX_BYTES;
+                        // 보이는 짝(두 쪽 보기)은 상한과 상관없이 요구한다(현재 쪽처럼).
+                        let fits = priority == Priority::Visible
+                            || total <= crate::archive::PREFETCH_MAX_BYTES;
                         if fits {
                             archive_bytes = total;
                         }
@@ -256,7 +272,12 @@ impl Viewer {
 
     /// 위치가 바뀌었다: 캐시 항목의 거리를 다시 매기고, 창 밖이 된 거절 기록은 버린다.
     fn refresh_focus(&mut self) {
-        let near: Vec<(SourceId, u32)> = FOCUS
+        // 요구하는 창은 거리를 매기는 범위 안에 있어야 한다(밖이면 방금 미리 푼 쪽이 가장 먼저 쫓겨난다).
+        let offsets: Vec<isize> = FOCUS
+            .chain(self.prefetch_window().into_iter().map(|(d, _)| d))
+            .collect();
+        let near: Vec<(SourceId, u32)> = offsets
+            .into_iter()
             .filter_map(|d| {
                 self.list
                     .entry_at_offset(d)
@@ -286,6 +307,9 @@ impl Viewer {
         image: Arc<DecodedImage>,
     ) {
         let is_current = self.source.as_ref() == Some(source);
+        if level == Level::Screen || is_current {
+            self.record_dim(source, &image);
+        }
         // 원본 요청이 상한 때문에 축소본으로 내려왔다: 원본은 못 연다(캐시에도 넣지 않는다).
         if level == Level::Full && image.level != Level::Full {
             if is_current {
@@ -323,10 +347,17 @@ impl Viewer {
                 }
             }
         }
+        if self.spread_active() && level == Level::Screen {
+            self.partner_arrived(source, &image);
+        }
         if is_current {
             self.take_current(level, image, cached);
             self.error = None;
             self.loading = false;
+        }
+        // 도착한 크기가 지금 쌍을 바꿀 수 있다(짝이 펼침면으로 밝혀지면 리드만 보인다).
+        if self.spread_active() {
+            self.sync_partner();
         }
     }
 
@@ -345,7 +376,9 @@ impl Viewer {
             .collect();
         let capped = self.list.replace(entries, keep);
         self.notice = (scan.truncated() || capped).then_some(Notice::ListTruncated);
+        self.lone = false; // 이웃이 달라졌을 수 있다
         self.refresh_focus();
+        self.sync_partner();
         vec![Effect::DemandChanged]
     }
 
@@ -382,6 +415,7 @@ impl Viewer {
             });
         }
         self.refresh_focus();
+        self.sync_partner();
         effects
     }
 
@@ -397,6 +431,8 @@ impl Viewer {
         self.rejected.clear();
         self.scan_root = None;
         self.list = FileList::new(self.list.sort());
+        self.dims.clear();
+        self.lone = false;
         self.cache = crate::cache::ImageCache::new(Arc::clone(&self.budget));
         vec![Effect::DemandChanged]
     }
@@ -410,7 +446,7 @@ impl Viewer {
     }
 
     /// 목록의 현재 항목을 보여 준다: 캐시에 있으면 바로, 없으면 "여는 중"으로 두고 디코드를 요구한다.
-    fn show_current(&mut self) -> Vec<Effect> {
+    pub(super) fn show_current(&mut self) -> Vec<Effect> {
         let Some(entry) = self.list.current().cloned() else {
             return Vec::new();
         };
@@ -419,6 +455,7 @@ impl Viewer {
         self.error = None;
         self.notice = None;
         self.current_stamp = Some(entry.stamp.clone());
+        self.lone = std::mem::take(&mut self.next_lone);
         self.forget_images();
         match self.cache.get(&Self::key_of(&entry)) {
             Some(image) => {
@@ -436,12 +473,15 @@ impl Viewer {
             }
         }
         self.refresh_focus();
+        self.sync_partner();
         vec![Effect::DemandChanged]
     }
 
     fn resort(&mut self, sort: Sort) -> Vec<Effect> {
         self.list.set_sort(sort);
+        self.lone = false; // 이웃이 달라진다
         self.refresh_focus();
+        self.sync_partner();
         if self.list.is_empty() {
             Vec::new()
         } else {
@@ -521,6 +561,7 @@ impl Viewer {
         }
         // `entries_from_paths`가 상한에서 멈췄을 수도 있어 상한만큼 온 것도 잘림으로 본다.
         let capped = self.list.replace(entries, None) || self.list.len() >= self.list.limit();
+        self.dims.clear();
         self.list.first();
         self.open_generation += 1;
         self.rejected.clear();

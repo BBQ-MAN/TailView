@@ -22,6 +22,8 @@ struct StoreKey {
 }
 
 type Slot = (StoreKey, Arc<Archive>);
+/// 키 하나를 여는 동안 쥐는 자물쇠.
+type Gate = Arc<Mutex<()>>;
 
 fn store() -> &'static Mutex<Vec<Slot>> {
     static STORE: OnceLock<Mutex<Vec<Slot>>> = OnceLock::new();
@@ -56,6 +58,41 @@ fn insert(key: StoreKey, a: &Arc<Archive>) {
     }
 }
 
+/// 키마다 하나인 "여는 중" 자물쇠. 같은 압축을 동시에 두 번 열지 않게 키별로만 기다린다(전체 잠금은 열기 동안 쥐지 않는다).
+/// 아무도 쥐거나 기다리지 않는 자물쇠는 다음 호출에서 치운다.
+fn gate_for(key: &StoreKey) -> Gate {
+    static GATES: OnceLock<Mutex<Vec<(StoreKey, Gate)>>> = OnceLock::new();
+    let mut g = GATES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    g.retain(|(k, gate)| k == key || Arc::strong_count(gate) > 1);
+    if let Some((_, gate)) = g.iter().find(|(k, _)| k == key) {
+        return Arc::clone(gate);
+    }
+    let gate: Gate = Arc::default();
+    g.push((key.clone(), Arc::clone(&gate)));
+    gate
+}
+
+/// 기억해 둔 것이 있으면 그것을, 없으면 `open`으로 한 번만 열어 기억한다(같은 키의 동시 호출은 먼저 연 쪽을 기다린다).
+fn open_once(
+    key: &StoreKey,
+    open: impl FnOnce() -> Result<Arc<Archive>, ViewerError>,
+) -> Result<Arc<Archive>, ViewerError> {
+    if let Some(a) = lookup(key) {
+        return Ok(a);
+    }
+    let gate = gate_for(key);
+    let _opening = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(a) = lookup(key) {
+        return Ok(a);
+    }
+    let a = open()?;
+    insert(key.clone(), &a);
+    Ok(a)
+}
+
 /// 지문을 읽는다(파일을 한 번 열어 종류·크기를 확인).
 fn stamp_of(path: &Path) -> Result<FileStamp, ViewerError> {
     if is_rejected_path(path) {
@@ -81,18 +118,16 @@ pub(super) fn open_file(
         stamp: stamp.clone(),
         nested: None,
     };
-    if let Some(a) = lookup(&key) {
-        return Ok((a, stamp));
-    }
-    let a = Archive::open(
-        Origin::File {
-            path: path.to_path_buf(),
-            stamp: stamp.clone(),
-        },
-        0,
-        ctx,
-    )?;
-    insert(key, &a);
+    let a = open_once(&key, || {
+        Archive::open(
+            Origin::File {
+                path: path.to_path_buf(),
+                stamp: stamp.clone(),
+            },
+            0,
+            ctx,
+        )
+    })?;
     Ok((a, stamp))
 }
 
@@ -110,12 +145,7 @@ pub(super) fn open_nested_cached(
         stamp: stamp.clone(),
         nested: Some((index, raw_name.to_vec())),
     };
-    if let Some(a) = lookup(&key) {
-        return Ok(a);
-    }
-    let a = outer.open_nested(index, ctx)?;
-    insert(key, &a);
-    Ok(a)
+    open_once(&key, || outer.open_nested(index, ctx))
 }
 
 fn entry_matches(a: &Archive, index: u32, raw_name: &[u8]) -> bool {

@@ -230,17 +230,18 @@ pub(super) fn read_declared(
     let mut chunk = vec![0u8; CHUNK];
     loop {
         let have = buf.len() as u64;
-        let room = want - have;
+        let room = want.saturating_sub(have);
         if room == 0 {
             break;
         }
         let take = usize::try_from(room).map_or(CHUNK, |r| r.min(CHUNK));
         let part = chunk.get_mut(..take).unwrap_or(&mut []);
-        let n = r.read(part).map_err(from_io)?;
+        // 깨진 `Read`가 버퍼보다 많이 읽었다고 해도 버퍼 길이로 자른다(안 그러면 아무것도 안 붙이고 되풀이한다).
+        let n = r.read(part).map_err(from_io)?.min(part.len());
         if n == 0 {
             break;
         }
-        if buf.capacity() - buf.len() < n {
+        if buf.capacity().saturating_sub(buf.len()) < n {
             let grow =
                 usize::try_from(room).map_or(buf.len().max(CHUNK), |r| r.min(buf.len().max(CHUNK)));
             buf.try_reserve_exact(grow.max(n)).map_err(oom)?;

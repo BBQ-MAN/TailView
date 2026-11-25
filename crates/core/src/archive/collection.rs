@@ -21,6 +21,8 @@ pub struct ArchiveCollection {
     entries: Vec<Entry>,
     skipped_unsafe: usize,
     too_deep: usize,
+    /// 열지 못해 건너뛴 안쪽 압축 수(손상·암호·256개 초과).
+    nested_failed: usize,
 }
 
 impl Collection for ArchiveCollection {
@@ -50,6 +52,18 @@ impl ArchiveCollection {
         self.too_deep
     }
 
+    /// 열지 못해 건너뛴 안쪽 압축 수(손상·암호·256개 초과).
+    pub fn nested_failed(&self) -> usize {
+        self.nested_failed
+    }
+
+    /// 목록에서 뺀 항목의 합계(위험한 이름 + 너무 깊은 압축 + 열지 못한 안쪽 압축). 열 때 한 번 알린다.
+    pub fn skipped_total(&self) -> usize {
+        self.skipped_unsafe
+            .saturating_add(self.too_deep)
+            .saturating_add(self.nested_failed)
+    }
+
     /// 항목을 꺼낸다.
     pub fn into_entries(self) -> Vec<Entry> {
         self.entries
@@ -73,7 +87,8 @@ impl ArchiveCollection {
         let raws: Vec<&[u8]> = infos.iter().map(|e| e.raw_name.as_slice()).collect();
         let names = decode_names(&raws, enc);
         let mut entries = Vec::new();
-        let (mut too_deep, mut skipped_unsafe, mut nested_seen) = (0, outer.skipped_unsafe(), 0);
+        let (mut too_deep, mut skipped_unsafe, mut nested_seen, mut nested_failed) =
+            (0, outer.skipped_unsafe(), 0, 0);
         for (info, name) in infos.iter().zip(&names) {
             ctx.check()?;
             let display = clean_display(name);
@@ -103,7 +118,10 @@ impl ArchiveCollection {
                     Err(e) if matches!(e.kind, ErrorKind::Cancelled | ErrorKind::Timeout) => {
                         return Err(e);
                     }
-                    Err(_) => continue,
+                    Err(_) => {
+                        nested_failed += 1;
+                        continue;
+                    }
                 };
                 skipped_unsafe += nested.skipped_unsafe();
                 let inner_raws: Vec<&[u8]> = nested
@@ -131,6 +149,9 @@ impl ArchiveCollection {
                         stamp: archive_entry_stamp(&stamp, inner.size),
                     });
                 }
+            } else {
+                // 256개를 넘었거나 암호가 걸린 안쪽 압축: 열지 않고 센다.
+                nested_failed += 1;
             }
             if entries.len() > MAX_ENTRIES {
                 return Err(ViewerError::new(
@@ -152,6 +173,7 @@ impl ArchiveCollection {
             entries,
             skipped_unsafe,
             too_deep,
+            nested_failed,
         })
     }
 }

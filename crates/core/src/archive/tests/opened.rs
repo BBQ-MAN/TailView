@@ -338,13 +338,31 @@ fn at_most_256_nested_archives_are_opened_per_listing() {
     // 정확히 256개: 모두 열린다. 257개: 앞의 256개만 열리고 나머지는 조용히 건너뛴다(안쪽 이미지가 없다).
     let exact = open(&d.write("n256.zip", &outer(MAX_NESTED_ARCHIVES))).unwrap();
     assert_eq!(exact.entries().len(), MAX_NESTED_ARCHIVES);
+    assert_eq!(exact.skipped_total(), 0);
     let over = open(&d.write("n257.zip", &outer(MAX_NESTED_ARCHIVES + 1))).unwrap();
     assert_eq!(over.entries().len(), MAX_NESTED_ARCHIVES);
+    assert_eq!(over.skipped_total(), 1, "257번째 중첩 압축은 건너뛰고 센다");
     assert!(
         over.entries()
             .iter()
             .all(|e| !e.display_name.starts_with("v256.zip/"))
     );
+}
+
+#[test]
+fn everything_left_out_of_the_list_is_counted_for_the_notice() {
+    let d = TempDir::new();
+    let z = mk::zip(&[
+        Z::new("good.png", b"G"),
+        Z::raw(b"../x.png", b"E"),
+        Z::new("broken.zip", b"not an archive at all"),
+    ]);
+    let c = open(&d.write("left-out.zip", &z)).unwrap();
+    assert_eq!(c.skipped_unsafe(), 1);
+    assert_eq!(c.nested_failed(), 1);
+    assert_eq!(c.skipped_total(), 2);
+    let clean = open(&d.write("clean.zip", &mk::zip(&[Z::new("a.png", b"A")]))).unwrap();
+    assert_eq!(clean.skipped_total(), 0);
 }
 
 #[test]
@@ -355,6 +373,7 @@ fn a_second_nesting_level_is_not_opened_and_is_reported() {
     let level1 = mk::zip(&[Z::new("b.zip", &level2), Z::new("one.png", b"1")]);
     let c = open(&d.write("n.zip", &level1)).unwrap();
     assert_eq!(c.nested_too_deep(), 1);
+    assert_eq!(c.skipped_total(), 1, "너무 깊은 압축도 건너뛴 것으로 센다");
     assert_eq!(sorted_names(c.into_entries()), ["b.zip/two.png", "one.png"]);
     // 너무 깊은 압축만 있으면 그 사실이 이유로 나온다.
     let only = mk::zip(&[Z::new("b.zip", &mk::zip(&[Z::new("c.zip", &level3)]))]);

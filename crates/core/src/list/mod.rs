@@ -70,6 +70,16 @@ impl FileList {
         self.current.map(|i| (i + 1, self.entries.len()))
     }
 
+    /// 현재 위치를 `i`로 옮긴다(범위 안일 때만). 옮겼으면 `true`.
+    pub fn set_index(&mut self, i: usize) -> bool {
+        if i < self.entries.len() {
+            self.current = Some(i);
+            true
+        } else {
+            false
+        }
+    }
+
     /// 현재에서 `delta`만큼 떨어진 항목(목록 밖이면 `None`). 움직이지 않는다.
     pub fn entry_at_offset(&self, delta: isize) -> Option<&Entry> {
         let i = self.current?.checked_add_signed(delta)?;

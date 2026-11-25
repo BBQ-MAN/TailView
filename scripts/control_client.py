@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """제어 채널 클라이언트(스크린샷 증거용).
 사용: control_client.py shot <포트> <토큰파일> <이미지> <출력.png>
+      control_client.py book <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <기대 쪽 수>   (두 쪽 보기: 열고 `nav.next`를 N번 누른 뒤 찍는다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -86,7 +87,34 @@ def flow(port, token_file, folder, out_dir):
         json.dump(log, f, ensure_ascii=False, indent=1)
 
 
+def book(port, token_file, path, out, nexts, pages):
+    """두 쪽 보기 증거: 시작 때 설정으로 켠 두 쪽 보기에서 `path`를 열고 `nav.next`를 `nexts`번 누른 뒤 화면을 저장한다.
+    그려질 자리가 `pages`개가 될 때까지 기다린다(두 쪽 보기가 켜지지 않았으면 시간 초과로 실패한다)."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    for _ in range(int(nexts)):
+        ch.settle(None)
+        r = ch.call({"cmd": "nav.next"})
+        if not r.get("ok"):
+            sys.exit(f"nav.next 거부: {r}")
+    deadline = time.time() + 30
+    while True:
+        st = ch.settle(None)
+        if len(st["rects"]) == int(pages):
+            break
+        if time.time() > deadline:
+            sys.exit(f"자리 {pages}개가 안 됨: {st}")
+        time.sleep(0.05)
+    r = ch.shot(out)
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "mode": st["mode"], "spread": st["spread"],
+                      "rects": st["rects"], "position": st["position"], "file": st["file"]}, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 8 and sys.argv[1] == "book":
+        return book(*sys.argv[2:8])
     if len(sys.argv) == 6 and sys.argv[1] == "flow":
         return flow(*sys.argv[2:6])
     if len(sys.argv) != 6 or sys.argv[1] != "shot":

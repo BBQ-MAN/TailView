@@ -12,7 +12,7 @@ use crate::orientation::Orientation;
 use crate::pixels::{DecodedImage, Level};
 use crate::service::Outcome;
 use crate::source::{FileStamp, SourceId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,6 +20,8 @@ mod anim;
 mod detail;
 mod nav;
 mod options;
+pub mod spread;
+mod spread_view;
 
 pub use anim::AnimStatus;
 pub use options::{
@@ -79,12 +81,29 @@ impl Viewport {
     }
 }
 
-/// 보기 방식. M1은 한 장만.
+/// 보기 방식: 한 장, 또는 두 쪽 보기(오른쪽→왼쪽·표지 따로는 옵션 값의 사본이다. 그리는 쪽은 `ViewOptions`가 정한다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ViewMode {
     #[default]
     Single,
+    Spread {
+        rtl: bool,
+        cover_alone: bool,
+    },
+}
+
+impl ViewMode {
+    /// 단축키 표를 찾을 때 쓰는 모드(두 쪽 보기는 옵션 값과 상관없이 한 칸이다).
+    pub const fn keys_mode(self) -> Self {
+        match self {
+            Self::Single => Self::Single,
+            Self::Spread { .. } => Self::Spread {
+                rtl: false,
+                cover_alone: false,
+            },
+        }
+    }
 }
 
 /// 배율 방식. `Fit`은 큰 이미지만 줄이고 작은 이미지는 100%로 둔다.
@@ -187,6 +206,14 @@ pub struct Viewer {
     options: ViewOptions,
     /// "꽉 차게" 배율에서 멈춘 상태: (방향이 확대인가, 그 뒤 모은 배율 곱).
     fit_hold: Option<(bool, f32)>,
+    /// 두 쪽 보기의 짝 쪽(`spread_view.rs`).
+    partner: Option<spread_view::Partner>,
+    /// 지금까지 본 쪽들의 방향 적용 크기(쪽 배치가 이웃이 펼침면인지 아는 근거).
+    dims: HashMap<SourceId, (f32, f32)>,
+    /// 지금 리드가 "혼자 보이기"로 와 있다(앞 쌍으로 거슬러 와 겹침을 피한 경우). 다른 이동이 풀어 준다.
+    lone: bool,
+    /// 다음 `show_current`가 `lone`으로 삼을 값(`go_spread`만 켠다).
+    next_lone: bool,
 }
 
 impl Default for Viewer {
@@ -234,6 +261,10 @@ impl Viewer {
             help_open: false,
             options: ViewOptions::default(),
             fit_hold: None,
+            partner: None,
+            dims: HashMap::new(),
+            lone: false,
+            next_lone: false,
         }
     }
 
@@ -264,7 +295,7 @@ impl Viewer {
     }
     /// 디코드 결과를 기다리는 중인가.
     pub fn is_loading(&self) -> bool {
-        self.loading
+        self.loading || self.partner_pending()
     }
 
     /// 매 프레임 창 크기·배율을 넘긴다.
@@ -288,6 +319,8 @@ impl Viewer {
             self.forget_images();
             self.error = Some(error);
             self.loading = false;
+        } else if self.partner_failed(source) {
+            // 짝 쪽의 실패는 배너로 올리지 않고 리드만 보인다(이웃의 실패와 같다).
         }
         self.rejected.insert(source.clone());
     }
@@ -361,13 +394,9 @@ impl Viewer {
         )
     }
 
-    /// 지금 배율(점/픽셀)과 화면에 보이는 크기. 이미지가 없으면 `None`.
+    /// 지금 배율(점/픽셀)과 화면에 보이는 크기(두 쪽이면 묶음 전체). 이미지가 없으면 `None`.
     fn geometry(&self) -> Option<(f32, Vec2)> {
-        let image = self.image.as_ref()?;
-        let d = self.display_pixels(image);
-        if d.x <= 0.0 || d.y <= 0.0 {
-            return None;
-        }
+        let d = self.bundle()?.size;
         let s = self.scale_for(d, self.viewport());
         Some((s, Vec2::new(d.x * s, d.y * s)))
     }
@@ -378,25 +407,40 @@ impl Viewer {
             .map_or(100.0, |(s, _)| s * self.viewport().pixels_per_point * 100.0)
     }
 
-    /// 보이는 `Placement`(Single이면 0개 또는 1개).
+    /// 보이는 `Placement`: 한 장이면 0개 또는 1개, 두 쪽 보기면 왼쪽부터 0~2개. 짝을 기다리는 동안은 0개다
+    /// (한쪽만 그렸다가 짝이 오면 자리가 튀지 않게).
     pub fn layout(&self) -> Vec<Placement> {
-        let (Some(source), Some(image), Some((_, shown))) =
-            (&self.source, &self.image, self.geometry())
-        else {
+        if self.partner_pending() {
+            return Vec::new();
+        }
+        let Some(bundle) = self.bundle() else {
+            return Vec::new();
+        };
+        let Some((s, shown)) = self.geometry() else {
             return Vec::new();
         };
         let vp = self.viewport();
         let o = Self::clamp_offset(self.state.offset, shown, vp);
-        let center = Vec2::new(vp.size.x / 2.0 + o.x, vp.size.y / 2.0 + o.y);
-        vec![Placement {
-            source: source.clone(),
-            rect: Rect {
-                min: Vec2::new(center.x - shown.x / 2.0, center.y - shown.y / 2.0),
-                size: shown,
-            },
-            level: image.level,
-            orientation: self.total_orientation(image),
-        }]
+        let top = vp.size.y / 2.0 + o.y - shown.y / 2.0;
+        let mut x = vp.size.x / 2.0 + o.x - shown.x / 2.0;
+        bundle
+            .pages
+            .iter()
+            .map(|page| {
+                let width = page.width * s;
+                let placement = Placement {
+                    source: page.source.clone(),
+                    rect: Rect {
+                        min: Vec2::new(x, top),
+                        size: Vec2::new(width, shown.y),
+                    },
+                    level: page.image.level,
+                    orientation: self.total_orientation(page.image),
+                };
+                x += width;
+                placement
+            })
+            .collect()
     }
 
     fn set_mode(&mut self, zoom: ZoomMode) {
@@ -496,7 +540,10 @@ impl Viewer {
             | Command::ToggleTitleInfo
             | Command::WheelFaster
             | Command::WheelSlower
-            | Command::ToggleBorderless) => return self.execute_option(c),
+            | Command::ToggleBorderless
+            | Command::ToggleSpread
+            | Command::ToggleSpreadRtl
+            | Command::ToggleCoverAlone) => return self.execute_option(c),
             Command::DismissError => {
                 // 알림과 오류만 닫는다. 이미지 없이 오류만 있던 화면은 처음 화면(안내)으로 돌아간다.
                 self.notice = None;
@@ -508,6 +555,14 @@ impl Viewer {
                     return vec![Effect::DemandChanged];
                 }
             }
+            Command::Next if self.spread_active() => return self.spread_next(),
+            Command::Prev if self.spread_active() => return self.spread_prev(),
+            Command::First if self.spread_active() => return self.spread_jump(0),
+            Command::Last if self.spread_active() => return self.spread_jump(usize::MAX),
+            Command::NextTen if self.spread_active() => return self.spread_ten(true),
+            Command::PrevTen if self.spread_active() => return self.spread_ten(false),
+            Command::SpreadShiftForward => return self.spread_shift(true),
+            Command::SpreadShiftBack => return self.spread_shift(false),
             Command::Next => return self.go(|l| l.step(1)),
             Command::Prev => return self.go(|l| l.step(-1)),
             Command::First => return self.go(FileList::first),
@@ -590,5 +645,9 @@ mod flip_tests;
 mod nav_tests;
 #[cfg(test)]
 mod options_tests;
+#[cfg(test)]
+mod spread_anim_tests;
+#[cfg(test)]
+mod spread_view_tests;
 #[cfg(test)]
 mod tests;

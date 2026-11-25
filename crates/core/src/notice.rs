@@ -21,6 +21,8 @@ pub enum Notice {
     SettingsSaveFailed,
     /// 압축 이름 문자 부호를 바꿨다(지금 부호를 보여 준다).
     NameEncoding(NameEncoding),
+    /// 압축을 열 때 위험한 이름·너무 깊거나 깨진 안쪽 압축 때문에 `n`개 항목을 목록에서 뺐다.
+    ArchiveSkipped(usize),
 }
 
 impl Notice {
@@ -46,6 +48,9 @@ impl Notice {
             ),
             Self::SettingsSaveFailed => text(lang, MsgKey::SettingsSaveFailed).to_owned(),
             Self::NameEncoding(e) => tr(lang, MsgKey::NameEncodingChanged, &[("name", e.label())]),
+            Self::ArchiveSkipped(n) => {
+                tr(lang, MsgKey::ArchiveSkipped, &[("count", &n.to_string())])
+            }
         }
     }
 }
@@ -64,6 +69,7 @@ mod tests {
             Notice::ScanFailed(ErrorKind::PermissionDenied),
             Notice::SettingsSaveFailed,
             Notice::NameEncoding(NameEncoding::Cp949),
+            Notice::ArchiveSkipped(3),
         ] {
             for lang in [Lang::Ko, Lang::En] {
                 let m = n.message(lang);
@@ -80,6 +86,14 @@ mod tests {
         assert_eq!(
             Notice::NameEncoding(NameEncoding::Cp949).message(Lang::Ko),
             "압축 이름 문자 부호: CP949"
+        );
+        assert_eq!(
+            Notice::ArchiveSkipped(3).message(Lang::Ko),
+            "압축에서 3개 항목을 건너뜀"
+        );
+        assert_eq!(
+            Notice::ArchiveSkipped(1).message(Lang::En),
+            "Skipped 1 item(s) in the archive"
         );
         assert_eq!(
             Notice::LaunchFailed(ErrorKind::Io).message(Lang::Ko),

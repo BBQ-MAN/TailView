@@ -1,6 +1,7 @@
 //! 벤치 입력 생성·코어 디코드 시간 측정(커밋하지 않는 파일은 `target/bench-fixtures/`).
 //!   cargo run --release -p tailview-core --example bench_fixtures -- gen
 //!   cargo run --release -p tailview-core --example bench_fixtures -- flip   (넘김 벤치용 폴더 둘)
+//!   cargo run --release -p tailview-core --example bench_fixtures -- spread (두 쪽 보기 벤치용 세로로 긴 24 MP 12쪽)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- decode <파일> [반복 수]
 
 use image::codecs::jpeg::JpegEncoder;
@@ -75,6 +76,25 @@ fn gen_flip(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// 두 쪽 보기 벤치 입력: 세로로 긴(4000×6000 = 24 MP) JPEG 12쪽. 서로 다른 4장 + 하드 링크(경로가 다르니 목록·캐시에서는 다른 쪽이다).
+/// 가로로 긴 쪽은 혼자 보이므로 세로로 만든다.
+fn gen_spread(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = root.join("spread-24mp");
+    std::fs::create_dir_all(&dir)?;
+    for i in 0..12u32 {
+        let p = dir.join(format!("p{i:02}.jpg"));
+        if p.exists() {
+            continue;
+        }
+        if i < 4 {
+            make_jpeg_seeded(&p, 4000, 6000, u64::from(i) + 1)?;
+        } else {
+            std::fs::hard_link(dir.join(format!("p{:02}.jpg", i % 4)), &p)?;
+        }
+    }
+    Ok(())
+}
+
 /// 애니메이션 GIF(재생 중 프레임 시간 표본용): 800×600, 60프레임, 프레임마다 40 ms(25 fps), 무한 반복.
 /// 프레임마다 다른 그라디언트 + 움직이는 띠라 인코더가 프레임을 합치지 못한다.
 fn make_anim_gif(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -116,6 +136,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let dir = Path::new("target/bench-fixtures");
             gen_flip(dir)?;
             println!("생성: {}/flip-small, flip-24mp", dir.display());
+        }
+        Some("spread") => {
+            let dir = Path::new("target/bench-fixtures");
+            gen_spread(dir)?;
+            println!("생성: {}/spread-24mp", dir.display());
         }
         Some("anim") => {
             let dir = Path::new("target/bench-fixtures");
