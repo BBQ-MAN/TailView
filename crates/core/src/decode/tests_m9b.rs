@@ -630,3 +630,197 @@ fn psd_read_image_speed() {
 fn mode_channels(mode: u16) -> u16 {
     if mode == 4 { 4 } else { 3 }
 }
+
+// ---- 투명도: Photoshop 흰 매트, 별색·저장 채널(평가 M1, D-170) ---------------------------------------
+
+/// 알파 식별자 리소스(1053): 알파 채널마다 4바이트 ID. Photoshop의 투명도 채널은 ID 0이다.
+fn alpha_ids(ids: &[u32]) -> Vec<u8> {
+    ids.iter().flat_map(|i| i.to_be_bytes()).collect()
+}
+
+/// 버전 정보 리소스(1057): 버전 1, 실제 병합 자료 있음, 만든 프로그램 이름(UTF-16BE, 길이는 글자 수), 읽는 프로그램 이름, 파일 버전.
+fn version_info(writer: &str) -> Vec<u8> {
+    let name = |s: &str| {
+        let mut v = u32::try_from(s.encode_utf16().count())
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        v.extend(s.encode_utf16().flat_map(u16::to_be_bytes));
+        v
+    };
+    let mut d = vec![0, 0, 0, 1, 1];
+    d.extend(name(writer));
+    d.extend(name(writer));
+    d.extend([0, 0, 0, 1]);
+    d
+}
+
+/// 표시 정보 리소스(1077): 버전 1 + 채널마다 13바이트(색 공간 2, 색 8, 불투명도 2, 종류 1: 0 선택·1 보호·2 별색).
+fn display_info(kinds: &[u8]) -> Vec<u8> {
+    let mut d = vec![0, 0, 0, 1];
+    for k in kinds {
+        d.extend([0u8; 12]);
+        d.push(*k);
+    }
+    d
+}
+
+fn rgba_spec(depth: u16, planar: Vec<u8>, count: i16) -> PsdSpec {
+    let mut s = PsdSpec::new(3, depth, 4, 4, 1, planar);
+    s.layer_count = Some(count);
+    s
+}
+
+/// 8비트 RGBA 한 줄 4화소(채널 우선): 알파 204·0·255·128, 색은 흰색에 합성된 값(Photoshop이 저장하는 모양).
+fn matted_8bit() -> Vec<u8> {
+    let (a, r, g, b) = (
+        [204u8, 0, 255, 128],
+        [255u8, 255, 10, 177],
+        [51u8, 255, 20, 227],
+        [51u8, 255, 30, 127],
+    );
+    [r, g, b, a].concat()
+}
+
+fn photoshop_res(spec: &mut PsdSpec) {
+    spec.resources = vec![
+        (1053, alpha_ids(&[0])),
+        (1057, version_info("Adobe Photoshop 25.0")),
+    ];
+}
+
+#[test]
+fn psd_photoshop_transparency_is_unmatted_from_white() {
+    let mut s = rgba_spec(8, matted_8bit(), -1);
+    photoshop_res(&mut s);
+    let img = dec(&psd_bytes(&s));
+    // 80% 빨강(255, 0, 0)을 흰색에 합성하면 (255, 51, 51): 되돌리면 (255, 0, 0).
+    assert_eq!(px(&img, 0, 0), [255, 0, 0, 204]);
+    // 완전 투명 화소는 색 0.
+    assert_eq!(px(&img, 1, 0), [0, 0, 0, 0]);
+    // 불투명 화소는 그대로.
+    assert_eq!(px(&img, 2, 0), [10, 20, 30, 255]);
+    // 알파 128: 원래 색 (100, 200, 0)에 ±1.
+    let p = px(&img, 3, 0);
+    assert!(near(p, [100, 200, 0, 128], 1), "{p:?}");
+}
+
+#[test]
+fn psd_without_the_photoshop_marks_keeps_the_stored_colors() {
+    let want = [255, 51, 51, 204];
+    // GIMP·psd-tools식: 투명도 선언(1053·1057)이 없다.
+    let s = rgba_spec(8, matted_8bit(), -1);
+    assert_eq!(px(&dec(&psd_bytes(&s)), 0, 0), want);
+    // 1053의 ID 0만 있고 만든 프로그램이 Photoshop이 아니다.
+    let mut s = rgba_spec(8, matted_8bit(), -1);
+    s.resources = vec![
+        (1053, alpha_ids(&[0])),
+        (1057, version_info("psd-tools 1.10.0")),
+    ];
+    assert_eq!(px(&dec(&psd_bytes(&s)), 0, 0), want);
+    // Photoshop이 만들었지만 투명도 ID(0)가 없다(첫 알파가 저장한 채널): 알파로도 쓰지 않는다.
+    let mut s = rgba_spec(8, matted_8bit(), -1);
+    s.resources = vec![
+        (1053, alpha_ids(&[7])),
+        (1057, version_info("Adobe Photoshop 25.0")),
+    ];
+    assert_eq!(px(&dec(&psd_bytes(&s)), 0, 0)[3], 255);
+}
+
+#[test]
+fn psd_photoshop_transparency_is_unmatted_for_16_bit_and_float() {
+    // 16비트: 알파 32768, 빨강(65535, 0, 0)을 흰색에 합성한 값은 (65535, 32767, 32767).
+    let be = |v: &[u16]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let planar = be(&[
+        65535, 65535, 0, 0, // R
+        32767, 65535, 0, 0, // G
+        32767, 65535, 0, 0, // B
+        32768, 0, 65535, 0, // A
+    ]);
+    let mut s = rgba_spec(16, planar, -1);
+    photoshop_res(&mut s);
+    let img = dec(&psd_bytes(&s));
+    let p = px(&img, 0, 0);
+    assert!(near(p, [255, 0, 0, 128], 1), "{p:?}");
+    assert_eq!(px(&img, 1, 0), [0, 0, 0, 0]);
+    assert_eq!(px(&img, 2, 0), [0, 0, 0, 255]);
+    // 32비트(선형 부동소수): 검정을 알파 0.5로 합성하면 0.5이고, 완전 투명은 흰색 1.0이다.
+    let bef = |v: &[f32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let planar = bef(&[
+        0.5, 1.0, 0.0, 0.25, // R
+        0.5, 1.0, 0.0, 0.25, // G
+        0.5, 1.0, 0.0, 0.25, // B
+        0.5, 0.0, 1.0, 0.0, // A
+    ]);
+    let mut s = rgba_spec(32, planar, -1);
+    photoshop_res(&mut s);
+    let img = dec(&psd_bytes(&s));
+    assert_eq!(px(&img, 0, 0), [0, 0, 0, crate::tonemap::alpha8(0.5)]);
+    assert_eq!(px(&img, 1, 0), [0, 0, 0, 0]);
+    assert_eq!(px(&img, 2, 0), [0, 0, 0, 255]);
+    // 알파 0, 색 0.25: 색을 알 수 없으므로 0(NaN·음수도 0).
+    assert_eq!(px(&img, 3, 0), [0, 0, 0, 0]);
+}
+
+#[test]
+fn psd_spot_and_saved_channels_are_not_alpha() {
+    let cmyk5 = |layers: Option<i16>, res: Vec<(u16, Vec<u8>)>| {
+        let mut s = PsdSpec::new(
+            4,
+            8,
+            5,
+            2,
+            1,
+            vec![255, 255, 255, 255, 255, 255, 255, 255, 40, 200],
+        );
+        s.layer_count = layers;
+        s.resources = res;
+        px(&dec(&psd_bytes(&s)), 1, 0)
+    };
+    // 별색 채널(표시 정보 종류 2) + 레이어 0: 불투명(흰색).
+    assert_eq!(
+        cmyk5(None, vec![(1077, display_info(&[2]))]),
+        [255, 255, 255, 255]
+    );
+    // 저장한 선택 채널(알파 식별자 ≠ 0) + 레이어 0: 불투명.
+    assert_eq!(
+        cmyk5(None, vec![(1053, alpha_ids(&[3]))]),
+        [255, 255, 255, 255]
+    );
+    // 별색과 저장 채널이 같이 있어도(식별자에 0이 없다) 불투명.
+    assert_eq!(
+        cmyk5(
+            None,
+            vec![(1053, alpha_ids(&[3, 2])), (1077, display_info(&[2, 1]))]
+        ),
+        [255, 255, 255, 255]
+    );
+    // 식별 정보가 없는 평면 파일(다른 프로그램)은 지금까지처럼 첫 여분 채널을 알파로 쓴다.
+    assert_eq!(cmyk5(None, vec![])[3], 200);
+    // 투명도(ID 0)는 알파다.
+    assert_eq!(cmyk5(None, vec![(1053, alpha_ids(&[0]))])[3], 200);
+    // 보호(종류 1)인 첫 채널은 별색이 아니므로 예전처럼 알파.
+    assert_eq!(cmyk5(None, vec![(1077, display_info(&[1]))])[3], 200);
+    // 레이어 수가 음수(명세: 첫 알파 = 병합 투명도)이면 식별 정보가 없을 때 알파.
+    assert_eq!(cmyk5(Some(-1), vec![])[3], 200);
+    // 레이어가 있는 문서에서 식별자 ≠ 0이면 음수여도 알파가 아니다(Photoshop은 투명도에 항상 ID 0을 준다).
+    assert_eq!(cmyk5(Some(-1), vec![(1053, alpha_ids(&[5]))])[3], 255);
+}
+
+#[test]
+fn psd_hostile_resource_blocks_do_not_panic_the_transparency_probe() {
+    // 짧은 1053(3바이트)·빈 1057·길이만 큰 1057 이름: 알파·매트 판정이 패닉 없이 보수적으로 끝난다.
+    for res in [
+        vec![(1053, vec![0, 0, 0])],
+        vec![(1053, alpha_ids(&[0])), (1057, vec![])],
+        vec![
+            (1053, alpha_ids(&[0])),
+            (1057, vec![0, 0, 0, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF, 0, 65]),
+        ],
+    ] {
+        let mut s = rgba_spec(8, matted_8bit(), -1);
+        s.resources = res;
+        let img = dec(&psd_bytes(&s));
+        assert_eq!(px(&img, 0, 0)[..3], [255, 51, 51]); // 매트 선언이 성립하지 않아 그대로
+    }
+}

@@ -7,8 +7,10 @@
 //!   풀은 프로세스 수명이고 스레드가 둘뿐이다: 10초 시한이 지나 작업자를 교체해도 `install`된 디코드는 취소할 방법이 없어(크레이트에 취소 API
 //!   없음) 끝날 때까지 풀 스레드를 쥔다. 악성 JXR이 오래 도는 동안 다음 JXR 디코드는 `install` 대기열에서 막힌다(다른 형식은 영향 없음).
 //!   풀을 못 만들면 그 자리에서 돌린다(크레이트가 rayon 전역 풀을 만든다: D-139가 피하려던 것이지만 실패를 영구 기억해 매번 그렇다).
-//! - 출력: 8비트 이하 → 8비트, 9~16비트 → 16비트, 실수·고정소수 → f32(톤 매핑, 회색은 16비트로 받아 1.0에서 잘린다: 한계). 방향은
-//!   `orientation()`으로 넘긴다.
+//! - 출력: 8비트 이하 → 8비트, 9~16비트 → 16비트, 부동소수(반정밀·단정밀)·고정소수 색 이미지 → f32(톤 매핑). 크레이트는 반정밀을 f32로
+//!   바로 바꾸지 못하고 부동소수 회색을 RGB로도 못 바꾸므로(`UnsupportedCombination`), 반정밀은 `F16` 비트로 받아 우리가 f32로 넓히고
+//!   회색 부동소수는 `Luma`로 받아 R=G=B로 복제해 RGB f32로 낸다(HDR 값이 1.0에서 잘리지 않는다, D-141 정정). 고정소수 회색은 16비트.
+//!   방향은 `orientation()`으로 넘긴다.
 //! - 오류: `ViewerError`로 끝까지 가고 `read_image` 경계에서 `carry`로 한 번만 싣는다(종류 보존, D-150).
 
 use super::bytes::{le16, le32};
@@ -107,6 +109,43 @@ fn decode_limits(input_len: usize, limits: &Limits) -> DecodeLimits {
     }
 }
 
+/// IEEE binary16 비트 → f32(비정규·무한·NaN 포함). JXR 반정밀 출력은 이 비트다.
+pub(super) fn half_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let (exp, man) = (i32::from(h >> 10 & 0x1F), f32::from(h & 0x3FF));
+    sign * match exp {
+        0 => man * 2f32.powi(-24),
+        31 if man == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        _ => (1.0 + man / 1024.0) * 2f32.powi(exp - 15),
+    }
+}
+
+/// 입력 표본 흐름(f32)을 `out`(f32 네이티브 바이트)에 쓴다. `expand`면 입력은 회색(+알파)이고 R=G=B로 복제한다(알파는 끝).
+pub(super) fn store_f32(
+    mut vals: impl Iterator<Item = f32>,
+    expand: bool,
+    alpha: bool,
+    out: &mut [u8],
+) {
+    let mut dst = out.as_chunks_mut::<4>().0.iter_mut();
+    if !expand {
+        for (d, v) in dst.zip(vals) {
+            *d = v.to_ne_bytes();
+        }
+        return;
+    }
+    while let Some(l) = vals.next() {
+        let a = alpha.then(|| vals.next()).flatten();
+        for d in dst.by_ref().take(3) {
+            *d = l.to_ne_bytes();
+        }
+        if alpha && let Some(d) = dst.next() {
+            *d = a.unwrap_or(1.0).to_ne_bytes();
+        }
+    }
+}
+
 pub(super) struct JxrDecoder<'a> {
     view: JxrView<'a>,
     limits: DecodeLimits,
@@ -114,6 +153,12 @@ pub(super) struct JxrDecoder<'a> {
     sample: Sample,
     color: ColorType,
     max_icc: u64,
+    gray: bool,
+    alpha: bool,
+    /// 반정밀 파일: `F16` 비트로 받아 f32로 넓힌다.
+    half: bool,
+    /// 회색 부동소수: `Luma`(+알파)로 받아 RGB(+알파) f32로 복제한다.
+    expand: bool,
 }
 
 impl<'a> JxrDecoder<'a> {
@@ -136,18 +181,17 @@ impl<'a> JxrDecoder<'a> {
             ColorFormat::Rgb | ColorFormat::Yuv(_) => false,
             _ => return Err(unsupported("JPEG XR color format")),
         };
+        let half = info.primary.sample_format == SampleFormat::Float16;
+        let float = half || info.primary.sample_format == SampleFormat::Float32;
         let sample = match info.primary.sample_format {
             SampleFormat::Unsigned { bits } if bits <= 8 => Sample::U8,
             SampleFormat::Unsigned { bits } if bits <= 16 => Sample::U16,
-            SampleFormat::Float16 | SampleFormat::Float32 | SampleFormat::FixedPoint { .. } => {
-                if gray {
-                    Sample::U16
-                } else {
-                    Sample::F32
-                }
-            }
+            SampleFormat::Float16 | SampleFormat::Float32 => Sample::F32,
+            SampleFormat::FixedPoint { .. } if gray => Sample::U16,
+            SampleFormat::FixedPoint { .. } => Sample::F32,
             _ => return Err(unsupported("JPEG XR sample format")),
         };
+        let expand = gray && float;
         let layout = match (gray, alpha) {
             (true, false) => ChannelLayout::Luma,
             (true, true) => ChannelLayout::LumaAlpha,
@@ -159,8 +203,12 @@ impl<'a> JxrDecoder<'a> {
             limits: decode_limits(bytes.len(), limits),
             layout,
             sample,
-            color: color_type(gray, alpha, sample),
+            color: color_type(gray && !expand, alpha, sample),
             max_icc: limits.max_icc_bytes(),
+            gray,
+            alpha,
+            half,
+            expand,
         })
     }
 
@@ -168,8 +216,16 @@ impl<'a> JxrDecoder<'a> {
         match self.sample {
             Sample::U8 => PixelFormat::U8(self.layout),
             Sample::U16 => PixelFormat::U16(self.layout),
+            Sample::F32 if self.half => PixelFormat::F16(self.layout),
             Sample::F32 => PixelFormat::F32(self.layout),
         }
+    }
+
+    /// 디코드되는 채널 수(회색 1 또는 색 3, 알파 +1)와 출력 채널 수(회색 부동소수는 RGB로 복제).
+    fn channels(&self) -> (usize, usize) {
+        let a = usize::from(self.alpha);
+        let input = a + if self.gray { 1 } else { 3 };
+        (input, if self.expand { 3 + a } else { input })
     }
 }
 
@@ -205,10 +261,17 @@ impl JxrDecoder<'_> {
                 }
             }
             Sample::F32 => {
-                let mut tmp = try_zeroed::<f32>(buf.len() / 4)?;
-                in_pool(|| dec.decode_into::<f32>(&req, &mut tmp)).map_err(fail)?;
-                for (d, v) in buf.as_chunks_mut::<4>().0.iter_mut().zip(&tmp) {
-                    *d = v.to_ne_bytes();
+                let (input, output) = self.channels();
+                let n = (buf.len() / 4 / output).saturating_mul(input);
+                if self.half {
+                    let mut tmp = try_zeroed::<u16>(n)?;
+                    in_pool(|| dec.decode_into::<u16>(&req, &mut tmp)).map_err(fail)?;
+                    let vals = tmp.iter().map(|&b| half_to_f32(b));
+                    store_f32(vals, self.expand, self.alpha, buf);
+                } else {
+                    let mut tmp = try_zeroed::<f32>(n)?;
+                    in_pool(|| dec.decode_into::<f32>(&req, &mut tmp)).map_err(fail)?;
+                    store_f32(tmp.iter().copied(), self.expand, self.alpha, buf);
                 }
             }
         }

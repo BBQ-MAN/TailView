@@ -1,7 +1,9 @@
 //! M9b 2회차 수정 시험: JXL 참조 프레임 사슬·스플라인·컨테이너 보조 박스(brotli 폭탄)·내장 ICC 복원 크기, J2K COD 선검사, JXR 타일 수.
 //! 전부 **거부를 단언**한다(거부 자체가 스택·메모리를 쓰지 않는다).
 
-use super::tests_m9b2::{Bw, jxl_icc_bits};
+use super::tests_m9b2::{
+    Bw, all_prefixes_never_panic, jxl_icc_bits, jxl_with_fields, mutations_never_panic,
+};
 use super::testvec::*;
 use super::*;
 use crate::service::HEADER_PEEK;
@@ -16,6 +18,11 @@ fn lim() -> Limits {
 
 fn px(img: &DecodedImage, x: u32, y: u32) -> [u8; 4] {
     img.still().and_then(|p| p.rgba8_at(x, y)).unwrap()
+}
+
+#[cfg(feature = "jxr")]
+fn dec(bytes: &[u8]) -> DecodedImage {
+    decode(bytes, &opts()).unwrap()
 }
 
 fn err_of(bytes: &[u8]) -> ViewerError {
@@ -38,6 +45,8 @@ enum Fk {
     Mid,
     /// 슬롯 1을 더하는 마지막 프레임(키프레임).
     Last,
+    /// 애니메이션 머리가 있는 파일의 키프레임: 지속 시간 1, 마지막 아님, 아무것도 저장하지 않는다.
+    Key,
 }
 
 /// 프레임 머리 비트를 직접 쓴다(ISO 18181-1 프레임 머리: 모듈러, 업샘플 1, 그룹 하나). `flags`는 0 또는 스플라인(0x10).
@@ -59,13 +68,19 @@ fn jxl_frame(kind: Fk, flags: u64, data: &[u8]) -> Vec<u8> {
     b.put(0, 2); // 패스 1
     b.put(0, 1); // 자르기 없음
     match kind {
-        Fk::Orig | Fk::First => b.put(0, 2), // Replace
+        Fk::Orig | Fk::First | Fk::Key => b.put(0, 2), // Replace
         Fk::Mid | Fk::Last => {
             b.put(1, 2); // Add
             b.put(1, 2); // 원천 슬롯 1
         }
     }
+    if kind == Fk::Key {
+        b.put(1, 2); // 지속 시간 선택 1 = 1틱
+    }
     b.put(u64::from(matches!(kind, Fk::Orig | Fk::Last)), 1); // 마지막
+    if kind == Fk::Key {
+        b.put(0, 2); // 참조로 저장 안 함
+    }
     if matches!(kind, Fk::First | Fk::Mid) {
         b.put(1, 2); // 슬롯 1에 저장
     }
@@ -146,6 +161,77 @@ fn jxl_reference_frame_chain_is_refused_before_it_is_rendered() {
     assert!(err_of(&boxed).detail.contains("too many frames"));
     // 한도 바로 위도 거부한다.
     assert!(err_of(&jxl_chain(40)).detail.contains("too many frames"));
+}
+
+/// 애니메이션 머리 + 키프레임 `n`개(프레임마다 `flags`).
+fn jxl_animation(n: usize, flags: &[u64]) -> Vec<u8> {
+    let mut f = jxl_with_fields(1, true);
+    for i in 0..n {
+        let fl = flags.get(i).copied().unwrap_or(0);
+        f.extend(jxl_frame(Fk::Key, fl, JXL_FRAME_DATA));
+    }
+    f
+}
+
+/// 회귀(평가 H1): 프레임이 모두 키프레임인 애니메이션(작은 움짤은 거의 다)은 33개 이상이어도 첫 장으로 열려야 한다.
+/// 한도는 첫 키프레임 **앞** 프레임 수에만 걸린다. 위 두 시험의 사슬(키프레임이 뒤)은 여전히 거부된다.
+#[test]
+fn jxl_animation_with_many_keyframes_opens_as_its_first_frame() {
+    for n in [1usize, 32, 33, 40, 100] {
+        let f = jxl_animation(n, &[]);
+        let img = decode(&f, &opts()).unwrap_or_else(|e| panic!("{n}개: {e:?}"));
+        assert_eq!((img.width, img.height), (8, 4), "{n}개");
+        assert_eq!(px(&img, 7, 3), [210, 180, 100, 255], "{n}개");
+    }
+    // 컨테이너·머리 `probe`도 같다.
+    let boxed = jxl_container(&[(*b"jxlc", jxl_animation(100, &[]))]);
+    assert!(decode(&boxed, &opts()).is_ok());
+    assert!(ImageDecoder.probe(&boxed, &lim()).is_ok());
+    // 사슬 거부는 그대로다(키프레임이 뒤에 있어 그리기 전에 앞 프레임이 한도를 넘는다).
+    assert!(err_of(&jxl_chain(40)).detail.contains("too many frames"));
+}
+
+/// 새 검사(첫 키프레임 색인·프레임 머리 읽기)가 잘리거나 변조된 애니메이션·노이즈 파일에서 패닉하지 않는다.
+#[test]
+fn jxl_animation_and_noise_headers_survive_truncation_and_mutation() {
+    for (i, f) in [
+        jxl_animation(3, &[]),
+        jxl_animation(3, &[0x10]),
+        [JXL_IMAGE_HEAD, &jxl_frame(Fk::Orig, 1, JXL_FRAME_DATA)].concat(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        all_prefixes_never_panic(f);
+        mutations_never_panic(f, 0x7000 + i as u64, 300);
+    }
+}
+
+/// 스플라인 검사는 첫 키프레임까지의 프레임으로 좁힌다(D-147 한계 해소): 나중 프레임의 스플라인은 정지 첫 장을 막지 않는다.
+#[test]
+fn jxl_spline_in_a_later_frame_does_not_block_the_first_frame() {
+    let later = jxl_animation(3, &[0, 0x10, 0x10]);
+    assert!(decode(&later, &opts()).is_ok(), "나중 프레임의 스플라인");
+    let first = jxl_animation(3, &[0x10]);
+    assert_eq!(err_of(&first).kind, ErrorKind::UnsupportedFormat);
+}
+
+/// 평가 M3: 노이즈 프레임(프레임 머리 `flags.noise()`)은 합성용 격자를 더 잡아 계수만으로는 예약을 1.19배 넘었다. 예약이 화소당 8 B 늘어난다.
+#[test]
+fn jxl_noise_frames_reserve_more_scratch_memory() {
+    use crate::decode::jxl::scratch_bytes;
+    let plain = [JXL_IMAGE_HEAD, &jxl_frame(Fk::Orig, 0, JXL_FRAME_DATA)].concat();
+    let noisy = [JXL_IMAGE_HEAD, &jxl_frame(Fk::Orig, 1, JXL_FRAME_DATA)].concat();
+    let at = |f: &[u8]| scratch_bytes(f, 1000, 2000, ColorType::Rgb8);
+    assert_eq!(at(&noisy), at(&plain) + 8 * 1000 * 2000);
+    // 컨테이너로 감싸도 같다.
+    let boxed = jxl_container(&[(*b"jxlc", noisy.clone())]);
+    assert_eq!(at(&boxed), at(&noisy));
+    // 머리가 잘렸거나 첫 프레임이 없으면 노이즈가 없는 것으로 본다(패닉 없이).
+    for n in 0..noisy.len() {
+        let _ = at(&noisy[..n]);
+    }
+    assert_eq!(at(&noisy[..JXL_IMAGE_HEAD.len()]), at(&plain));
 }
 
 /// 스플라인이 켜진 프레임은 렌더 전에 거부한다(보안 리뷰 H2). 자료를 잘라 프레임을 적재 중으로 두어도(머리만 읽힘) 걸린다.
@@ -556,4 +642,164 @@ fn jxr_header_declaring_a_huge_tile_grid_is_refused_before_the_header_parser() {
     assert_eq!(err_of(&boxed).kind, ErrorKind::TooLarge);
     // 타일이 없거나 한도 안이면 지나간다(정상 파일).
     assert!(decode(&good, &opts()).is_ok());
+}
+
+// ---- JXR 반정밀(half)·회색 부동소수(평가 M2, D-141 정정) --------------------------------------------
+
+#[cfg(feature = "jxr")]
+mod jxr_float {
+    use super::*;
+    use crate::tonemap::{DEFAULT_EXPOSURE, alpha8, to_srgb8};
+    use jxr::{ChannelLayout, EncodeRequest, PixelFormat, SourceImage, SourceSamples};
+
+    /// IEEE binary16 비트(1.0 = 0x3C00, 0.5 = 0x3800, 2.0 = 0x4000, 0.25 = 0x3400, 4.0 = 0x4400).
+    const HALVES: [(u16, f32); 5] = [
+        (0x3400, 0.25),
+        (0x3800, 0.5),
+        (0x3C00, 1.0),
+        (0x4000, 2.0),
+        (0x4400, 4.0),
+    ];
+
+    fn encode_half(w: u32, h: u32, layout: ChannelLayout, bits: &[u16]) -> Vec<u8> {
+        let img =
+            SourceImage::new(w, h, PixelFormat::F16(layout), SourceSamples::F16(bits)).unwrap();
+        jxr::encode(&img, &EncodeRequest::lossless()).unwrap()
+    }
+
+    fn encode_f32(w: u32, h: u32, layout: ChannelLayout, v: &[f32]) -> Vec<u8> {
+        let img = SourceImage::new(w, h, PixelFormat::F32(layout), SourceSamples::F32(v)).unwrap();
+        jxr::encode(&img, &EncodeRequest::lossless()).unwrap()
+    }
+
+    fn t(v: f32) -> u8 {
+        to_srgb8(v, DEFAULT_EXPOSURE)
+    }
+
+    /// 화소 i의 표본 값(채널마다 다른 값이 되게 돌려 쓴다).
+    fn pick(i: usize) -> (u16, f32) {
+        HALVES[i % HALVES.len()]
+    }
+
+    #[test]
+    fn half_to_f32_is_ieee_binary16() {
+        use crate::decode::jxr_dec::half_to_f32;
+        for (bits, v) in HALVES {
+            assert_eq!(half_to_f32(bits), v, "{bits:#06x}");
+            assert_eq!(half_to_f32(bits | 0x8000), -v);
+        }
+        assert_eq!(half_to_f32(0), 0.0);
+        assert_eq!(half_to_f32(0x7BFF), 65_504.0); // 최대 유한 값
+        assert_eq!(half_to_f32(0x0400), 2f32.powi(-14)); // 최소 정규 값
+        assert_eq!(half_to_f32(0x0001), 2f32.powi(-24)); // 최소 비정규 값
+        assert_eq!(half_to_f32(0x03FF), 1023.0 * 2f32.powi(-24));
+        assert_eq!(half_to_f32(0x7C00), f32::INFINITY);
+        assert_eq!(half_to_f32(0xFC00), f32::NEG_INFINITY);
+        assert!(half_to_f32(0x7E00).is_nan());
+        // 모든 비트 패턴에서 패닉 없이 단조(음이 아닌 유한 값 범위).
+        let mut prev = -1.0f32;
+        for b in 0..0x7C00u16 {
+            let v = half_to_f32(b);
+            assert!(v > prev, "{b:#06x}");
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn half_rgb_rgba_and_gray_decode_through_the_tone_mapper() {
+        let (w, h) = (16u32, 16u32);
+        // RGB
+        let rgb: Vec<u16> = (0..(w * h * 3) as usize).map(|i| pick(i).0).collect();
+        let img = dec(&encode_half(w, h, ChannelLayout::Rgb, &rgb));
+        assert_eq!((img.width, img.height), (w, h));
+        // 화소 (1, 0)의 표본은 i = 3, 4, 5.
+        let p = px(&img, 1, 0);
+        assert_eq!(p, [t(pick(3).1), t(pick(4).1), t(pick(5).1), 255]);
+        // RGBA(알파는 직선 값 그대로)
+        let rgba: Vec<u16> = (0..(w * h * 4) as usize).map(|i| pick(i).0).collect();
+        let img = dec(&encode_half(w, h, ChannelLayout::Rgba, &rgba));
+        let p = px(&img, 1, 0); // 표본 4..8
+        assert_eq!(
+            p,
+            [t(pick(4).1), t(pick(5).1), t(pick(6).1), alpha8(pick(7).1)]
+        );
+        // 회색: R = G = B
+        let gray: Vec<u16> = (0..(w * h) as usize).map(|i| pick(i).0).collect();
+        let img = dec(&encode_half(w, h, ChannelLayout::Luma, &gray));
+        let g = t(pick(1).1);
+        assert_eq!(px(&img, 1, 0), [g, g, g, 255]);
+        // 1.0을 넘는 값(HDR)도 잘리지 않는다: 4.0이 1.0과 다르게 톤 매핑된다.
+        let hi = t(4.0);
+        assert_eq!(px(&img, 4, 0), [hi, hi, hi, 255]);
+        assert_ne!(t(4.0), t(1.0));
+    }
+
+    #[test]
+    fn gray_float32_expands_to_rgb_and_keeps_values_above_one() {
+        let (w, h) = (16u32, 16u32);
+        let gray: Vec<f32> = (0..(w * h) as usize).map(|i| pick(i).1).collect();
+        let img = dec(&encode_f32(w, h, ChannelLayout::Luma, &gray));
+        for (x, i) in [(0u32, 0usize), (2, 2), (4, 4), (7, 2)] {
+            let g = t(pick(i).1);
+            assert_eq!(px(&img, x, 0), [g, g, g, 255], "x = {x}");
+        }
+    }
+
+    /// 인코더가 회색+알파 부동소수를 못 만들어서(`Unsupported`) 복제 함수를 직접 시험한다.
+    #[test]
+    fn gray_alpha_float_is_replicated_with_alpha_last() {
+        use crate::decode::jxr_dec::store_f32;
+        let f = |v: f32| v.to_ne_bytes();
+        let mut out = vec![0u8; 2 * 4 * 4];
+        store_f32([0.5f32, 0.25, 2.0, 1.0].into_iter(), true, true, &mut out);
+        let want: Vec<u8> = [0.5f32, 0.5, 0.5, 0.25, 2.0, 2.0, 2.0, 1.0]
+            .into_iter()
+            .flat_map(f)
+            .collect();
+        assert_eq!(out, want);
+        // 알파 없는 회색은 한 표본이 세 칸. 입력이 모자라도(잘린 임시 버퍼) 패닉 없이 끝난다.
+        let mut out = vec![0u8; 2 * 3 * 4];
+        store_f32([0.5f32].into_iter(), true, false, &mut out);
+        assert_eq!(
+            &out[..12],
+            &[0.5f32, 0.5, 0.5]
+                .into_iter()
+                .flat_map(f)
+                .collect::<Vec<u8>>()[..]
+        );
+        assert!(out[12..].iter().all(|&b| b == 0));
+        // 색 이미지는 그대로 옮긴다.
+        let mut out = vec![0u8; 3 * 4];
+        store_f32([1.0f32, 2.0, 3.0].into_iter(), false, false, &mut out);
+        assert_eq!(
+            out,
+            [1.0f32, 2.0, 3.0]
+                .into_iter()
+                .flat_map(f)
+                .collect::<Vec<u8>>()
+        );
+    }
+
+    #[test]
+    fn half_infinity_nan_and_subnormals_never_panic() {
+        let bits = [
+            0x7C00u16, 0xFC00, 0x7E00, 0xFFFF, 0x0001, 0x8001, 0x03FF, 0x0000,
+        ];
+        let rgb: Vec<u16> = (0..16 * 16 * 3).map(|i| bits[i % bits.len()]).collect();
+        let img = dec(&encode_half(16, 16, ChannelLayout::Rgb, &rgb));
+        assert_eq!((img.width, img.height), (16, 16));
+    }
+
+    #[test]
+    fn half_files_reserve_a_typed_buffer_like_other_float_output() {
+        let bits: Vec<u16> = (0..16 * 16 * 3).map(|i| pick(i).0).collect();
+        let f = encode_half(16, 16, ChannelLayout::Rgb, &bits);
+        let info = ImageDecoder.probe(&f, &lim()).unwrap();
+        assert!(info.float, "반정밀은 부동소수 경로(톤 매핑)");
+        let gray: Vec<f32> = vec![1.0; 16 * 16];
+        let info = ImageDecoder
+            .probe(&encode_f32(16, 16, ChannelLayout::Luma, &gray), &lim())
+            .unwrap();
+        assert!(info.float, "회색 부동소수도 부동소수 경로");
+    }
 }

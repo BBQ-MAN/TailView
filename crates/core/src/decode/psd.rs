@@ -28,6 +28,15 @@ const MAX_RESOURCE_BLOCKS: usize = 4096;
 /// deflate 최대 압축비(≈1032:1).
 const DEFLATE_MAX_RATIO: u64 = 1032;
 const ICC_RESOURCE: u16 = 1039;
+/// 알파 식별자: 알파(여분) 채널마다 4바이트 ID. Photoshop의 투명도 채널은 ID 0이다.
+const ALPHA_IDS_RESOURCE: u16 = 1053;
+/// 표시 정보: 버전 4바이트 + 여분 채널마다 13바이트(색 공간 2·색 8·불투명도 2·종류 1). 종류 2 = 별색.
+const DISPLAY_INFO_RESOURCE: u16 = 1077;
+const DISPLAY_INFO_KIND_AT: usize = 4 + 12;
+const KIND_SPOT: u8 = 2;
+/// 버전 정보: 버전 4·실제 병합 자료 1바이트 뒤에 만든 프로그램 이름(길이 4바이트(글자 수) + UTF-16BE).
+const VERSION_INFO_RESOURCE: u16 = 1057;
+const PHOTOSHOP_WRITER: &str = "Adobe Photoshop";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -154,6 +163,8 @@ pub(super) struct PsdDecoder<'a> {
     resources: &'a [u8],
     image: Option<Image<'a>>,
     max_icc: u64,
+    /// 병합 색이 흰색에 합성돼 저장된 투명도(Photoshop)라 알파를 쓸 때 매트를 벗긴다(D-170).
+    matte: bool,
 }
 
 /// 구역 길이 칸 하나를 읽어 `(내용, 다음 오프셋)`. 구역이 입력을 넘으면 `None`.
@@ -179,6 +190,7 @@ impl<'a> PsdDecoder<'a> {
             resources: &[],
             image: None,
             max_icc,
+            matte: false,
         };
         if !whole {
             return Ok(d);
@@ -199,7 +211,8 @@ impl<'a> PsdDecoder<'a> {
         }
         d.resources = resources;
         if extra {
-            d.alpha = first_extra_is_alpha(layers, h.psb);
+            d.alpha = d.first_extra_is_alpha(layers);
+            d.matte = d.alpha && d.photoshop_transparency();
         }
         let compression = be16(bytes, at).ok_or_else(|| corrupt("PSD image data"))?;
         let data = bytes
@@ -317,6 +330,53 @@ impl<'a> PsdDecoder<'a> {
         None
     }
 
+    /// 첫 알파 ID(리소스 1053). 없거나 짧으면 `None`.
+    fn first_alpha_id(&self) -> Option<u32> {
+        be32(self.resource(ALPHA_IDS_RESOURCE)?, 0)
+    }
+
+    /// 병합 이미지의 첫 여분 채널이 투명도인가. 순서대로:
+    /// 1. 알파 식별자(1053)가 있으면 첫 ID가 0일 때만(Photoshop은 투명도에 ID 0을 준다. 별색·저장한 선택 채널은 0이 아니다).
+    /// 2. 레이어 수 칸이 음수면 알파(명세: 음수 = 첫 알파가 병합 결과의 투명도). 양수면 저장한 선택 영역 등이라 알파가 아니다.
+    /// 3. 레이어 정보가 비었으면(평면 이미지) 알파. 단 표시 정보(1077)가 첫 여분 채널을 별색(종류 2)이라 하면 아니다.
+    ///    식별 정보가 없는 평면 RGBA(다른 프로그램)는 예전처럼 알파다.
+    fn first_extra_is_alpha(&self, layers: &[u8]) -> bool {
+        if let Some(id) = self.first_alpha_id() {
+            return id == 0;
+        }
+        let spot = self
+            .resource(DISPLAY_INFO_RESOURCE)
+            .and_then(|d| d.get(DISPLAY_INFO_KIND_AT))
+            == Some(&KIND_SPOT);
+        let (info, _) = section(layers, 0, self.h.psb).unzip();
+        match info {
+            None => layers.is_empty() && !spot,
+            Some(i) => {
+                (i.is_empty() && !spot)
+                    || i.get(..2)
+                        .is_some_and(|c| c.first().is_some_and(|&b| b & 0x80 != 0))
+            }
+        }
+    }
+
+    /// Photoshop이 투명도를 선언했는가: 투명도 ID 0이고 만든 프로그램 이름이 Adobe Photoshop으로 시작한다. Photoshop은 투명도가 있는
+    /// 병합 이미지의 색을 흰색에 합성해 저장한다(공개 명세에는 없고 Photoshop 표본 파일 5개에서 확인: 투명 화소는 흰색, 반투명은 c ≥ 1 − a).
+    /// GIMP·psd-tools 파일에는 이 선언이 없고 매트도 없다. 둘이 같이 있을 때만 벗겨서 어느 쪽도 망가뜨리지 않는다.
+    fn photoshop_transparency(&self) -> bool {
+        self.first_alpha_id() == Some(0)
+            && self.resource(VERSION_INFO_RESOURCE).is_some_and(|d| {
+                let name = d.get(5..).and_then(|n| {
+                    let count = usize::try_from(be32(n, 0)?).ok()?.min(64);
+                    n.get(4..4usize.checked_add(count.checked_mul(2)?)?)
+                });
+                name.is_some_and(|n| {
+                    let units = n.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c));
+                    String::from_utf16_lossy(&units.collect::<Vec<u16>>())
+                        .starts_with(PHOTOSHOP_WRITER)
+                })
+            })
+    }
+
     /// 출력 표본 바이트(비트맵은 8비트).
     fn sample_bytes(&self) -> usize {
         usize::from(self.h.depth.max(8) / 8)
@@ -397,20 +457,6 @@ impl<'a> PsdDecoder<'a> {
             (Mode::Gray | Mode::Rgb | Mode::Indexed | Mode::Cmyk | Mode::Lab, _) => {
                 pick(ColorType::Rgb8, ColorType::Rgba8)
             }
-        }
-    }
-}
-
-/// 병합 이미지의 첫 여분 채널이 투명도인가: 레이어 정보가 비었거나(평면 이미지) 레이어 수 칸이 음수일 때(명세: 음수 = 첫 알파가
-/// 병합 결과의 투명도). 레이어가 있으면서 양수면 여분 채널은 저장한 선택 영역 등이라 투명도로 쓰지 않는다.
-fn first_extra_is_alpha(layers: &[u8], psb: bool) -> bool {
-    let (info, _) = section(layers, 0, psb).unzip();
-    match info {
-        None => layers.is_empty(),
-        Some(i) => {
-            i.is_empty()
-                || i.get(..2)
-                    .is_some_and(|c| c.first().is_some_and(|&b| b & 0x80 != 0))
         }
     }
 }
@@ -630,10 +676,74 @@ impl ImageDecoder for PsdDecoder<'_> {
         if derived {
             convert_derived(self.h.mode, self.palette, &raw, nch, self.alpha, buf)?;
         }
+        if self.matte {
+            unmatte(buf, self.out_color());
+        }
         Ok(())
     }
 
     boxed_read_image!();
+}
+
+/// 흰 매트 제거: 저장된 색 c는 원래 색 x를 흰색 위에 알파 a로 합성한 c = x·a + 1·(1 − a)이므로 x = (c − (1 − a)) / a.
+/// 정수는 `max`(255·65535)에 비례해 반올림하고 [0, max]로 자른다. a = 0이면 색을 알 수 없어 0.
+fn unmatte_int(c: u32, a: u32, max: u32) -> u32 {
+    let a = a.min(max);
+    if a == 0 {
+        return 0;
+    }
+    let num = u64::from(c.saturating_sub(max - a));
+    u32::try_from((num * u64::from(max) + u64::from(a) / 2) / u64::from(a))
+        .unwrap_or(max)
+        .min(max)
+}
+
+/// 부동소수(PSD 32비트는 선형): 같은 식, 음수·NaN은 0. 위는 자르지 않는다(HDR).
+fn unmatte_f32(c: f32, a: f32) -> f32 {
+    let a = a.min(1.0);
+    if a > 0.0 {
+        ((c - (1.0 - a)) / a).max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// 화소마다 마지막 채널(알파)로 앞 채널(색)을 되돌린다. `N`은 표본 바이트 수.
+fn per_pixel<const N: usize>(
+    buf: &mut [u8],
+    channels: usize,
+    f: impl Fn([u8; N], [u8; N]) -> [u8; N],
+) {
+    for px in buf.chunks_exact_mut(channels.max(1) * N) {
+        if let Some((a, color)) = px.as_chunks_mut::<N>().0.split_last_mut() {
+            let a = *a;
+            for c in color {
+                *c = f(*c, a);
+            }
+        }
+    }
+}
+
+/// 출력 버퍼(알파 있는 형식)의 색을 흰 매트에서 벗긴다. 병합 이미지 한 번 더 훑을 뿐이다(표본당 정수 곱·나눗셈 하나).
+fn unmatte(buf: &mut [u8], ct: ColorType) {
+    let ch = usize::from(ct.channel_count());
+    match ct {
+        ColorType::La8 | ColorType::Rgba8 => per_pixel::<1>(buf, ch, |[c], [a]| {
+            [u8::try_from(unmatte_int(c.into(), a.into(), 255)).unwrap_or(u8::MAX)]
+        }),
+        ColorType::La16 | ColorType::Rgba16 => per_pixel::<2>(buf, ch, |c, a| {
+            let v = unmatte_int(
+                u16::from_ne_bytes(c).into(),
+                u16::from_ne_bytes(a).into(),
+                65_535,
+            );
+            u16::try_from(v).unwrap_or(u16::MAX).to_ne_bytes()
+        }),
+        ColorType::Rgba32F => per_pixel::<4>(buf, ch, |c, a| {
+            unmatte_f32(f32::from_ne_bytes(c), f32::from_ne_bytes(a)).to_ne_bytes()
+        }),
+        _ => {}
+    }
 }
 
 /// 출력 표본 하나의 바이트 수.

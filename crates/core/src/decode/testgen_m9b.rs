@@ -18,6 +18,8 @@ pub struct PsdSpec {
     pub icc: Option<Vec<u8>>,
     /// `None`이면 레이어 구역이 비어 있다. `Some(n)`이면 레이어 수 칸이 n(음수 = 첫 알파가 투명도).
     pub layer_count: Option<i16>,
+    /// ICC(1039) 말고 더 넣을 이미지 리소스(ID, 자료).
+    pub resources: Vec<(u16, Vec<u8>)>,
 }
 
 impl PsdSpec {
@@ -34,6 +36,7 @@ impl PsdSpec {
             color_data: Vec::new(),
             icc: None,
             layer_count: None,
+            resources: Vec::new(),
         }
     }
     pub fn row_bytes(&self) -> usize {
@@ -162,6 +165,9 @@ pub fn psd_bytes(s: &PsdSpec) -> Vec<u8> {
     let mut res = Vec::new();
     if let Some(icc) = &s.icc {
         res.extend(psd_resource(1039, icc));
+    }
+    for (id, data) in &s.resources {
+        res.extend(psd_resource(*id, data));
     }
     o.extend_from_slice(&u32be(res.len() as u32));
     o.extend_from_slice(&res);

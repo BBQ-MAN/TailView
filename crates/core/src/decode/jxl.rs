@@ -3,8 +3,9 @@
 //! 안전 규칙:
 //! - 컨테이너는 **우리가** 푼다: `jxlc`/`jxlp` 박스 내용만 모아 맨 코드스트림으로 크레이트에 먹인다. `brob`(brotli)·Exif·xml·알 수 없는 박스는
 //!   크레이트가 상한 없이 풀어 모으므로(압축 폭탄) 아예 넘기지 않는다(D-145).
-//! - 첫 키프레임 전에 적재된 프레임이 `FRAMES_MAX`를 넘으면 거부한다(참조 사슬 렌더 재귀가 스택을 넘긴다, D-146). 스플라인이 켜진 프레임은
-//!   `UnsupportedFormat`(선 길이만큼 샘플 벡터가 추적기 밖에서 커진다, D-147).
+//! - 첫 키프레임의 **앞** 프레임 수(키프레임이 아직 없으면 적재된 수)가 `FRAMES_MAX`를 넘으면 거부한다(참조 사슬 렌더 재귀가 스택을
+//!   넘긴다, D-146). 모든 프레임이 키프레임인 애니메이션은 몇 장이든 열린다(D-170). 그리는 프레임(첫 키프레임까지)에 스플라인이 켜져
+//!   있으면 `UnsupportedFormat`(선 길이만큼 샘플 벡터가 추적기 밖에서 커진다, D-147).
 //! - 디코드 **전에** `ImageHeader`(코드스트림 첫 비트들: `SizeHeader`·메타데이터)를 읽어 `Limits`로 크기·내장 ICC 크기를 검사한다
 //!   (`precheck`). 컨테이너는 `jxlc`/`jxlp` 박스의 조각을 모두 모아 `precheck`에 준다(`jxlp`가 여럿이면 복사본을 하나 만든다: 예약 밖, D-150).
 //!   머리를 못 읽으면 거부한다.
@@ -34,7 +35,7 @@ const FEED_CHUNK: usize = 256 * 1024;
 /// 컨테이너에서 박스 머리를 이만큼까지 훑는다(건너뛰는 박스는 값이 싸다).
 const BOXES_MAX: usize = 4096;
 const EXTRA_CHANNELS_MAX: usize = 16;
-/// 첫 키프레임 전에 적재해도 되는 프레임 수(정상 파일의 LF·참조 프레임은 한 자리 수). 넘으면 거부(D-146).
+/// 첫 키프레임 앞에 있어도 되는 프레임 수(정상 파일의 LF·참조 프레임은 한 자리 수). 넘으면 거부(D-146).
 const FRAMES_MAX: usize = 32;
 const SRGB_CICP: [u8; 4] = [1, 13, 0, 1];
 
@@ -160,23 +161,43 @@ pub(super) fn map_err(e: &(dyn std::error::Error + 'static)) -> ViewerError {
     )
 }
 
+/// 첫 프레임 머리가 노이즈를 켰는가(예약용). 이미지 머리·내장 ICC·바이트 맞춤 뒤가 프레임 머리다(`jxl-oxide`의 `try_init`과 같은 순서).
+/// 미리보기 프레임이 있거나 머리를 못 읽으면(잘림·ICC 오류) `false`다: 노이즈를 놓치는 쪽의 한계(D-170).
+fn first_frame_has_noise(cs: &[u8]) -> bool {
+    let mut bits = Bitstream::new(cs);
+    let Ok(head) = ImageHeader::parse(&mut bits, ()) else {
+        return false;
+    };
+    if head.metadata.preview.is_some() {
+        return false;
+    }
+    if head.metadata.colour_encoding.want_icc() && jxl_color::icc::read_icc(&mut bits).is_err() {
+        return false;
+    }
+    bits.zero_pad_to_byte().is_ok()
+        && jxl_oxide::FrameHeader::parse(&mut bits, &head).is_ok_and(|f| f.flags.noise())
+}
+
 /// 예약용 임시 바이트: 채널·픽셀당 9 B(부동소수 12 B, 평가 실측: RGBA 손실 노이즈 최고점이 8 B 계수의 1.004배였다). 회색 손실(XYB 부호화)은
 /// jxl-oxide가 내부에서 색 3채널로 다뤄(실측 1.92배) 회색 채널 수를 3으로 센다. 머리를 못 읽으면 보수적으로 XYB로 본다.
+/// 첫 프레임이 노이즈를 켰으면 픽셀당 8 B를 더한다(평가 실측: 4096×3072 RGB 손실 + 광자 노이즈가 예약의 1.19배, 초과분 약 6.4 B/px).
 pub(super) fn scratch_bytes(file: &[u8], w: u32, h: u32, ct: ColorType) -> u64 {
-    let xyb = codestream_ranges(file)
-        .first()
+    let first = codestream_ranges(file).first().copied();
+    let xyb = first
         .and_then(|cs| ImageHeader::parse(&mut Bitstream::new(cs), ()).ok())
         .is_none_or(|head| head.metadata.xyb_encoded);
+    let noise = first.is_some_and(first_frame_has_noise);
     let gray = matches!(
         ct,
         ColorType::L8 | ColorType::La8 | ColorType::L16 | ColorType::La16
     );
     let float = matches!(ct, ColorType::Rgb32F | ColorType::Rgba32F);
     let channels = u64::from(ct.channel_count()) + if gray && xyb { 2 } else { 0 };
-    u64::from(w)
-        .saturating_mul(u64::from(h))
+    let pixels = u64::from(w).saturating_mul(u64::from(h));
+    pixels
         .saturating_mul(channels)
         .saturating_mul(if float { 12 } else { 9 })
+        .saturating_add(if noise { pixels.saturating_mul(8) } else { 0 })
 }
 
 /// 입력 `bytes[pos..]`에서 `want`바이트 조각을 `feed`(크레이트에 먹이는 호출)에 주고 소비한 바이트 수를 돌려준다. 소비가 0이면 다음에 더 큰
@@ -279,18 +300,22 @@ impl<'a> JxlDecoder<'a> {
         })
     }
 
-    /// 적재된 프레임 수·스플라인을 본다(렌더 전). 참조 사슬이 길면 `render_frame`의 재귀가 스택을 넘기고(abort), 스플라인은 선 길이만큼
-    /// 샘플 벡터를 추적기 밖에서 키운다. 둘 다 `catch_unwind`로 못 잡으므로 크레이트에 그리게 하기 전에 거부한다.
+    /// 그리기에 필요한 프레임의 수·스플라인을 본다(렌더 전). 참조 사슬이 길면 `render_frame`의 재귀가 스택을 넘기고(abort), 스플라인은
+    /// 선 길이만큼 샘플 벡터를 추적기 밖에서 키운다. 둘 다 `catch_unwind`로 못 잡으므로 크레이트에 그리게 하기 전에 거부한다.
+    /// `render_frame(0)`은 첫 키프레임과 그 **앞** 프레임만 그리므로(D-146 정정) 첫 키프레임이 적재돼 있으면 그 색인까지만 본다
+    /// (모든 프레임이 키프레임인 애니메이션은 몇 장이든 통과). 아직 없으면 적재된 전부와 적재 중인 프레임 하나를 본다.
     fn check_frames(&self) -> Result<(), ViewerError> {
-        let n = self.image.num_loaded_frames();
-        if n > FRAMES_MAX {
+        let needed = self
+            .image
+            .frame_by_keyframe(0)
+            .map_or_else(|| self.image.num_loaded_frames(), |f| f.index());
+        if needed > FRAMES_MAX {
             return Err(err(
                 ErrorKind::Corrupt,
                 "JPEG XL: too many frames before the first keyframe",
             ));
         }
-        // 인덱스 `n`은 적재 중인 프레임(머리만 읽힘)이다.
-        if (0..=n).any(|i| {
+        if (0..=needed).any(|i| {
             self.image
                 .frame(i)
                 .is_some_and(|f| f.header().flags.splines())

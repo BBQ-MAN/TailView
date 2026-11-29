@@ -577,6 +577,11 @@ fn jxl_input_that_the_decoder_never_consumes_ends_instead_of_looping() {
 /// `JXL_RGB_8X4` 머리에 방향 칸을 끼워 넣은 코드스트림(비트 단위 재조립): `extra_fields`를 켜고 방향 3비트·내장 크기·미리보기·애니메이션
 /// 없음 3비트를 넣고, 확장(2비트)·`default_m`(1비트) 앞에 톤 매핑 `all_default`를 넣는다. 프레임 데이터는 바이트 경계부터 그대로.
 fn jxl_with_orientation(orientation: u8) -> Vec<u8> {
+    jxl_with_fields(orientation, false)
+}
+
+/// `jxl_with_orientation`에 `animated`면 애니메이션 머리(틱 100/1, 반복 0, 타임코드 없음)도 켠다(프레임에 지속 시간 칸이 생기므로 **머리만** 돌려준다).
+pub(super) fn jxl_with_fields(orientation: u8, animated: bool) -> Vec<u8> {
     use jxl_bitstream::Bitstream;
     use jxl_oxide::image::{ImageHeader, SizeHeader};
     use jxl_oxide_common::Bundle;
@@ -594,7 +599,10 @@ fn jxl_with_orientation(orientation: u8) -> Vec<u8> {
     let mut out: Vec<bool> = (0..=all_default_at).map(bit).collect();
     out.push(true); // extra_fields
     out.extend((0..3).map(|i| (orientation - 1) >> i & 1 == 1));
-    out.extend([false; 3]); // 내장 크기·미리보기·애니메이션 없음
+    out.extend([false, false, animated]); // 내장 크기·미리보기 없음, 애니메이션 여부
+    if animated {
+        out.extend([false; 7]); // tps 분자·분모·반복 횟수 선택 0(각 2비트) + 타임코드 없음
+    }
     out.extend((all_default_at + 2..end - 3).map(bit));
     out.push(true); // 톤 매핑 all_default
     out.extend((end - 3..end).map(bit)); // 확장 0(2비트) + default_m
@@ -609,7 +617,9 @@ fn jxl_with_orientation(orientation: u8) -> Vec<u8> {
                 .fold(0u8, |a, (i, &b)| a | u8::from(b) << i)
         })
         .collect();
-    bytes.extend_from_slice(&src[end.div_ceil(8)..]);
+    if !animated {
+        bytes.extend_from_slice(&src[end.div_ceil(8)..]); // 애니메이션이면 머리만(프레임은 부르는 쪽이 지속 시간 칸을 넣어 쓴다)
+    }
     bytes
 }
 
