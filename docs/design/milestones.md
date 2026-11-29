@@ -23,7 +23,7 @@ MVP = M1~M3. 이후는 아래 순서. `R*`은 기술 조사 마일스톤(코드 
 | M6 | 썸네일·파일 선택창·정렬 확장 | #B2 #B3 #B4 #B5(확장) #A6 #A7 #A11. 썸네일 목록 | 썸네일 생성 벤치, 폴더 감시 테스트, 목록 캐시 무효화 테스트 | P8 | 예 | awaiting-device |
 | M7 | 메타데이터 | #J1 #J2(포맷별은 M9 이후 채움) #J3 #J4 #J5 | EXIF·XMP 손상 입력 테스트, AI 프롬프트 파서 테스트 | - | 예 | awaiting-device |
 | M8 | 파일 관리 | #A4 #A10 #K1(완전 삭제·긴 경로) #K2 #K3 #K4 #K5 #K6 #K7 #K8 #J6 | 덮어쓰기·이동 안전 테스트(원본 보존), 클립보드 왕복 테스트 | - | 예 | awaiting-device |
-| M9 | 포맷 확장 | #G1(PSD·DDS·JXR·J2K·JP2·TGA·TIFF·PCX·PNM·BPG·CgBI) #G2 #G3 #G4 #F1(AVIF·BPG 애니·UGOIRA) #H3(HDR 이미지를 SDR로 톤 매핑) | 포맷별 디코드·손상 테스트, 크레이트 라이선스 판정 | P1 | 아니오 | todo |
+| M9 | 포맷 확장 | #G1(PSD·DDS·JXR·J2K·JP2·TGA·TIFF·PCX·PNM·BPG·CgBI) #G2 #G3 #G4 #F1(AVIF·BPG 애니·UGOIRA) #H3(HDR 이미지를 SDR로 톤 매핑) | 포맷별 디코드·손상 테스트, 크레이트 라이선스 판정 | P1 | 아니오 | awaiting-device (M9a·M9b·M9c 커밋. AVIF·SVG는 기본 꺼짐 기능 `avif`·`svg`(D-152·D-158, 켜는 조건은 사용자 판단). 미지원·이월: BPG·애니 AVIF·TIFF 여러 쪽·DNG JXL 미리보기·실물 RAW 확인 — D-132·D-144·D-157·D-161) |
 | M10 | HEIC·CLIP | #G6 #G7 (HEIC 방식·CLIP 해석 범위는 `tech-candidates.md` 판정을 따른다) | 포맷별 디코드·손상 테스트, 특허·라이선스 결정 기록 | P1 | 아니오 | todo |
 | M11 | 색 관리·보기 처리 | #I1 #I2 #I3 #E1 #E2 #E3 #E5 #E6 (보기용, 파일 안 바뀜) | 색 변환 정확도 테스트, 필터 셰이더 골든 이미지 테스트 | P10(신규) | 예 | todo |
 | R1 | 조사: HDR 출력 경로 | egui/wgpu HDR 표면(Windows DXGI·macOS EDR) 시제품, 톤 매핑 방식. #H1 #H2의 선행 | 시제품 스크린샷·결정 기록 | - | 예 | todo |

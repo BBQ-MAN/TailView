@@ -37,5 +37,14 @@
 | 14c | M8 평가·보안 리뷰·수정 | sonnet | done | 평가 1회차 PASS 8.0, 보안 리뷰 HIGH 1(완전 삭제 Shift+Enter 우회)·MED 5 수정 2회차 반영, verify 통과(직접 확인). D-114(이월). 수정 뒤 재평가는 하지 않음. M8 상태 awaiting-device(실기기 M8-01~17) |
 | 14d | FIX-1 M8 Rust 리뷰 반영 | tdd-guide(sonnet) | done | MED 6건(이동 썸네일 키·이름 창 닫힘·편집기 락·클립보드 락/패닉·저장 선검사). D-115. 커밋 63ebf51 |
 | 15 | 3회차 보고서 | 직접 | done | docs/review/tailview-review-20261129.html. M9 이후는 예산 판단으로 시작하지 않음(라이선스 검토부터 포맷 10여 종). 다음: 실기기 확인 → M9, 사용자 판단 D-114·D-95·D-84 |
+| 16a | M9 라이선스·특허 판정 | codec-license-analyst(opus) | done | D-116~D-123. 커밋 7eb2f8d. 사용자 확인 대상: D-123 코덱 특허(AV1 풀 등), D-116 MSRV 1.99 |
+| 16b | M9a TIFF·TGA·PNM·QOI·ICO·HDR·EXR·DDS·PCX·CgBI·톤 매핑 | tdd-guide(sonnet) | done | 평가 1회차 PASS 7.95, 보안 HIGH 3(EXR 자료 창 96 GB abort·HDR/EXR 머리 증폭·ICO 안 PNG iCCP 폭탄)·MED 1 → 2회차 수정, Rust 리뷰 MED 5 → 3회차. D-124~D-137. 코어 시험 1089→1180. 커밋 5480693 |
+| 16c | M9b PSD·PSB·J2K/JP2·JXL·JXR | tdd-guide(sonnet) | done | 평가 1회차 **FAIL 6.98**(JXL brotli 박스 폭탄 등), 보안 CRITICAL 1(JXL 프레임 사슬 스택 오버플로)·HIGH 2 → 2회차 수정, Rust 리뷰 HIGH 1(구조) → 3회차. 수정 뒤 재평가는 하지 않음. D-138~D-151. rust-version 1.99, 바이너리 +18.6%. 코어 1241. 커밋 385eedb |
+| 16d | M9c AVIF·SVG·UGOIRA·RAW 미리보기 | tdd-guide(sonnet) | done | 평가 1회차 **FAIL 6.85**, 보안 CRITICAL 1(SVG 참조 사슬)·HIGH 3 → 2회차, Rust 리뷰 HIGH 3(style 재귀 abort 등) → 3회차. **AVIF(rav1d abort)·SVG(렌더 취소 불가)는 기본 꺼짐 기능**. 수정 뒤 재평가는 하지 않음. D-152~D-161. 코어 기본 1274·기능 켬 1319. 커밋 8db87d6 |
+| 17 | M10 HEIC·CLIP | - | 미착수 | CLIP은 D-21 사용자 판단 대기, HEIC는 OS 디코더용 unsafe 격리 크레이트(D-26)·실기기 필요. 예산 판단으로 시작하지 않음 |
+| 18 | M11 색 관리·보기 처리 | - | 미착수 | 남은 예산으로 끝낼 수 없다고 판단(반쯤 하다 멈추지 않는 방침) |
+| 19 | 4회차 보고서 | 직접 | done | docs/review/tailview-review-20261130.html |
 
 ## 메모
+- 4회차: `target/eval-tmp/`(5.7 GB)와 리뷰어가 `/tmp`에 만든 161 MB는 끝에 삭제함. 삭제 훅(Fact-Forcing Gate)은 사실을 적은 뒤 **같은 명령을 한 번 더 보내면** 통과시킨다(첫 시도 직후 사실 제시만으로는 막힘). 하위 에이전트는 이를 우회하지 않고 남겼다.
+- 4회차: M9b·M9c는 수정 뒤 전체 재평가를 하지 않았다. 다음 회차 첫 일로 재평가.

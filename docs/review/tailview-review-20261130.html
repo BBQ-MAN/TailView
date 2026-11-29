@@ -1,0 +1,67 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리뷰(tailview) 검토 보고서 2026-11-30</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.55}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}h3{margin-top:24px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리뷰(tailview) — 사용자 검토 보고서 (2026-11-30, 4회차)</h1>
+<p>대상: 황일현 님. 범위: M9 포맷 확장(라이선스 판정 → M9a → M9b → M9c). 평가·리뷰·수정을 거친 묶음마다 로컬 커밋을 쌓았다(<b>push는 하지 않았다</b>, 방침). M10·M11은 시작하지 않았다(1절).</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 다음 단계</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">포맷 약 30종(확장자 42개, 기능을 켜면 45개)을 열게 됐다. 마지막 <span class="ok">./verify.sh · ./verify.sh --windows 통과</span>(코어 시험 기본 1274·기능 켬 1319, UI 300; 3회차 시작 때 코어 약 1089). 시작 때 트리도 통과였다. M9는 <code>awaiting-device</code>.</p>
+<ul>
+<li><b>열리는 것:</b> TIFF(첫 쪽)·TGA·PNM·QOI·ICO·Radiance HDR·OpenEXR·DDS(BC1~7)·PCX·Apple CgBI PNG / PSD·PSB·32비트 PSD·JPEG 2000(J2K·JP2)·JPEG XL(첫 프레임)·JPEG XR / UGOIRA(ZIP) / RAW 내장 JPEG 미리보기(DNG·CR2·NEF·NRW·ARW·SR2·ORF·RW2·PEF, RAF·CR3·CRW). HDR 소스(EXR·HDR·BC6H·32비트 PSD·JXL)는 자체 CPU 톤 매핑으로 SDR 표시.</li>
+<li><b>기본 꺼짐으로 둔 것 둘:</b> <b>AVIF</b>(<code>avif</code> 기능)는 rav1d가 AV1 프레임 머리 <b>한 바이트</b>만 변조돼도 프로세스가 SIGABRT로 죽고 <code>catch_unwind</code>로 못 잡는다(릴리스도 동일, 재현 시험 있음). <b>SVG</b>(<code>svg</code> 기능)는 resvg가 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다. 구현·시험·선검사 방어는 모두 들어 있고 <code>./verify.sh</code>가 기능을 켠 채 따로 돈다. 켤지는 사용자 판단(2절).</li>
+<li><b>평가:</b> M9a 1회차 PASS 7.95. M9b·M9c는 1회차 <span class="warn">FAIL</span>(6.98·6.85)이었다. 평가자가 직접 만든 적대적 입력(작은 파일이 GB를 요구, 시간 폭탄)이 되풀이되는 부류를 잡았다. <b>M9b·M9c는 수정 뒤 전체 재평가를 하지 않았다</b>(보안·Rust 리뷰 재확인과 verify만; 3회차와 같은 방식). 재평가가 필요하면 다음 회차 첫 일로 한다.</li>
+<li><b>리뷰가 잡은 실제 결함(전부 수정):</b> EXR 자료 창 하나로 96 GB 할당 요청→abort / HDR·EXR 머리 줄 수 무제한으로 파일 64 MiB→RSS 2 GB / ICO 안 PNG가 iCCP 폭탄 방어를 우회 / JXL 참조 프레임 1만 개 사슬이 스택 오버플로 / JXL brotli 박스 폭탄 585 KB→4 GiB / J2K 정밀 구역·계층 선언 / SVG 참조 사슬 스택 오버플로와 <code>style:style:…</code> 무한 재귀(Rust 리뷰가 재현) / CRW 자기 참조 레코드 20초 CPU. 모두 "외부 크레이트가 읽기 전에 우리가 선검사"로 막았고 회귀 시험이 있다.</li>
+<li><b>이번에 안 한 것:</b> <b>M10 HEIC·CLIP</b>(CLIP은 D-21 사용자 판단 대기, HEIC는 OS 디코더용 unsafe 격리 크레이트가 필요하고 Windows는 실기기 없이 검증 불가), <b>M11 색 관리·보기 처리</b>(남은 예산으로 끝낼 수 없다고 판단, 반쯤 하다 멈추지 않는 방침). RAR(D-09)은 넣지 않았다. 사용자 판단 대기 항목은 건드리지 않았다.</li>
+<li><b>임시 파일:</b> 평가·리뷰가 남긴 <code>target/eval-tmp/</code>(5.7 GB)와 리뷰어가 <code>/tmp</code>에 만든 161 MB는 마지막에 직접 지웠다(삭제 훅이 사실 제시 뒤 같은 명령을 두 번째 시도에서 허용). 지금 남은 것은 없다.</li>
+<li>평가·리뷰 하위 에이전트가 시험 안에서 만든 파일은 코드로 조립한 것뿐이고 저장소에 샘플 파일은 없다.</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함, 전부 <code>docs/decisions.md</code>)</h2>
+<table><tr><th>ID</th><th>항목</th><th>채택안 / 추천</th><th>되돌리는 비용</th></tr>
+<tr><td>D-152</td><td><b>AVIF 켜기</b></td><td>채택안: 기본 꺼짐(<code>--features avif</code>). 켜는 조건: AVIF 디코드를 <b>하위 프로세스로 격리</b>하거나 rav1d가 abort 경로를 고친 판이 나올 때. 추천: 기다린다(이 앱의 "죽지 않는다" 원칙). x86_64 빌드는 nasm 필요(CI 초안에 버전 고정 스텝).</td><td>낮음</td></tr>
+<tr><td>D-158</td><td><b>SVG 켜기</b></td><td>채택안: 기본 꺼짐(<code>--features svg</code>). 켜는 조건: 렌더를 하위 프로세스로 격리하거나 resvg에 취소 지점이 생길 때. 선검사(참조 사슬 ≤ 32·필터·CSS·레이어 메모리 상한·외부 참조 전부 차단·data URL 이미지 끔)는 이미 있다. 한계: 막지 못한 시간 폭탄은 스레드 최대 3개를 쥔 채 남는다. 추천: 하위 프로세스 격리를 M10 이후에 한 번에 AVIF·SVG에 적용.</td><td>낮음</td></tr>
+<tr><td>D-123</td><td>코덱 특허 위험</td><td>AVIF·J2K·JXR·JXL·DDS 모두 넣음. AV1은 AOMedia 무상 허락 문서가 있으나 Sisvel 등 유료 풀 주장·소송이 공존. J2K는 공식 보증 없음, JXL은 Microsoft rANS 특허 존재(해당 여부 다툼). <b>배포 전 법률 검토 항목.</b> 법률 판단이 아니라 공개 자료 요약.</td><td>낮음(포맷 모듈·플래그)</td></tr>
+<tr><td>D-116</td><td>MSRV 1.95 → 1.99</td><td>jxr 등이 1.99를 요구해 M9b 커밋에서 올림. 기본 빌드가 이제 Rust 1.99 이상 필요. 추천: 이대로.</td><td>낮음(jxr·avif를 빼야 내림)</td></tr>
+<tr><td>D-141·D-147</td><td>JXR·JXL을 <b>기본 켬</b></td><td>JXR: 자체 변이 퍼징 64,977건 통과(시드는 jxr 인코더 산출물뿐). JXL: 프레임 수 32 상한·스플라인 프레임 거부·컨테이너 박스 직접 해석. 둘 다 신생·젊은 크레이트라 <b>실제 외부 도구 파일로 확인 못 함</b>. 추천: 켜 두고 실기기 M9-03에서 확인, 실패 시 기능만 끈다.</td><td>낮음</td></tr>
+<tr><td>D-143·D-149</td><td>큰 JXL·JP2 한계</td><td>한 장 512 MiB 상한 때문에 RGB JXL은 약 17 MP, <code>cdef</code> 든 RGBA JP2는 약 9 MP까지. <b>24 MP 카메라 JXL은 열리지 않는다.</b> 상한을 올리면 P6(메모리) 목표와 부딪힘(D-39와 같은 문제). 추천: 사용자가 D-39를 정할 때 같이 본다.</td><td>중간</td></tr>
+<tr><td>D-139·D-145</td><td>직접 의존 승격(<code>jxl-color</code>·<code>jxl-grid</code>·<code>jxl-bitstream</code>·<code>jxl-oxide-common</code>·<code>rayon</code>)</td><td>Cargo.lock의 패키지·판은 그대로, 우리 의존 목록만 늘었다(deny 통과, 새 예외 없음). 금지로 보면 되돌릴 수 있으나 ICC 크기 선검사와 오류 분류가 거칠어진다.</td><td>낮음</td></tr>
+<tr><td>D-122</td><td>HDR→SDR 톤 매핑은 자체 연산자</td><td>무릎 0.75+확장 Reinhard(8.0에서 흰색), 선형 1.0이 약 243. gainforge는 moxcms 두 벌이 되어 보류. M12 셰이더와 같은 식. 보기에 어둡거나 밝으면 식만 바꾼다.</td><td>낮음</td></tr>
+<tr><td>D-125·D-130</td><td>TIFF 첫 쪽만 · ICO 선택 규칙</td><td>여러 쪽 TIFF의 쪽 이동은 이월. ICO는 "가장 큰 한 장"이 아니라 image의 규칙(색 깊이 우선). 추천: 이대로, 불편하면 다음 회차.</td><td>낮음</td></tr>
+<tr><td>D-138·D-144</td><td>PSD는 자체 리더 하나로</td><td>zune-psd는 회색·RGB만 되고 길이 확인 전에 큰 버퍼를 잡아 미채택. 레이어 합성은 안 함(병합 이미지만). PSD·JXL의 EXIF·XMP 읽기는 이월(정보 창은 형식 이름·크기만).</td><td>낮음</td></tr>
+<tr><td>D-157·D-161</td><td>RAW는 내장 JPEG 미리보기만</td><td>RAF·CR3·CRW는 <b>공개 문서 기억에 기대 작성해 합성 파일로만 검증</b>했다(틀려도 안전하게 "지원 안 함"으로 끝남). ORF·RW2는 큰 미리보기(MakerNote)를 안 봐 작은 썸네일만 나올 수 있다. 실제 카메라 파일은 실기기 M9-04.</td><td>낮음</td></tr>
+<tr><td>D-21</td><td>CLIP(.clip) — M10</td><td>사용자 판단 대기 그대로. 이번에 건드리지 않음.</td><td>-</td></tr>
+<tr><td>이전 보고서에서 이어짐</td><td>D-60·D-82·D-09(RAR)·D-20(bz2)·D-39·D-40·D-31·D-07·D-114·D-95·D-84·D-113</td><td>그대로 대기(잠정안 유지)</td><td>-</td></tr></table>
+
+<h2 id="s3">3. 만든 것 (커밋 4개 + 이 보고서)</h2>
+<table><tr><th>커밋</th><th>내용</th></tr>
+<tr><td>7eb2f8d</td><td><b>M9 판정</b> (D-116~D-123): 라이선스·특허를 원 출처(LICENSE 원문·전이 의존성 전체)로 재확인. 막는 라이선스는 없음. AVIF는 x86_64 빌드에 nasm 필요, 새 deny 예외 3건(avif-parse MPL-2.0·to_method CC0·paste 경고).</td></tr>
+<tr><td>5480693</td><td><b>M9a</b> (D-124~D-137): TIFF·TGA·PNM·QOI·ICO·HDR·EXR·DDS·PCX·CgBI와 톤 매핑 모듈. 형식은 내용(매직)으로 판별. 외부 크레이트 전에 머리 상한·선언 크기 대비 길이 선검사(<code>precheck.rs</code>). 큰 TIFF의 IFD0를 오프셋으로 읽어 정보 창에 크기·EXIF. 바이너리 +5.8%.</td></tr>
+<tr><td>385eedb</td><td><b>M9b</b> (D-138~D-151): PSD·PSB·32비트(자체, 100 MP RGB8 97 ms)·J2K/JP2(hayro)·JXL(jxl-oxide, 컨테이너 박스를 우리가 직접 풀어 brob 폭탄 차단)·JXR(jxr). rust-version 1.99. 바이너리 +18.6%(rayon·JXR/JXL). JXL 오류는 OutOfMemory/Corrupt를 구별.</td></tr>
+<tr><td>8db87d6</td><td><b>M9c</b> (D-152~D-161): AVIF(기본 꺼짐)·SVG(기본 꺼짐)·UGOIRA(ZIP+animation.json, 기존 애니메이션 재생 틀 재사용)·RAW 미리보기. <code>ErrorKind::FeatureOff</code> + 한국어·영어 안내, <code>IMAGE_EXTENSIONS</code>는 기능에 따라 42/45개. 바이너리 +3.7 MiB(기본 31,007,872 B, 3회차 시작 때 21.7 MB).</td></tr></table>
+<p>새 의존성은 전부 허용 목록 라이선스이고 C 빌드·네트워크 접근 <code>build.rs</code>는 없다(<code>syn 1</code>·<code>target-features</code>·<code>jxr-math</code>의 build.rs는 코드 생성뿐). UI 변경은 정보 창의 형식 이름 한 줄과 파일 선택 필터뿐이다.</p>
+
+<h2 id="s4">4. 검증</h2>
+<table><tr><th>명령</th><th>결과</th></tr>
+<tr><td><code>./verify.sh</code> (fmt·clippy·test·gpu·control·<b>avif</b>·deny·policy·layers·nocontrol·build)</td><td><span class="ok">통과</span> — 마지막 커밋 직전 직접 실행</td></tr>
+<tr><td><code>./verify.sh --windows</code> (+windows·winctl: <code>cargo check --target x86_64-pc-windows-msvc</code>)</td><td><span class="ok">통과</span></td></tr>
+<tr><td><code>cargo test -p tailview-core --lib</code></td><td>기본 1274 통과·4 무시 / <code>--features avif,svg</code> 1319 통과·5 무시 / jxr 끈 빌드 통과</td></tr>
+<tr><td><code>cargo test -p tailview-ui --lib</code></td><td>300 통과·1 무시</td></tr>
+<tr><td>평가자 변이 퍼징(접두 잘림 + 덮어쓰기·삽입·삭제·잘라내기·특수값)</td><td>M9b: PSD 약 13만·J2K 약 13만·JXL 약 16만·JXR 약 38만 건, M9c: 포맷당 4,000건. 패닉 0·5초 초과 0. 시드가 우리 코드가 만든 합성 파일이라 실제 외부 파일은 실기기에서</td></tr>
+<tr><td>예약 계수 실측(계수 할당기로 힙 최고점 ÷ <code>plan.transient_bytes</code>)</td><td>M9a 전 형식 ≤ 1.00(DDS 비압축은 여유 0.7 MB), M9b 재실측 ≤ 1.00(D-143의 첫 서술이 틀려 D-149로 정정), AVIF 0.52~0.78, SVG는 평평한 문서만 0.65라 레이어 항을 더해 상한(256 MiB)으로 막음</td></tr>
+<tr><td>정확도(평가자 독립 대조)</td><td>PSD 약 60개 수식 기대값과 오차 0(Lab ±1), J2K/JP2는 Pillow(OpenJPEG), JXL은 libjxl(imagecodecs)과 8비트 무손실 오차 0</td></tr></table>
+<p><b>검증하지 못한 것:</b> 실제 Photoshop·카메라·휴대폰 파일, PQ/HLG JXL·AVIF 큰 파일의 실측, 애니메이션 JXL·JP2 팔레트·CMYK, 시스템 글꼴 로딩 메모리(약 400~500 MiB, SVG 기능 뒤), 퍼저(cargo-fuzz) 장시간 실행(입력 목록만 <code>fuzzing-plan.md</code>에), 해제 후 재평가.</p>
+
+<h2 id="s5">5. 실기기 확인 (개발 끝난 뒤 한 번에, <code>docs/checklists/device-checklist.md</code>)</h2>
+<p>M9-01~M9-06이 새로 쌓였다: 파일 열기 대화상자 필터에 새 확장자가 보이는지(M9-01·02), 실제 PSD·JP2·JXL·JXR(M9-03), 실제 RAW(Canon·Nikon·Sony·Olympus·Panasonic·Pentax·Fujifilm·DNG)(M9-04), 실제 SVG·UGOIRA(M9-05), AVIF 기능 빌드의 실제 파일(M9-06, <b>깨진 AVIF는 열지 말 것</b>). 이전 M1~M8 항목은 그대로 대기.</p>
+
+<h2 id="s6">6. 다음 단계 (추천 순서)</h2>
+<ol>
+<li>사용자 판단: D-152·D-158(AVIF·SVG를 켤 조건), D-123(특허 검토 시점), D-116(MSRV), D-143(큰 JXL·메모리 상한과 D-39), D-21(CLIP) + 이전 대기 항목.</li>
+<li>다음 회차 시작: <b>M9b·M9c 전체 재평가</b>(수정 뒤 평가를 건너뛰었다). 그다음 <b>M11 색 관리·보기 처리</b>(moxcms, 디스플레이 프로파일, 필터·밝기 셰이더 골든 테스트 — M10과 독립이라 먼저 가도 된다).</li>
+<li>M10: D-21(CLIP) 결정과 HEIC용 격리 크레이트(<code>tailview-platform</code>, D-26)를 함께. 같은 시기에 <b>AVIF·SVG 디코드의 하위 프로세스 격리</b>를 설계하면 두 기능을 기본으로 켤 수 있다.</li>
+<li>실기기 확인(M1~M9 전부)을 한 번에. 포맷은 특히 M9-03·M9-04(외부 도구가 만든 실제 파일).</li>
+<li>push 여부: 아직 하지 않았다. 요청하면 한다.</li>
+</ol>
+</body></html>
