@@ -56,7 +56,10 @@ pub use command::{
 };
 pub use decode::{DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Plan, decode, plan};
 pub use delete::{ConfirmDelete, DeleteTarget, FileIdentity, Trasher};
-pub use editor::{EditTarget, EditorEntry, Prepared, TempArea, prepare_launch, validate_editor};
+pub use editor::{
+    EditTarget, EditorEntry, Prepared, Staged, TempArea, finish_launch, prepare_launch,
+    stage_launch, validate_editor,
+};
 pub use error::{ErrorKind, ViewerError};
 pub use fileops::{
     Collision, FileOpTask, FileSettings, OpKind, Plan as FilePlan, Progress, Report, Step,

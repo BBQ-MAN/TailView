@@ -129,6 +129,8 @@ pub struct ViewerApp {
     /// 외부 편집기용 압축 풀기·붙여넣은 이미지의 임시 영역(종료·닫기 때 지운다)과 그 뿌리 폴더.
     temp: Arc<Mutex<tailview_core::TempArea>>,
     temp_root: PathBuf,
+    /// 임시 폴더 정리를 작업 스레드가 쓰는 중이라 미뤘다.
+    temp_cleanup_pending: bool,
     /// 작업 스레드(편집기 준비·저장·붙여넣기 변환)의 결과 채널.
     bg_tx: Sender<files::BgDone>,
     bg_rx: Receiver<files::BgDone>,
@@ -286,6 +288,7 @@ impl ViewerApp {
             clipboard: Arc::new(Mutex::new(Box::new(SystemClipboard))),
             temp: Arc::new(Mutex::new(tailview_core::TempArea::new(temp_root.clone()))),
             temp_root,
+            temp_cleanup_pending: false,
             bg_tx,
             bg_rx,
             files_ui: files_ui::FilesUi::default(),
@@ -515,7 +518,7 @@ impl ViewerApp {
         let effects = self.viewer.execute(command);
         self.apply(effects);
         if closing {
-            self.cleanup_temp();
+            self.cleanup_temp(false);
         }
     }
 
@@ -609,6 +612,7 @@ impl ViewerApp {
         self.poll_drop();
         self.poll_fileop();
         self.poll_bg();
+        self.retry_temp_cleanup();
         self.sync_list_revision();
         self.meta_begin_frame();
         #[cfg(feature = "control")]
@@ -761,7 +765,7 @@ impl eframe::App for ViewerApp {
 
     fn on_exit(&mut self) {
         self.save_settings_now();
-        self.cleanup_temp();
+        self.cleanup_temp(true);
     }
 }
 

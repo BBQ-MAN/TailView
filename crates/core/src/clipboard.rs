@@ -114,8 +114,18 @@ impl ClipImage {
         })
     }
 
+    /// 필드가 공개라 크기와 버퍼 길이가 어긋난 값이 올 수 있다: 인코더가 단언으로 패닉하기 전에 거른다(Rust 리뷰 M-7).
+    fn check_consistent(&self) -> Result<(), ViewerError> {
+        let want = rgba_len(self.width, self.height);
+        if self.width == 0 || self.height == 0 || want != Some(self.rgba.len()) {
+            return Err(err(ErrorKind::Corrupt, "image buffer size mismatch"));
+        }
+        Ok(())
+    }
+
     /// PNG(메타데이터 없음).
     pub fn to_png(&self) -> Result<Vec<u8>, ViewerError> {
+        self.check_consistent()?;
         let mut out = Vec::new();
         image::codecs::png::PngEncoder::new(&mut out)
             .write_image(
@@ -130,6 +140,7 @@ impl ClipImage {
 
     /// JPEG(메타데이터 없음). 투명은 흰색 위에 합성한다.
     pub fn to_jpeg(&self, quality: u8) -> Result<Vec<u8>, ViewerError> {
+        self.check_consistent()?;
         let mut rgb = Vec::new();
         rgb.try_reserve_exact(self.rgba.len() / 4 * 3)
             .map_err(|_| err(ErrorKind::OutOfMemory, "jpeg buffer"))?;
@@ -362,6 +373,10 @@ pub fn save_image(img: &ClipImage, path: &Path, replace: bool) -> Result<PathBuf
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // 덮어쓰지 않는 저장은 큰 이미지를 인코딩하기 전에 이름이 이미 있는지부터 본다(확정은 `write_bytes`가 다시 한다).
+    if !replace && std::fs::symlink_metadata(crate::fileops::long_path(&dir.join(name))).is_ok() {
+        return Err(err(ErrorKind::AlreadyExists, "name taken"));
+    }
     let bytes = match fmt {
         SaveFormat::Png => img.to_png()?,
         SaveFormat::Jpeg => img.to_jpeg(92)?,

@@ -948,3 +948,65 @@ fn a_list_change_signal_makes_the_strip_send_its_demand_again_even_with_the_same
     h.frame();
     assert_eq!(h.app.thumbs.sends, settled + 2, "list_revision 동기화");
 }
+
+/// Rust 리뷰 M-5: 붙여넣기 스레드가 클립보드를 쥐고 있으면 UI는 기다리지 않고 "사용 중" 알림을 낸다.
+#[test]
+fn copying_while_another_thread_holds_the_clipboard_reports_busy_instead_of_blocking() {
+    let (_dir, _a, mut h) = two_files("files-clip-busy");
+    fake_clip(&mut h, None);
+    let shared = Arc::clone(&h.app.clipboard);
+    let held = shared.lock().unwrap();
+    h.app.run(Command::CopyImage);
+    assert_eq!(notice(&h), Some(Notice::ClipboardFailed(ErrorKind::Busy)));
+    drop(held);
+    h.app.run(Command::CopyImage);
+    assert_eq!(notice(&h), Some(Notice::ClipboardCopied(ClipKind::Image)));
+}
+
+/// Rust 리뷰 M-7: 클립보드에 쓰다 패닉해도 앱은 살아 있고 알림이 뜬다.
+#[test]
+fn a_panic_while_writing_the_clipboard_becomes_a_notice() {
+    struct PanicsOnSet;
+    impl ClipboardPort for PanicsOnSet {
+        fn set_image(&mut self, _: &ClipImage) -> Result<(), ViewerError> {
+            panic!("OS 클립보드 쓰기 패닉을 흉내 낸다")
+        }
+        fn set_files(&mut self, _: &[PathBuf]) -> Result<(), ViewerError> {
+            panic!("OS 클립보드 쓰기 패닉을 흉내 낸다")
+        }
+        fn get_image(&mut self) -> Result<RawBitmap, ViewerError> {
+            Err(ViewerError::new(ErrorKind::NotFound, "x"))
+        }
+    }
+    let (_dir, _a, mut h) = two_files("files-clip-set-panic");
+    h.app.set_clipboard(Box::new(PanicsOnSet));
+    h.app.run(Command::CopyImage);
+    assert_eq!(
+        notice(&h),
+        Some(Notice::ClipboardFailed(ErrorKind::Internal))
+    );
+    h.app.run(Command::CopyFile);
+    assert_eq!(
+        notice(&h),
+        Some(Notice::ClipboardFailed(ErrorKind::Internal))
+    );
+    h.frame();
+}
+
+/// Rust 리뷰 M-3: 작업 스레드가 임시 영역을 쥐고 있으면 닫기는 기다리지 않고 정리를 미룬다가 풀리면 지운다.
+#[test]
+fn closing_while_the_temp_area_is_busy_defers_the_cleanup_instead_of_blocking() {
+    let (_dir, _a, mut h) = two_files("files-temp-busy");
+    let temp = Arc::clone(&h.app.temp);
+    let file = lock(&temp).write("png", b"x").unwrap();
+    {
+        let held = lock(&temp);
+        h.app.run(Command::Close);
+        assert!(h.app.temp_cleanup_pending, "미뤘다");
+        assert!(file.exists());
+        drop(held);
+    }
+    h.frame();
+    assert!(!h.app.temp_cleanup_pending);
+    assert!(!file.exists(), "풀린 뒤 지웠다");
+}

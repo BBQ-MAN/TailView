@@ -1120,3 +1120,61 @@ fn opening_a_bookmark_with_a_rejected_path_never_touches_the_file_system() {
     assert!(f.run(Command::BookmarkOpen(None)).is_empty());
     assert_eq!(f.v.notice(), Some(&Notice::BookmarkMissing));
 }
+
+/// Rust 리뷰 M-1: 이동이 끝난 뒤 `ForgetThumb`의 지문은 이동 전 목록의 지문과 같다(원본이 사라진 뒤에는 mtime을 못 읽는다).
+#[test]
+fn after_a_move_the_forgotten_thumbnail_stamp_is_the_one_from_before_the_move() {
+    let mut f = fx(&["a.png", "b.png"], "a.png");
+    let lib = TempDir::new();
+    let mut s = FileSettings::default();
+    s.library[0] = Some(lib.path().to_path_buf());
+    s.library_move = true;
+    f.v.set_file_settings(s);
+    let before = crate::source::stat_stamp(&f.id("a.png")).unwrap();
+    assert!(before.mtime.is_some());
+    let eff = f.run(Command::LibrarySend(0));
+    let (_, out) = f.finish(&eff).unwrap();
+    assert!(!f.path("a.png").exists());
+    assert!(
+        out.contains(&Effect::ForgetThumb {
+            id: f.id("a.png"),
+            stamp: before
+        }),
+        "{out:?}"
+    );
+}
+
+/// Rust 리뷰 M-2: 보던 파일이 바뀌면(열기·닫기·놓기) 이름 입력창은 닫힌다.
+#[test]
+fn the_rename_dialog_closes_when_the_shown_file_changes() {
+    for how in 0..3 {
+        let mut f = fx(&["a.png", "b.png"], "a.png");
+        f.run(Command::Rename);
+        assert!(f.v.rename_dialog().is_some());
+        match how {
+            0 => f.run(Command::Open(f.path("b.png"))),
+            1 => f.run(Command::Close),
+            _ => f.run(Command::Drop {
+                entries: vec![Entry::file(
+                    f.path("b.png"),
+                    crate::source::stat_stamp(&f.id("b.png")).unwrap(),
+                )],
+                append: false,
+            }),
+        };
+        assert!(f.v.rename_dialog().is_none(), "경우 {how}");
+    }
+}
+
+/// 확인이 없으면(또는 휴지통 확인이면) 무장 상태가 아니다(확정은 완전 삭제 확인에서만).
+#[test]
+fn confirm_armed_is_false_unless_a_permanent_confirmation_is_open() {
+    let mut f = fx(&["a.png"], "a.png");
+    for _ in 0..CONFIRM_ARM_FRAMES {
+        f.v.note_confirm_drawn();
+    }
+    assert!(!f.v.confirm_armed(), "확인이 없다");
+    f.run(Command::Delete);
+    f.arm();
+    assert!(!f.v.confirm_armed(), "휴지통 확인은 무장 대상이 아니다");
+}

@@ -811,3 +811,18 @@ Rust 리뷰(HIGH 1·MED 9)와 4b 평가 2회차(MED)의 반드시 항목. 항목
 - **L1** `O_NOFOLLOW`: 원본이 링크인 사진(흔하다)을 복사·이동하려면 링크를 따라가야 한다고 보았고, 열린 핸들로 일반 파일을 확인하고 이동은 (길이·mtime)을 다시 본다. 막으려면 사용자 요구 확인이 필요하다(사용자 판단).
 - **L3** 원본 mode·mtime 승계, **L8** 북마크 읽기 O_NONBLOCK·0600 저장, **L10** 임시 총량 상한, **L11** 이동 실패 알림에 "사본은 만들어졌음": 데이터 안전에 영향이 없거나(권한·시각) 문구·상한 설계가 필요해 다음 회차.
 - 평가 LOW 6(교차 볼륨 검증을 끄는 뮤턴트 T6)·A6(링크 뒤 임시 이름 삭제 실패): `Fs` 이음새가 링크·rename만 덮고 쓰기·삭제는 못 덮어 시험하려면 쓰기 이음새가 더 필요하다. LOW 7(UI 스레드의 동기 stat·`read_dir`·북마크 fsync), `group.rs` 평가 LOW 7·10 나머지: 로컬에서 수 ms이고 네트워크 폴더 개선은 `FileOpTask`가 계획 만들기까지 맡도록 바꾸는 큰 변경이라 이월.
+
+## D-115 M8 Rust 리뷰 처리(잠정 채택)
+
+처리(시험이 각각 지킨다):
+- **M-1** `Step::Move`가 계획 때의 원본 mtime을 담는다(`mtime`). `on_fileop_done`은 이동이 끝난 뒤 원본을 다시 stat하지 않고 그 값으로 `ForgetThumb`의 지문을 만든다. 시험: 이동 뒤 `ForgetThumb.stamp`가 이동 전 `stat_stamp`와 같다.
+- **M-2** 보던 파일이 바뀌는 `open`·`close`·`drop_files`·(다른 파일로의) `show_current`에서 이름 입력창을 닫는다. `apply_rename_text`의 대상 불일치 분기는 조용히 닫지 않고 `FileOpFailed(SourceChanged)`로 알린다. 시험: F2 → Open/Close/Drop → `rename_dialog()`가 `None`.
+- **M-3** `prepare_launch`를 `stage_launch`(재검증·압축 항목 풀기, 임시 영역을 안 쥠)와 `finish_launch`(임시 영역에 쓰기, 짧음) 두 단계로 갈랐다(`prepare_launch`는 둘을 이은 것). UI의 `cleanup_temp`는 `try_lock`이고 막히면 보류 표지를 세워 다음 프레임에 다시 한다(종료 때만 기다려서 지움). 시험: 임시 영역을 쥔 채 `Close` → 정리 보류 → 풀리면 지워짐.
+- **M-5·M-7** UI의 클립보드 쓰기(`with_clipboard`)는 `try_lock`(붙여넣기 스레드가 쥐면 `ClipboardFailed(Busy)`)과 `catch_unwind`(`Internal`)를 거친다. 시험 2. `ClipImage` 필드 비공개화는 `from_buffer`·`from_clipboard`·시험 구성 지점이 많아 이월하고, 대신 `to_png`·`to_jpeg`가 크기와 버퍼 길이가 어긋난 값을 인코더 패닉 전에 `Corrupt`로 거른다(시험).
+- **M-8** `save_image`: 덮어쓰지 않는 저장은 이름이 이미 있으면 인코딩 전에 `AlreadyExists`(인코딩이 실패할 이미지로 시험).
+- **LOW** `confirm_armed()`는 완전 삭제 확인이 열려 있을 때만 참이다.
+
+이월(하지 않음, 근거):
+- **M-4** 종료 때 작업 스레드 join: `FileOpTask`는 버리면 취소하고 파일 쓰기는 임시 파일 → 원자적 확정이라 중간 종료가 원본을 해치지 않는다(남는 것은 `.tailview-tmp-*` 임시 파일뿐). join은 종료를 늦출 수 있어 시작 때 임시 정리(D-113)와 함께 다음에.
+- **M-6** 북마크 창의 `items().to_vec()` 복제·행 가상화: 상한 1,000개라 프레임당 복제가 작고, 가상화는 측정(성능 목표) 없이 넣지 않는다.
+- 나머지 LOW 전부: 데이터 안전·보안에 영향이 없는 정리·문구·구조 항목이라 다음 정리 회차에.

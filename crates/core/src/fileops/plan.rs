@@ -45,6 +45,8 @@ pub enum Step {
         from: PathBuf,
         to: PathBuf,
         len: u64,
+        /// 계획 때의 원본 수정 시각(이동이 끝난 뒤에는 원본이 없어 못 읽는다: 썸네일 캐시 열쇠의 일부).
+        mtime: Option<std::time::SystemTime>,
     },
     Rename {
         from: PathBuf,
@@ -179,7 +181,12 @@ impl Plan {
             let from = from.clone();
             steps.push(match op {
                 TransferOp::Copy => Step::Copy { from, to, len },
-                TransferOp::Move => Step::Move { from, to, len },
+                TransferOp::Move => Step::Move {
+                    from,
+                    to,
+                    len,
+                    mtime: meta.modified().ok(),
+                },
             });
         }
         Ok(Self {

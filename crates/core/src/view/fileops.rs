@@ -62,7 +62,7 @@ struct Job {
 #[derive(Debug, Default)]
 pub(super) struct FileState {
     pub files: FileSettings,
-    rename: Option<RenameDialog>,
+    pub rename: Option<RenameDialog>,
     pub bookmarks: Bookmarks,
     bookmark_cursor: Option<usize>,
     job: Option<Job>,
@@ -128,7 +128,8 @@ impl Viewer {
     }
     /// 완전 삭제 확정을 받을 수 있는가(확인 창이 충분히 그려졌다).
     pub fn confirm_armed(&self) -> bool {
-        self.fm.confirm_frames >= CONFIRM_ARM_FRAMES
+        self.pending_delete.as_ref().is_some_and(|c| c.permanent)
+            && self.fm.confirm_frames >= CONFIRM_ARM_FRAMES
     }
     /// 파일 관리 설정 창이 열려 있는가.
     pub fn file_settings_open(&self) -> bool {
@@ -350,6 +351,7 @@ impl Viewer {
         // 입력창을 연 파일이 아직 목록의 보던 파일이어야 한다(아니면 아무것도 바꾸지 않고 닫는다).
         if self.source.as_ref() != Some(&SourceId::File { path: path.clone() }) {
             self.fm.rename = None;
+            self.notice = Some(Notice::FileOpFailed(ErrorKind::SourceChanged));
             return Vec::new();
         }
         if new == original {
@@ -543,12 +545,12 @@ impl Viewer {
                         ));
                     }
                 }
-                (_, Step::Move { from, len, .. }) => {
-                    let mtime = std::fs::symlink_metadata(from)
-                        .ok()
-                        .and_then(|m| m.modified().ok());
-                    effects.extend(self.file_gone(from.clone(), *len, mtime));
-                }
+                (
+                    _,
+                    Step::Move {
+                        from, len, mtime, ..
+                    },
+                ) => effects.extend(self.file_gone(from.clone(), *len, *mtime)),
                 (_, Step::Erase { target }) => {
                     effects.extend(self.file_gone(target.path.clone(), target.len, target.mtime));
                 }

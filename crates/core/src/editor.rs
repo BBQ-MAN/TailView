@@ -278,21 +278,26 @@ pub struct Prepared {
     pub args: Vec<OsString>,
 }
 
-/// 실행 준비: 편집기를 다시 확인하고, 압축 항목이면 임시 영역에 풀어 그 경로를 인자로 만든다. 대상이 없으면 인자에서
-/// 파일 자리를 뺀다.
-pub fn prepare_launch(
-    e: &EditorEntry,
-    target: Option<&EditTarget>,
-    area: &mut TempArea,
-) -> Result<Prepared, ViewerError> {
+/// 실행 준비 1단계에서 읽어 둔 것(임시 영역을 쥐지 않고 큰 압축 항목을 풀 수 있게 읽기와 쓰기를 가른다, Rust 리뷰 M-3).
+#[derive(Debug)]
+pub struct Staged {
+    editor: EditorEntry,
+    file: Option<PathBuf>,
+    /// 압축 항목이면 (확장자, 풀린 바이트): 2단계가 임시 영역에 쓴다.
+    extract: Option<(String, Vec<u8>)>,
+}
+
+/// 실행 준비 1단계: 편집기를 다시 확인하고, 압축 항목이면 메모리로 푼다(임시 영역은 건드리지 않는다).
+pub fn stage_launch(e: &EditorEntry, target: Option<&EditTarget>) -> Result<Staged, ViewerError> {
     validate_editor(e)?;
-    let file: Option<PathBuf> = match target {
-        None => None,
+    let (mut file, mut extract) = (None, None);
+    match target {
+        None => {}
         Some(EditTarget::File(p)) => {
             if is_rejected_path(p) {
                 return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));
             }
-            Some(p.clone())
+            file = Some(p.clone());
         }
         Some(EditTarget::Entry { id, name }) => {
             let ext = Path::new(name)
@@ -306,16 +311,43 @@ pub fn prepare_launch(
                 ));
             }
             let (bytes, _) = SourceReader.read(id, MAX_TEMP_BYTES)?;
-            Some(area.write(&ext, &bytes)?)
+            extract = Some((ext, bytes));
         }
-    };
-    let mut args = build_args(e, file.as_deref());
+    }
+    Ok(Staged {
+        editor: e.clone(),
+        file,
+        extract,
+    })
+}
+
+/// 실행 준비 2단계: 풀린 바이트를 임시 영역에 쓰고 인자를 만든다(짧게 끝난다).
+pub fn finish_launch(staged: Staged, area: &mut TempArea) -> Result<Prepared, ViewerError> {
+    let Staged {
+        editor: e,
+        mut file,
+        extract,
+    } = staged;
+    if let Some((ext, bytes)) = extract {
+        file = Some(area.write(&ext, &bytes)?);
+    }
+    let mut args = build_args(&e, file.as_deref());
     let mut exe = e.exe.clone();
     if is_app_bundle(&e.exe) {
         args.splice(0..0, [OsString::from("-a"), e.exe.clone().into_os_string()]);
         exe = PathBuf::from("/usr/bin/open");
     }
     Ok(Prepared { exe, args })
+}
+
+/// 실행 준비: 편집기를 다시 확인하고, 압축 항목이면 임시 영역에 풀어 그 경로를 인자로 만든다. 대상이 없으면 인자에서
+/// 파일 자리를 뺀다. (두 단계를 이어 붙인 것: UI는 임시 영역 자물쇠를 오래 쥐지 않도록 두 단계를 따로 부른다.)
+pub fn prepare_launch(
+    e: &EditorEntry,
+    target: Option<&EditTarget>,
+    area: &mut TempArea,
+) -> Result<Prepared, ViewerError> {
+    finish_launch(stage_launch(e, target)?, area)
 }
 
 #[cfg(test)]

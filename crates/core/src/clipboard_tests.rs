@@ -390,3 +390,22 @@ fn saving_writes_atomically_and_respects_the_overwrite_choice() {
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
 }
+
+/// Rust 리뷰 M-8: 덮어쓰지 않는 저장은 이름이 이미 있으면 인코딩 전에 `AlreadyExists`다(인코딩이 실패할 이미지로 확인).
+#[test]
+fn saving_without_replace_refuses_an_existing_name_before_encoding() {
+    let d = TempDir::new();
+    let taken = d.write("out.png", b"mine");
+    let broken = ClipImage {
+        width: 4,
+        height: 4,
+        rgba: Vec::new(), // 인코딩하면 실패한다
+    };
+    let e = save_image(&broken, &taken, false).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"mine");
+    // 이름이 비어 있으면 인코딩까지 가고, 크기가 어긋난 버퍼는 패닉이 아니라 오류다.
+    let e = save_image(&broken, &d.path().join("new.png"), false).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Corrupt);
+    assert_eq!(broken.to_jpeg(90).unwrap_err().kind, ErrorKind::Corrupt);
+}

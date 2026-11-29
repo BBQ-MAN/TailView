@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tailview_core::{
     ClipImage, ClipKind, Command, EditTarget, EditorEntry, ErrorKind, FileOpTask, FilePlan, MsgKey,
-    Notice, ViewerError, bookmark, prepare_launch, save_image, text,
+    Notice, ViewerError, bookmark, finish_launch, save_image, stage_launch, text,
 };
 
 /// 패닉으로 오염된 자물쇠도 쓴다(그 작업만 실패한 것이다).
@@ -107,15 +107,17 @@ impl ViewerApp {
     pub(super) fn launch_editor(&mut self, editor: EditorEntry, target: Option<EditTarget>) {
         let (temp, launcher) = (Arc::clone(&self.temp), Arc::clone(&self.launcher));
         let started = self.spawn_bg("tailview-editor", move || {
-            let mut area = lock(&temp);
-            let run = prepare_launch(&editor, target.as_ref(), &mut area).and_then(|p| {
-                let spec = LaunchSpec {
-                    program: p.exe,
-                    args: p.args,
-                    raw_args: Vec::new(),
-                };
-                launcher(&spec).map_err(ViewerError::from)
-            });
+            // 큰 압축 항목은 임시 영역 자물쇠 밖에서 풀고, 자물쇠는 쓰는 동안만 쥔다(UI의 정리가 오래 기다리지 않게, 리뷰 M-3).
+            let run = stage_launch(&editor, target.as_ref())
+                .and_then(|staged| finish_launch(staged, &mut lock(&temp)))
+                .and_then(|p| {
+                    let spec = LaunchSpec {
+                        program: p.exe,
+                        args: p.args,
+                        raw_args: Vec::new(),
+                    };
+                    launcher(&spec).map_err(ViewerError::from)
+                });
             BgDone::Editor(run)
         });
         if !started {
@@ -126,8 +128,24 @@ impl ViewerApp {
 
     // ---- 클립보드 ----
 
+    /// UI 스레드에서 클립보드를 쓴다: 붙여넣기 스레드가 쥐고 있으면 기다리지 않고 `Busy`, 패닉은 `Internal`로(리뷰 M-5·M-7).
+    fn with_clipboard<T>(
+        &self,
+        f: impl FnOnce(&mut dyn crate::clip::ClipboardPort) -> Result<T, ViewerError>,
+    ) -> Result<T, ViewerError> {
+        let mut guard = match self.clipboard.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(ViewerError::new(ErrorKind::Busy, "clipboard in use"));
+            }
+        };
+        catch_unwind(AssertUnwindSafe(|| f(&mut **guard)))
+            .unwrap_or_else(|_| Err(ViewerError::new(ErrorKind::Internal, "clipboard panic")))
+    }
+
     pub(super) fn copy_image_to_clipboard(&mut self, image: &ClipImage) {
-        match lock(&self.clipboard).set_image(image) {
+        match self.with_clipboard(|c| c.set_image(image)) {
             Ok(()) => self
                 .viewer
                 .note_copied(self.clip_kind.unwrap_or(ClipKind::Image)),
@@ -136,7 +154,7 @@ impl ViewerApp {
     }
 
     pub(super) fn copy_files_to_clipboard(&mut self, files: &[PathBuf]) {
-        match lock(&self.clipboard).set_files(files) {
+        match self.with_clipboard(|c| c.set_files(files)) {
             Ok(()) => self.viewer.note_copied(ClipKind::File),
             Err(e) => self.viewer.set_notice(Notice::ClipboardFailed(e.kind)),
         }
@@ -284,9 +302,26 @@ impl ViewerApp {
         }
     }
 
-    /// 임시 폴더(편집기용 압축 풀기·붙여넣은 이미지)를 지운다(우리가 만든 것만).
-    pub(super) fn cleanup_temp(&self) {
-        lock(&self.temp).cleanup();
+    /// 임시 폴더(편집기용 압축 풀기·붙여넣은 이미지)를 지운다(우리가 만든 것만). 작업 스레드가 쓰는 중이면 기다리지 않고
+    /// 보류 표지를 세워 두었다가 다음 프레임에 다시 한다(`retry_temp_cleanup`). `last`(종료)는 기다려서라도 지운다.
+    pub(super) fn cleanup_temp(&mut self, last: bool) {
+        self.temp_cleanup_pending = false;
+        match self.temp.try_lock() {
+            Ok(mut t) => t.cleanup(),
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().cleanup(),
+            Err(std::sync::TryLockError::WouldBlock) if last => lock(&self.temp).cleanup(),
+            Err(std::sync::TryLockError::WouldBlock) => self.temp_cleanup_pending = true,
+        }
+    }
+
+    /// 미뤄 둔 임시 폴더 정리를 한다.
+    pub(super) fn retry_temp_cleanup(&mut self) {
+        if self.temp_cleanup_pending {
+            self.cleanup_temp(false);
+            if self.temp_cleanup_pending {
+                self.ctx.request_repaint_after(PROGRESS_REFRESH);
+            }
+        }
     }
 
     /// `path`가 우리 임시 폴더(`<임시>/tailview-<16자리 16진>`) 안인가(최근 폴더·마지막으로 본 파일 기록에 남기지 않는다).

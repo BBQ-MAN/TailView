@@ -430,6 +430,7 @@ impl Viewer {
     pub(super) fn open(&mut self, path: PathBuf) -> Vec<Effect> {
         let id = SourceId::File { path: path.clone() };
         self.pending_delete = None;
+        self.fm.rename = None; // 보던 파일이 바뀌면 이름 입력창은 닫는다(M-2)
         self.notice = None;
         self.state = self.fresh_state();
         self.source = Some(id.clone());
@@ -475,6 +476,7 @@ impl Viewer {
         self.error = None;
         self.loading = false;
         self.pending_delete = None;
+        self.fm.rename = None;
         self.notice = None;
         self.current_stamp = None;
         self.rejected.clear();
@@ -504,6 +506,9 @@ impl Viewer {
             return Vec::new();
         };
         self.state = self.fresh_state();
+        if self.source.as_ref() != Some(&entry.id) {
+            self.fm.rename = None;
+        }
         self.source = Some(entry.id.clone());
         self.error = None;
         self.notice = None;
@@ -601,6 +606,7 @@ impl Viewer {
             return Vec::new();
         }
         self.pending_delete = None;
+        self.fm.rename = None;
         self.scan_root = None;
         self.scanning = None;
         self.fm.list_rev += 1;
