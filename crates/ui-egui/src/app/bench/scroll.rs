@@ -107,7 +107,7 @@ impl ViewerApp {
     }
 
     /// 가장 최근에 어느 슬롯이든 이미지가 렌더 패스에 그려진 시각.
-    fn latest_paint(&self) -> Option<Instant> {
+    pub(super) fn latest_paint(&self) -> Option<Instant> {
         self.slots
             .iter()
             .filter_map(|s| s.paints.lock().ok().and_then(|p| p.map(|(_, at)| at)))

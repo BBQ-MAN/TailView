@@ -83,6 +83,39 @@ impl ViewerApp {
         })
     }
 
+    /// 썸네일 상태(읽기 전용): 띠·선택창 열림, 보이는 칸 구간·칸별 상태 수, 텍스처 수(풀 상한과 함께), 서비스 통계, 감시 여부.
+    fn thumbs_state_json(&self) -> Value {
+        let s = self.thumbs.shown;
+        let stats = self.thumbs.service().map(|x| x.stats());
+        json!({
+            "strip": self.viewer.thumb_strip_on(),
+            "picker": self.viewer.picker_open(),
+            "picker_cursor": self.viewer.picker_cursor(),
+            "open": s.open,
+            "visible": [s.first, s.end],
+            "ready": s.ready,
+            "loading": s.loading,
+            "failed": s.failed,
+            "textures": s.textures,
+            "pool_max": super::thumbs::layout::POOL_MAX,
+            "peak_textures": self.thumbs.peak_textures,
+            "stats": stats.map(|st| json!({
+                "requested": st.requested,
+                "mem_hits": st.mem_hits,
+                "disk_hits": st.disk_hits,
+                "decoded": st.decoded,
+                "failed": st.failed,
+                "pending": st.pending,
+                "disk_writes": st.disk_writes,
+                "mem_items": st.mem_items,
+                "mem_bytes": st.mem_bytes,
+            })),
+            "watching": self.watch.target.is_some(),
+            "rescanning": self.rescan.is_some(),
+            "scanning": self.viewer.scanning(),
+        })
+    }
+
     /// 상태 요약(제어 채널 `state`).
     pub(super) fn state_json(&self) -> Value {
         let v = &self.viewer;
@@ -103,6 +136,8 @@ impl ViewerApp {
             // 두 쪽 보기(M4b): 보기 방식·리드와 짝의 목록 위치(0부터)·그려질 자리들(왼쪽부터). 읽기 전용이라 원격에 보여도 된다.
             "mode": format!("{:?}", v.state().mode),
             "meta": self.meta_state_json(),
+            // 썸네일(M6b): 띠·선택창·텍스처 풀·서비스 통계·감시. 읽기 전용(켜고 끄는 명령은 원격 불가).
+            "thumbs": self.thumbs_state_json(),
             "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
             // 웹툰(M5b): 스크롤 위치(논리 px)·줄 전체 길이(추정 포함)·이미지를 쥔 장 수. 웹툰이 아니면 null.
             "webtoon": v.webtoon_scroll().map(|(y, total)| json!({ "y": y, "total": total, "resident": v.webtoon_resident() })),

@@ -18,21 +18,27 @@ use std::sync::Arc;
 
 mod anim;
 mod detail;
+mod folders;
 mod meta_view;
 mod nav;
 mod options;
+mod random;
 pub mod spread;
 mod spread_view;
+mod thumbs;
 mod webtoon;
 mod webtoon_view;
 
 pub use anim::{AnimStatus, WEBTOON_ANIM_SLOTS};
+pub use folders::RescanOutcome;
 use meta_view::meta_modal_allows;
 pub use meta_view::source_label;
 pub use options::{
     Anchor, BACKGROUNDS, CHECKER_DARK, CHECKER_LIGHT, ViewOptions, WEBTOON_GAP_MAX,
     WEBTOON_GAP_STEPS, WEBTOON_WIDTH_RANGE, WEBTOON_WIDTH_STEPS, WHEEL_PERCENTS, ZOOM_STEPS,
 };
+pub use random::RANDOM_HISTORY_MAX;
+pub use thumbs::PickerStep;
 pub use webtoon_view::{WEBTOON_MAX_PAGES, WebtoonPage};
 
 /// 최소·최대 확대(100% = 원본 픽셀 1:1).
@@ -174,7 +180,9 @@ pub struct Viewer {
     scan_root: Option<(PathBuf, bool)>,
     pending_delete: Option<ConfirmDelete>,
     /// 마지막 스캔 요청 뒤에 휴지통으로 보낸 경로. 삭제 전에 읽기 시작한 낡은 스캔이 늦게 와도 되살리지 않게 거른다.
-    deleted: HashSet<PathBuf>,
+    deleted: HashMap<PathBuf, u64>,
+    /// 삭제를 확인할 때마다 올린다. 훑기가 시작될 때의 값과 비교해 낡은 훑기를 가려낸다(`deleted`의 값).
+    delete_epoch: u64,
     trasher: Option<Arc<dyn Trasher>>,
     notice: Option<Notice>,
     fullscreen: Fullscreen,
@@ -210,6 +218,14 @@ pub struct Viewer {
     lone: bool,
     /// 다음 `show_current`가 `lone`으로 삼을 값(`go_spread`만 켠다).
     next_lone: bool,
+    /// 폴더를 뒤에서 읽는 중이면 지금까지 찾은 수(`folders.rs`).
+    scanning: Option<usize>,
+    /// 무작위 이동의 가방·기록·난수(`random.rs`).
+    random: random::RandomNav,
+    /// 설정의 기본 정렬("폴더 이동 시 정렬 유지"를 끄면 다음 폴더가 이 정렬로 열린다).
+    default_sort: crate::collection::Sort,
+    /// 파일 선택창(썸네일 격자)이 열려 있으면 그 커서(`thumbs.rs`, 세션 값).
+    picker: Option<thumbs::Picker>,
 }
 
 impl Default for Viewer {
@@ -242,7 +258,8 @@ impl Viewer {
             recursive: false,
             scan_root: None,
             pending_delete: None,
-            deleted: HashSet::new(),
+            deleted: HashMap::new(),
+            delete_epoch: 0,
             trasher: None,
             notice: None,
             fullscreen: Fullscreen::default(),
@@ -263,6 +280,10 @@ impl Viewer {
             dims: HashMap::new(),
             lone: false,
             next_lone: false,
+            scanning: None,
+            random: random::RandomNav::default(),
+            default_sort: crate::collection::Sort::default(),
+            picker: None,
         }
     }
 
@@ -565,6 +586,15 @@ impl Viewer {
             | Command::MetaTabPrev
             | Command::MetaCopy
             | Command::MetaOpenMap(_)) => return self.meta_execute(c),
+            c @ (Command::ToggleThumbs
+            | Command::TogglePicker
+            | Command::PickerMove(_)
+            | Command::PickerOpen
+            | Command::PickerClose
+            | Command::GoTo(_)
+            | Command::ToggleWatch
+            | Command::ToggleThumbDiskCache
+            | Command::ClearThumbCache) => return self.thumbs_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
             Command::OpenDialog => return vec![Effect::ShowOpenDialog],
@@ -612,6 +642,10 @@ impl Viewer {
             Command::Prev => return self.go(|l| l.step(-1)),
             Command::First => return self.go(FileList::first),
             Command::Last => return self.go(FileList::last),
+            Command::NextFolder => return self.folder_step(true),
+            Command::PrevFolder => return self.folder_step(false),
+            Command::RandomNext => return self.random_step(true),
+            Command::RandomPrev => return self.random_step(false),
             Command::NextTen => return self.go(|l| l.step(nav::TEN)),
             Command::PrevTen => return self.go(|l| l.step(-nav::TEN)),
             Command::SortBy(key) => return self.sort_by(key),
@@ -687,6 +721,8 @@ mod detail_tests;
 #[cfg(test)]
 mod flip_tests;
 #[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod meta_tests;
 #[cfg(test)]
 mod nav_tests;
@@ -698,6 +734,8 @@ mod spread_anim_tests;
 mod spread_view_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thumbs_tests;
 #[cfg(test)]
 mod webtoon_fix_tests;
 #[cfg(test)]

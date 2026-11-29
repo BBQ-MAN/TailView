@@ -7,17 +7,29 @@ use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use tailview_core::{
-    CancelToken, Command, Effect, Entry, ErrorKind, FolderCollection, Notice, ScanOptions,
-    ViewerError, entries_from_paths,
+    CancelToken, Command, Effect, Entry, ErrorKind, Notice, ScanOptions, ScanTask, SiblingKind,
+    ViewerError, entries_from_paths, find_sibling,
 };
 
-/// 돌고 있는 폴더 스캔. 버리면(새 스캔·닫기·앱 종료) 취소 표지를 켜서 작업 스레드가 곧 멈춘다.
+/// 폴더를 처음 읽을 때 이만큼 찾으면 목록을 먼저 보여 준다(느린 폴더·큰 폴더에서 바로 넘길 수 있게, #A6).
+const FIRST_BATCH: usize = 200;
+/// 읽는 동안 "읽는 중… N개"의 수를 이 간격으로 갱신한다.
+const SCAN_REFRESH: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// 돌고 있는 폴더 스캔(`ScanTask`: 버리면 취소한다). `dir`·`recursive`는 이 스캔이 요청받은 폴더다.
 pub(super) struct ScanJob {
-    cancel: CancelToken,
-    rx: Receiver<Result<FolderCollection, ViewerError>>,
+    pub(super) task: ScanTask,
+    pub(super) dir: PathBuf,
+    pub(super) recursive: bool,
 }
 
-impl Drop for ScanJob {
+/// 돌고 있는 형제 폴더·압축 찾기(M6 #B2). 버리면 취소한다.
+pub(super) struct SiblingJob {
+    cancel: CancelToken,
+    rx: Receiver<(SiblingKind, Result<Option<PathBuf>, ViewerError>)>,
+}
+
+impl Drop for SiblingJob {
     fn drop(&mut self) {
         self.cancel.cancel();
     }
@@ -35,6 +47,14 @@ impl ViewerApp {
                 Effect::Quit => self.quit_requested = true,
                 Effect::DemandChanged => self.sync_demand(),
                 Effect::ScanFolder { dir, recursive } => self.start_scan(dir, recursive),
+                Effect::OpenPath(path) => self.open_path(path),
+                Effect::ClearThumbCache => self.clear_thumb_cache(),
+                Effect::ForgetThumb { id, stamp } => self.thumbs.forget(&id, &stamp),
+                Effect::FindSibling {
+                    from,
+                    forward,
+                    kind,
+                } => self.start_sibling(from, forward, kind),
                 Effect::SetFullscreen(on) => self
                     .ctx
                     .send_viewport_cmd(egui::ViewportCommand::Fullscreen(on)),
@@ -73,47 +93,101 @@ impl ViewerApp {
         }
     }
 
-    /// 폴더를 작업 스레드에서 훑는다(이전 스캔은 취소). 끝나면 `poll_scan`이 `Viewer::on_scan`에 넘긴다.
+    /// 폴더를 작업 스레드에서 훑는다(이전 스캔·다시 훑기는 취소). 첫 `FIRST_BATCH`개가 나오면 `poll_scan`이 목록을 먼저
+    /// 보여 주고, 끝나면 `Viewer::on_scan`에 넘긴다.
     fn start_scan(&mut self, dir: PathBuf, recursive: bool) {
         self.scan = None;
+        self.rescan = None;
+        let opts = ScanOptions {
+            recursive,
+            ..ScanOptions::default()
+        };
+        let spawned = ScanTask::spawn(
+            dir.clone(),
+            opts,
+            FIRST_BATCH,
+            self.scan_hook.clone(),
+            std::sync::Arc::clone(&self.wake),
+        );
+        match spawned {
+            Ok(task) => {
+                self.scan = Some(ScanJob {
+                    task,
+                    dir,
+                    recursive,
+                });
+            }
+            // "읽는 중" 표시도 함께 걷는다(`on_scan_failed`).
+            Err(_) => self
+                .viewer
+                .on_scan_failed(&ViewerError::new(ErrorKind::Internal, "scan thread")),
+        }
+    }
+
+    /// 형제 폴더(압축)를 작업 스레드에서 찾는다(이전 찾기는 취소). 끝나면 `poll_sibling`이 `Viewer::on_sibling`에 넘긴다.
+    fn start_sibling(&mut self, from: PathBuf, forward: bool, kind: SiblingKind) {
+        self.sibling = None;
         let cancel = CancelToken::default();
         let (tx, rx) = mpsc::channel();
         let (token, wake) = (cancel.clone(), std::sync::Arc::clone(&self.wake));
         let spawned = std::thread::Builder::new()
-            .name("tailview-scan".into())
+            .name("tailview-sibling".into())
             .spawn(move || {
-                let opts = ScanOptions {
-                    recursive,
-                    ..ScanOptions::default()
-                };
-                let _ = tx.send(FolderCollection::scan(&dir, &opts, &token));
+                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    find_sibling(&from, forward, kind, &token)
+                }))
+                .unwrap_or_else(|_| Err(ViewerError::new(ErrorKind::Internal, "sibling")));
+                let _ = tx.send((kind, found));
                 wake();
             });
         match spawned {
-            Ok(_) => self.scan = Some(ScanJob { cancel, rx }),
+            Ok(_) => self.sibling = Some(SiblingJob { cancel, rx }),
             Err(_) => self
                 .viewer
                 .set_notice(Notice::ScanFailed(ErrorKind::Internal)),
         }
     }
 
-    /// 끝난 스캔을 반영한다. 취소된 것은 조용히 버리고, 읽기 실패는 알림으로 보인다.
-    pub(super) fn poll_scan(&mut self) {
-        let Some(job) = &self.scan else { return };
-        let done = match job.rx.try_recv() {
+    /// 끝난 형제 찾기를 반영한다.
+    pub(super) fn poll_sibling(&mut self) {
+        let Some(job) = &self.sibling else { return };
+        let (kind, result) = match job.rx.try_recv() {
             Ok(done) => done,
             Err(TryRecvError::Empty) => return,
-            // 스레드가 결과 없이 죽었다(패닉).
-            Err(TryRecvError::Disconnected) => Err(ViewerError::new(ErrorKind::Internal, "scan")),
+            Err(TryRecvError::Disconnected) => (
+                SiblingKind::Folder,
+                Err(ViewerError::new(ErrorKind::Internal, "sibling")),
+            ),
         };
+        self.sibling = None;
+        let effects = self.viewer.on_sibling(kind, result);
+        self.apply(effects);
+    }
+
+    /// 스캔 진행을 반영한다: 첫 묶음이 나오면 목록을 먼저 보이고, 읽은 수를 갱신하고, 끝나면 결과를 넘긴다. 취소된 것은
+    /// 조용히 버리고 읽기 실패는 알림으로 보인다.
+    pub(super) fn poll_scan(&mut self) {
+        let Some(job) = &self.scan else { return };
+        let (first, found) = (job.task.take_first(), job.task.found());
+        let result = job.task.take_result();
+        let (dir, recursive) = (job.dir.clone(), job.recursive);
+        if result.is_none() {
+            self.ctx.request_repaint_after(SCAN_REFRESH);
+        }
+        let effects = self
+            .viewer
+            .on_scan_progress(&dir, recursive, found, first.as_deref());
+        self.apply(effects);
+        let Some(done) = result else { return };
         self.scan = None;
         match done {
             Ok(collection) => {
                 let effects = self.viewer.on_scan(&collection);
+                self.thumbs.list_changed();
                 self.apply(effects);
             }
             Err(e) if e.kind == ErrorKind::Cancelled => {}
-            Err(e) => self.viewer.set_notice(Notice::ScanFailed(e.kind)),
+            Err(e) => self.viewer.on_scan_failed(&e),
         }
     }
 
@@ -150,23 +224,5 @@ impl ViewerApp {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => self.dropping = None,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dropping_a_scan_job_cancels_its_worker() {
-        let cancel = CancelToken::default();
-        let (_tx, rx) = mpsc::channel();
-        let job = ScanJob {
-            cancel: cancel.clone(),
-            rx,
-        };
-        assert!(!cancel.is_cancelled());
-        drop(job);
-        assert!(cancel.is_cancelled());
     }
 }

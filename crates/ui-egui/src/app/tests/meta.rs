@@ -183,6 +183,15 @@ fn clicking_a_tab_selects_it() {
     let mut h = open(&dir, "ai.png", &ai_png());
     h.frame_events(tap(egui::Key::X, SHIFT));
     until_text(&mut h, "탭", "AI 프롬프트");
+    // 메타를 읽는 중에는 창이 작다가 읽고 나면 커진다: 다 읽은 뒤에 눌러야 탭 자리가 안 옮겨 간다.
+    h.until("메타 읽기 끝", |h| {
+        h.app.viewer().meta_states().iter().all(|(_, s)| {
+            matches!(
+                s,
+                Some(tailview_core::MetaState::Ready(_) | tailview_core::MetaState::Failed(_))
+            )
+        })
+    });
     h.click_text("AI 프롬프트");
     h.frame();
     assert_eq!(h.app.viewer().meta_tab(), tailview_core::MetaTab::Prompt);

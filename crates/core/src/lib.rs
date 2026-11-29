@@ -24,7 +24,9 @@ pub mod probe;
 pub mod service;
 pub mod settings;
 pub mod source;
+pub mod thumb;
 pub mod view;
+pub mod watch;
 
 #[cfg(test)]
 mod testutil;
@@ -38,8 +40,9 @@ pub use archive::{
 pub use cache::{CacheKey, ImageCache, Kind, MemoryBudget, Reservation, ReserveError};
 pub use cancel::CancelToken;
 pub use collection::{
-    Collection, Entry, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey,
-    ScanOptions, Sort, SortKey, entries_from_paths, is_image_path, sort_entries,
+    Collection, Entry, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey, ScanHook,
+    ScanOptions, ScanTask, SiblingKind, Sort, SortKey, entries_from_paths, find_sibling,
+    is_image_path, sort_entries,
 };
 pub use command::{
     COMMANDS, Command, CommandId, Effect, Key, KeyChord, Keymap, Mods, RemoteError, remote_command,
@@ -52,7 +55,7 @@ pub use help::{HelpRow, format_chord, help_rows};
 pub use i18n::{Lang, MsgKey, text, tr};
 pub use launch::new_window_args;
 pub use limits::Limits;
-pub use list::FileList;
+pub use list::{FileList, RescanReport};
 pub use meta::{
     AiPrompt, ExifInfo, GpsPosition, MetaEntry, MetaFormat, MetaNote, MetaReport, MetaService,
     MetaState, MetaTab, PromptKind, ThumbPreview, XmpInfo, exif_parse, png_text_parse, xmp_parse,
@@ -67,16 +70,22 @@ pub use service::{DecodeService, Demand, DemandItem, Outcome, Priority, ServiceC
 pub use settings::{
     Os, SETTINGS_VERSION, Settings, load_from as load_settings, load_session,
     save_merged as save_settings_merged, save_to as save_settings, settings_dir, settings_dir_for,
-    settings_dir_override,
+    settings_dir_override, thumbs_dir, thumbs_dir_for,
 };
 pub use source::{
     FileStamp, InnerEntry, SourceId, SourceReader, archive_entry_stamp, find_first_image,
     is_rejected_path,
 };
-pub use view::{
-    Anchor, AnimStatus, BACKGROUNDS, Placement, Rect, Vec2, ViewMode, ViewOptions, ViewState,
-    Viewer, Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode, source_label,
+pub use thumb::{
+    DiskCache, DiskConfig, MAX_THUMB_SIDE, Thumb, ThumbCache, ThumbConfig, ThumbDemand, ThumbItem,
+    ThumbPriority, ThumbService, ThumbStats, ThumbStatus, make_thumb,
 };
+pub use view::{
+    Anchor, AnimStatus, BACKGROUNDS, PickerStep, Placement, RANDOM_HISTORY_MAX, Rect,
+    RescanOutcome, Vec2, ViewMode, ViewOptions, ViewState, Viewer, Viewport, WEBTOON_MAX_PAGES,
+    WebtoonPage, ZoomMode, source_label,
+};
+pub use watch::{FolderWatcher, Probe, Signature, WatchConfig, WatchTarget, fs_signature};
 
 /// 앱 버전(Cargo 패키지 버전).
 pub fn version() -> &'static str {

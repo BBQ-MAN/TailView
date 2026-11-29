@@ -829,9 +829,20 @@ fn delete_asks_first_and_cancel_deletes_nothing() {
 #[test]
 fn confirming_trashes_exactly_the_confirmed_path_and_moves_to_the_next_file() {
     let mut f = fx(&["a.png", "b.png", "c.png"], "b.png");
+    let stamp = crate::source::stat_stamp(&f.id("b.png")).unwrap();
     f.run(Command::Delete);
     let eff = f.run(Command::DeleteConfirm);
-    assert_eq!(eff, vec![Effect::DemandChanged]);
+    // 지운 사진의 디스크 썸네일도 남기지 않는다(M-5): 지운 파일의 지문으로 지울 것을 알린다.
+    assert_eq!(
+        eff,
+        vec![
+            Effect::DemandChanged,
+            Effect::ForgetThumb {
+                id: f.id("b.png"),
+                stamp
+            }
+        ]
+    );
     assert_eq!(f.calls(), vec![f.path("b.png")]);
     assert_eq!(names(&f.v), ["a.png", "c.png"]);
     assert_eq!(f.cur(), "c.png", "삭제 뒤 다음 항목");
@@ -875,7 +886,10 @@ fn deleting_the_last_file_moves_to_the_previous_and_the_only_file_empties_the_vi
     assert_eq!(f.cur(), "a.png", "다음이 없으면 이전");
     f.run(Command::Delete);
     let eff = f.run(Command::DeleteConfirm);
-    assert_eq!(eff, vec![Effect::DemandChanged]);
+    assert!(matches!(
+        eff.as_slice(),
+        [Effect::DemandChanged, Effect::ForgetThumb { .. }]
+    ));
     assert!(f.v.source().is_none() && f.v.list().is_empty() && f.v.image().is_none());
     assert!(!f.v.has_next() && !f.v.has_prev() && !f.v.can_delete());
     assert!(f.v.demand(4096).items.is_empty());

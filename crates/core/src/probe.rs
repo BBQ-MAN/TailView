@@ -12,7 +12,10 @@ use crate::service::{HEADER_PEEK, Waker};
 use crate::source::{SourceId, SourceReader};
 use std::collections::{HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// 한 장의 조회 결과.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,12 +30,18 @@ pub struct ProbeResult {
 const TRIED_MAX: usize = 4096;
 /// 대기열 길이의 상한(`set_wanted`가 자른다).
 const QUEUE_MAX: usize = 512;
+/// 장 하나를 열고 읽는 시간 상한(D-83, L-1). 넘으면 "읽지 못함"으로 알리고 다음 장으로 간다(멈춘 스레드는 남는다).
+pub const PROBE_DEADLINE: Duration = Duration::from_secs(5);
+/// 멈춘 채 남은 읽기 스레드가 이만큼이면 새 읽기를 시작하지 않고 곧바로 "읽지 못함"으로 처리한다.
+const MAX_STUCK: usize = 4;
 
 #[derive(Default)]
 struct State {
     queue: VecDeque<SourceId>,
     results: Vec<ProbeResult>,
     tried: HashSet<SourceId>,
+    /// `reset`마다 올라간다. 조회를 시작할 때의 값과 다르면 그 결과는 이전 목록의 것이라 버린다(D-83, L-2).
+    generation: u64,
     shutdown: bool,
 }
 
@@ -42,6 +51,9 @@ struct Inner {
     decoder: Arc<dyn Decoder>,
     limits: Limits,
     waker: Waker,
+    deadline: Duration,
+    /// 아직 끝나지 않은 읽기 스레드 수(마감 뒤에도 멈춰 있는 것 포함).
+    live: Arc<AtomicUsize>,
 }
 
 /// 크기 조회 스레드. 버리면 스레드에 종료를 알린다(기다리지는 않는다).
@@ -56,19 +68,53 @@ impl Inner {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// 열기·읽기·헤더 분석을 별도 스레드에서 돌리고 마감까지만 기다린다. 마감을 넘기면 "읽지 못함"(`None`)이고, 멈춘 스레드가
+    /// `MAX_STUCK`개면 새 읽기를 시작하지 않는다(스레드가 쌓이지 않는다).
     fn probe_one(&self, source: &SourceId) -> Option<(u32, u32)> {
-        let mut open = SourceReader
-            .open_with(source, self.limits.max_file_bytes(), &ReadCtx::default())
-            .ok()?;
-        let head = open.read_prefix(HEADER_PEEK).ok()?;
-        let info = self.decoder.probe(&head, &self.limits).ok()?;
-        (info.width > 0 && info.height > 0).then_some((info.width, info.height))
+        if self.live.load(Ordering::Relaxed) >= MAX_STUCK {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (decoder, limits, live) = (
+            Arc::clone(&self.decoder),
+            self.limits.clone(),
+            Arc::clone(&self.live),
+        );
+        let source = source.clone();
+        live.fetch_add(1, Ordering::Relaxed);
+        let spawned = std::thread::Builder::new()
+            .name("tailview-probe-read".into())
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let found =
+                    catch_unwind(AssertUnwindSafe(|| read_size(&*decoder, &limits, &source)))
+                        .ok()
+                        .flatten();
+                live.fetch_sub(1, Ordering::Relaxed);
+                let _ = tx.send(found);
+            });
+        if spawned.is_err() {
+            self.live.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        // 마감 초과·스레드 소멸은 둘 다 "읽지 못함".
+        rx.recv_timeout(self.deadline).unwrap_or_default()
     }
+}
+
+/// 소스를 열어 머리만 읽고 크기를 얻는다(`SourceReader`의 검사·상한을 그대로 쓴다).
+fn read_size(decoder: &dyn Decoder, limits: &Limits, source: &SourceId) -> Option<(u32, u32)> {
+    let mut open = SourceReader
+        .open_with(source, limits.max_file_bytes(), &ReadCtx::default())
+        .ok()?;
+    let head = open.read_prefix(HEADER_PEEK).ok()?;
+    let info = decoder.probe(&head, limits).ok()?;
+    (info.width > 0 && info.height > 0).then_some((info.width, info.height))
 }
 
 fn worker(inner: &Inner) {
     loop {
-        let source = {
+        let (source, generation) = {
             let mut st = inner.lock();
             loop {
                 if st.shutdown {
@@ -77,7 +123,7 @@ fn worker(inner: &Inner) {
                 if let Some(s) = st.queue.pop_front() {
                     // 차례가 온 장만 "조회했음"으로 기억한다(대기열에서 빠진 장은 다시 부탁받으면 조회한다).
                     st.tried.insert(s.clone());
-                    break s;
+                    break (s, st.generation);
                 }
                 st = inner.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
@@ -85,11 +131,19 @@ fn worker(inner: &Inner) {
         let found = catch_unwind(AssertUnwindSafe(|| inner.probe_one(&source)))
             .ok()
             .flatten();
-        inner.lock().results.push(ProbeResult {
-            source,
-            size: found,
-        });
-        (inner.waker)();
+        {
+            let mut st = inner.lock();
+            // 조회하는 사이 새 목록이 열렸다: 이전 목록의 결과는 버린다.
+            if st.generation != generation {
+                continue;
+            }
+            st.results.push(ProbeResult {
+                source,
+                size: found,
+            });
+        }
+        // waker의 패닉이 조회 스레드를 죽이지 않게 한다.
+        let _ = catch_unwind(AssertUnwindSafe(|| (inner.waker)()));
     }
 }
 
@@ -101,12 +155,24 @@ impl SizeProbe {
 
     /// 디코더를 바꿔 끼운다(시험).
     pub fn with_decoder(limits: Limits, decoder: Arc<dyn Decoder>, waker: Waker) -> Self {
+        Self::with_deadline(limits, decoder, waker, PROBE_DEADLINE)
+    }
+
+    /// 장 하나의 시간 상한을 정해 만든다(시험).
+    pub fn with_deadline(
+        limits: Limits,
+        decoder: Arc<dyn Decoder>,
+        waker: Waker,
+        deadline: Duration,
+    ) -> Self {
         let inner = Arc::new(Inner {
             state: Mutex::new(State::default()),
             cv: Condvar::new(),
             decoder,
             limits,
             waker,
+            deadline,
+            live: Arc::new(AtomicUsize::new(0)),
         });
         let i = Arc::clone(&inner);
         let alive = std::thread::Builder::new()
@@ -123,6 +189,10 @@ impl SizeProbe {
             return;
         }
         let mut st = self.inner.lock();
+        // 부탁할 것이 없고 대기열도 비었으면 깨울 일이 없다(웹툰이 아닐 때 프레임마다 불려도 값싸다).
+        if sources.is_empty() && st.queue.is_empty() {
+            return;
+        }
         if st.tried.len() > TRIED_MAX {
             st.tried.clear();
         }
@@ -147,6 +217,7 @@ impl SizeProbe {
         st.tried.clear();
         st.queue.clear();
         st.results.clear();
+        st.generation += 1;
     }
 
     /// 끝난 조회를 꺼낸다(UI가 `Waker`로 깨어난 뒤 부른다).

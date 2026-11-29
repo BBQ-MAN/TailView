@@ -163,7 +163,10 @@ impl ViewerApp {
         let mut command = None;
         egui::Area::new(egui::Id::unique("tailview_zoom_controls"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
+            .anchor(
+                egui::Align2::RIGHT_BOTTOM,
+                egui::vec2(-16.0, -16.0 - self.thumbs.height),
+            )
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {

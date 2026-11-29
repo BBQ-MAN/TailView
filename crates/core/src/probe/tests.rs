@@ -5,7 +5,7 @@ use crate::archive::testgen::{Z, zip};
 use crate::collection::Entry;
 use crate::command::Command;
 use crate::decode::ImageInfo;
-use crate::error::ViewerError;
+use crate::error::{ErrorKind, ViewerError};
 use crate::pixels::DecodedImage;
 use crate::testutil::{Gate, TempDir, jpeg, png, png_with_size};
 use crate::view::{Viewer, Viewport};
@@ -334,4 +334,166 @@ fn a_failed_lookup_is_reported_and_wakes_the_ui() {
         }]
     );
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+// ---- D-83: L-1(열기 시간 제한·waker 패닉·큐 비우기)·L-2(reset 뒤 낡은 결과) -----------------------------------------------
+
+/// 호출마다 멈추는(문이 열릴 때까지) 디코더. 열린 호출 수를 센다.
+struct Stuck {
+    gate: Arc<Gate>,
+    calls: AtomicUsize,
+}
+
+impl Decoder for Stuck {
+    fn probe(&self, bytes: &[u8], limits: &Limits) -> Result<ImageInfo, ViewerError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n < 2 {
+            self.gate.wait();
+        }
+        ImageDecoder.probe(bytes, limits)
+    }
+    fn decode(&self, bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
+        ImageDecoder.decode(bytes, opts)
+    }
+}
+
+#[test]
+fn a_stuck_open_gives_up_after_the_deadline_and_the_probe_goes_on_with_the_next_source() {
+    let d = TempDir::new();
+    let paths: Vec<PathBuf> = (0..4)
+        .map(|i| d.write(&format!("s{i}.png"), &png(10 + i, 20)))
+        .collect();
+    let (_open, gate) = Gate::new(); // 열어 주지 않는다(느린 SMB·끊긴 장치 시늉)
+    let dec = Arc::new(Stuck {
+        gate,
+        calls: AtomicUsize::new(0),
+    });
+    let p = SizeProbe::with_deadline(
+        Limits::default(),
+        dec as Arc<dyn Decoder>,
+        Arc::new(|| {}),
+        Duration::from_millis(150),
+    );
+    p.set_wanted(paths.iter().cloned().map(file).collect());
+    let got = collect(&p, 4);
+    assert_eq!(got.len(), 4, "멈춘 두 장도 결과를 낸다: {got:?}");
+    assert_eq!(
+        got.iter().filter(|r| r.size.is_none()).count(),
+        2,
+        "멈춘 장은 읽지 못함"
+    );
+    assert_eq!(
+        got.iter().filter(|r| r.size.is_some()).count(),
+        2,
+        "그 뒤 장은 정상 조회"
+    );
+}
+
+#[test]
+fn too_many_stuck_reads_stop_new_ones_from_piling_up_threads() {
+    let d = TempDir::new();
+    let paths: Vec<PathBuf> = (0..10)
+        .map(|i| d.write(&format!("t{i}.png"), &png(10 + i, 20)))
+        .collect();
+    let (_open, gate) = Gate::new();
+    struct AlwaysStuck(Arc<Gate>, AtomicUsize);
+    impl Decoder for AlwaysStuck {
+        fn probe(&self, _: &[u8], _: &Limits) -> Result<ImageInfo, ViewerError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.wait();
+            Err(ViewerError::new(ErrorKind::Corrupt, "x"))
+        }
+        fn decode(&self, b: &[u8], o: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
+            ImageDecoder.decode(b, o)
+        }
+    }
+    let dec = Arc::new(AlwaysStuck(gate, AtomicUsize::new(0)));
+    let p = SizeProbe::with_deadline(
+        Limits::default(),
+        Arc::clone(&dec) as Arc<dyn Decoder>,
+        Arc::new(|| {}),
+        Duration::from_millis(60),
+    );
+    p.set_wanted(paths.into_iter().map(file).collect());
+    let got = collect(&p, 10);
+    assert_eq!(got.len(), 10);
+    assert!(got.iter().all(|r| r.size.is_none()));
+    assert!(
+        dec.1.load(Ordering::SeqCst) <= 4,
+        "멈춘 읽기 스레드는 4개를 넘지 않는다"
+    );
+}
+
+#[test]
+fn a_panicking_waker_does_not_kill_the_probe_thread() {
+    let d = TempDir::new();
+    let a = d.write("a.png", &png(3, 4));
+    let b = d.write("b.png", &png(5, 6));
+    let p = SizeProbe::new(Limits::default(), Arc::new(|| panic!("시험용 waker 패닉")));
+    p.set_wanted(vec![file(a)]);
+    assert_eq!(collect(&p, 1).len(), 1);
+    p.set_wanted(vec![file(b)]);
+    assert_eq!(collect(&p, 1).len(), 1, "패닉 뒤에도 다음 조회가 된다");
+}
+
+#[test]
+fn a_probe_in_flight_during_reset_never_delivers_its_result_to_the_new_list() {
+    let d = TempDir::new();
+    let old = d.write("old.png", &png(10, 20));
+    let new = d.write("new.png", &png(11, 22));
+    let (tx, gate) = Gate::new();
+    let (started_tx, started_rx) = mpsc::channel();
+    let dec = Arc::new(Blocking {
+        started: Mutex::new(started_tx),
+        gate,
+        calls: AtomicUsize::new(0),
+    });
+    let p = SizeProbe::with_decoder(Limits::default(), dec as Arc<dyn Decoder>, Arc::new(|| {}));
+    p.set_wanted(vec![file(old.clone())]);
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("조회 시작");
+    p.reset(); // 새 목록을 열었다: 진행 중이던 이전 목록의 조회
+    p.set_wanted(vec![file(new.clone())]);
+    tx.send(()).expect("열기");
+    let got = collect(&p, 2);
+    std::thread::sleep(Duration::from_millis(50));
+    let all: Vec<_> = got.into_iter().chain(p.poll()).collect();
+    assert!(
+        all.iter().all(|r| r.source != file(old.clone())),
+        "이전 목록의 결과는 버린다: {all:?}"
+    );
+    assert!(all.iter().any(|r| r.source == file(new.clone())));
+}
+
+#[test]
+fn an_empty_wanted_list_drops_everything_still_queued() {
+    let d = TempDir::new();
+    let paths: Vec<PathBuf> = (0..6)
+        .map(|i| d.write(&format!("q{i}.png"), &png(10 + i, 20)))
+        .collect();
+    let (tx, gate) = Gate::new();
+    let (started_tx, started_rx) = mpsc::channel();
+    let dec = Arc::new(Blocking {
+        started: Mutex::new(started_tx),
+        gate,
+        calls: AtomicUsize::new(0),
+    });
+    let p = SizeProbe::with_decoder(
+        Limits::default(),
+        Arc::clone(&dec) as Arc<dyn Decoder>,
+        Arc::new(|| {}),
+    );
+    p.set_wanted(paths.into_iter().map(file).collect());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("조회 시작");
+    p.set_wanted(Vec::new()); // 웹툰을 껐다
+    tx.send(()).expect("열기");
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        dec.calls.load(Ordering::SeqCst),
+        1,
+        "남은 5장은 조회하지 않는다"
+    );
 }

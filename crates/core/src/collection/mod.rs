@@ -1,9 +1,13 @@
 //! 탐색 목록(architecture.md H1): 폴더·끌어 놓은 묶음(·M4부터 압축)이 `Entry`로 내는 이미지 목록.
 
+mod job;
 mod scan;
+mod siblings;
 mod sort;
 
+pub use job::{ScanHook, ScanTask};
 pub use scan::{FolderCollection, ScanOptions};
+pub use siblings::{SiblingKind, find_sibling};
 pub use sort::{NaturalKey, Sort, SortKey, sort_entries};
 
 use crate::source::{FileStamp, SourceId};
@@ -86,5 +90,7 @@ fn entries_from_paths_limited(paths: &[PathBuf], limit: usize) -> Vec<Entry> {
         .collect()
 }
 
+#[cfg(test)]
+mod job_tests;
 #[cfg(test)]
 mod tests;

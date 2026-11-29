@@ -110,11 +110,22 @@ impl Viewer {
     }
     /// 화면 아래에 보일 한 줄: 파일 이름, "3 / 120", 정렬 방식. 목록이 아직 없으면 이름만. 파일이 없으면 `None`.
     pub fn status_line(&self, lang: Lang) -> Option<String> {
-        let base = self.list_status_line(lang)?;
-        Some(match self.animation_text(lang) {
-            Some(anim) => format!("{base}   {anim}"),
-            None => base,
-        })
+        let mut line = self.list_status_line(lang)?;
+        for extra in [
+            self.animation_text(lang),
+            self.scanning
+                .map(|n| tr(lang, MsgKey::Scanning, &[("count", &n.to_string())])),
+            // D-83(D-72 결정): 웹툰에서 현재 장이 아닌 장의 열기 실패는 상태 줄에 개수로 알린다.
+            Some(self.webtoon_failed_pages())
+                .filter(|n| *n > 0)
+                .map(|n| tr(lang, MsgKey::WebFailedPages, &[("count", &n.to_string())])),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            line = format!("{line}   {extra}");
+        }
+        Some(line)
     }
 
     fn list_status_line(&self, lang: Lang) -> Option<String> {
@@ -127,6 +138,7 @@ impl Viewer {
             SortKey::Name => MsgKey::SortLabelName,
             SortKey::Date => MsgKey::SortLabelDate,
             SortKey::Size => MsgKey::SortLabelSize,
+            SortKey::FileManager => MsgKey::SortLabelFileManager,
         };
         let order = if sort.descending {
             MsgKey::SortDescending
@@ -399,10 +411,11 @@ impl Viewer {
         let entries = scan
             .entries()
             .iter()
-            .filter(|e| e.path().is_none_or(|p| !self.deleted.contains(p)))
+            .filter(|e| e.path().is_none_or(|p| !self.deleted.contains_key(p)))
             .cloned()
             .collect();
         let capped = self.list.replace(entries, keep);
+        self.scanning = None;
         self.notice = (scan.truncated() || capped).then_some(Notice::ListTruncated);
         self.lone = false; // 이웃이 달라졌을 수 있다
         self.refresh_focus();
@@ -431,6 +444,8 @@ impl Viewer {
             self.current_stamp = self.list.current().map(|e| e.stamp.clone());
         } else {
             self.list = FileList::new(self.list.sort());
+            self.random.reset();
+            self.scanning = Some(0);
             let dir = path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -444,6 +459,7 @@ impl Viewer {
                 recursive: self.recursive,
             });
         }
+        self.random.visit(&id);
         self.refresh_focus();
         self.sync_partner();
         effects
@@ -460,6 +476,8 @@ impl Viewer {
         self.current_stamp = None;
         self.rejected.clear();
         self.scan_root = None;
+        self.scanning = None;
+        self.random.reset();
         self.list = FileList::new(self.list.sort());
         self.dims.clear();
         self.web.probe_failed.clear();
@@ -505,6 +523,7 @@ impl Viewer {
             }
         }
         self.webtoon_reset_pages();
+        self.random.visit(&entry.id);
         self.refresh_focus();
         self.sync_partner();
         vec![Effect::DemandChanged]
@@ -565,6 +584,7 @@ impl Viewer {
         self.recursive = !self.recursive;
         self.scan_root = Some((dir.clone(), self.recursive));
         self.deleted.clear();
+        self.scanning = Some(self.list.len());
         vec![Effect::ScanFolder {
             dir,
             recursive: self.recursive,
@@ -579,6 +599,7 @@ impl Viewer {
         }
         self.pending_delete = None;
         self.scan_root = None;
+        self.scanning = None;
         if append {
             if self.list.is_empty()
                 && let Some(open) = self.current_entry()
@@ -594,6 +615,7 @@ impl Viewer {
         }
         // `entries_from_paths`가 상한에서 멈췄을 수도 있어 상한만큼 온 것도 잘림으로 본다.
         let capped = self.list.replace(entries, None) || self.list.len() >= self.list.limit();
+        self.random.reset();
         self.dims.clear();
         self.web.probe_failed.clear();
         self.list.first();
@@ -636,23 +658,34 @@ impl Viewer {
             return Vec::new();
         }
         if self.scan_root.is_some() {
-            self.deleted.insert(target.path.clone());
+            self.delete_epoch += 1;
+            self.deleted.insert(target.path.clone(), self.delete_epoch);
         }
+        let stamp = FileStamp {
+            len: target.len,
+            mtime: target.mtime,
+        };
         let id = SourceId::File { path: target.path };
         self.cache.remove_source(&id);
         self.rejected.remove(&id);
-        if self.list.select(&id) {
+        let forget = Effect::ForgetThumb {
+            id: id.clone(),
+            stamp,
+        };
+        let mut effects = if self.list.select(&id) {
             // 다음 항목, 없으면 이전. 목록이 비면 빈 화면.
-            return if self.list.remove_current().is_some() {
+            if self.list.remove_current().is_some() {
                 self.show_current()
             } else {
                 self.close()
-            };
-        }
-        if self.source.as_ref() == Some(&id) {
-            return self.close();
-        }
-        Vec::new()
+            }
+        } else if self.source.as_ref() == Some(&id) {
+            self.close()
+        } else {
+            Vec::new()
+        };
+        effects.push(forget);
+        effects
     }
 
     /// 지금 파일 경로로 만든 효과(파일이 아니면 없음).

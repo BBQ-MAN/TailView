@@ -1,4 +1,4 @@
-//! `--bench-open`·`--bench-empty`·`--bench-flip`·`--bench-scroll`: 시간을 JSON 한 줄로 stdout에 내고 끝낸다(performance.md P1~P4·P9).
+//! `--bench-open`·`--bench-empty`·`--bench-flip`·`--bench-scroll`·`--bench-thumbs`: 시간을 JSON 한 줄로 stdout에 내고 끝낸다(performance.md P1~P4·P8·P9).
 //! 시간은 `main` 시작(`start`)부터 잰다. 프레임 하나가 화면에 나갔는지는 "그다음 프레임이 시작됐다"로 안다.
 
 use super::ViewerApp;
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use tailview_core::{Command, Demand, Kind as BudgetKind, Priority};
 
 mod scroll;
+pub(in crate::app) mod thumbs;
 
 /// 무엇을 잴지.
 pub enum Kind {
@@ -20,6 +21,8 @@ pub enum Kind {
     Flip,
     /// 웹툰 연속 스크롤 중 프레임 시간(P9).
     Scroll,
+    /// 썸네일 격자가 보이는 영역을 채우는 시간·스크롤 프레임 시간·디스크 캐시 적중(P8).
+    Thumbs,
 }
 
 /// 넘김 측정의 단계.
@@ -117,6 +120,7 @@ pub struct Bench {
     forced_capture: bool,
     flip: Option<Flip>,
     scroll: Option<scroll::Scroll>,
+    thumbs: Option<thumbs::Thumbs>,
 }
 
 fn ms(d: Duration) -> f64 {
@@ -135,6 +139,7 @@ impl Bench {
             forced_capture: false,
             flip: None,
             scroll: None,
+            thumbs: None,
         }
     }
 
@@ -181,6 +186,10 @@ impl ViewerApp {
             let interval = Duration::from_millis(args.flip_interval_ms);
             self.bench = Some(Bench::flip(start, args.flip_count, interval));
             self.no_prefetch = args.no_prefetch;
+            return Some(dir.clone());
+        }
+        if let Some(dir) = &args.bench_thumbs {
+            self.bench = Some(Bench::thumbs(start, args.scroll_seconds, args.scroll_speed));
             return Some(dir.clone());
         }
         if let Some(dir) = &args.bench_scroll {
@@ -349,6 +358,13 @@ impl ViewerApp {
         {
             return self.scroll_tick(ctx);
         }
+        if self
+            .bench
+            .as_ref()
+            .is_some_and(|b| matches!(b.kind, Kind::Thumbs))
+        {
+            return self.thumbs_tick(ctx);
+        }
         let Some(b) = self.bench.as_mut() else { return };
         ctx.request_repaint();
         let now = b.start.elapsed();
@@ -361,7 +377,7 @@ impl ViewerApp {
                 "first_update_ms": b.first_update.map(ms),
                 "first_frame_ms": ms(now),
             })),
-            Kind::Empty | Kind::Flip | Kind::Scroll => None,
+            Kind::Empty | Kind::Flip | Kind::Scroll | Kind::Thumbs => None,
             Kind::Open => {
                 if let Some(error) = self.viewer.error() {
                     let report = json!({"bench": "open", "error": format!("{:?}", error.kind)});

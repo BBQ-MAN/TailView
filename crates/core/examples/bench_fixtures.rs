@@ -3,6 +3,7 @@
 //!   cargo run --release -p tailview-core --example bench_fixtures -- flip   (넘김 벤치용 폴더 둘)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- spread (두 쪽 보기 벤치용 세로로 긴 24 MP 12쪽)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- webtoon (웹툰 스크롤 벤치용 800×4000 안팎 JPEG 1000장)
+//!   cargo run --release -p tailview-core --example bench_fixtures -- thumbs (썸네일 벤치용 2~6 MP JPEG 1000장)
 //!   cargo run --release -p tailview-core --example bench_fixtures -- decode <파일> [반복 수]
 
 use image::codecs::jpeg::JpegEncoder;
@@ -120,6 +121,36 @@ fn gen_webtoon(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// 썸네일 벤치 입력(P8): 2~6 MP JPEG 1000장. 서로 다른 5종(1600×1200·2000×1500·2400×1600·2400×2000·2800×2100)을 만들고
+/// 나머지는 하드 링크(경로가 다르니 썸네일 요청·디스크 캐시 키는 따로이고 디코드 비용은 같다).
+const THUMB_FILES: u32 = 1000;
+const THUMB_SIZES: [(u32, u32); 5] = [
+    (1600, 1200),
+    (2000, 1500),
+    (2400, 1600),
+    (2400, 2000),
+    (2800, 2100),
+];
+
+fn gen_thumbs(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = root.join("thumbs-1000");
+    std::fs::create_dir_all(&dir)?;
+    for i in 0..THUMB_FILES {
+        let p = dir.join(format!("t{i:04}.jpg"));
+        if p.exists() {
+            continue;
+        }
+        let kind = (i as usize) % THUMB_SIZES.len();
+        if i < THUMB_SIZES.len() as u32 {
+            let (w, h) = THUMB_SIZES.get(kind).copied().unwrap_or((2000, 1500));
+            make_jpeg_seeded(&p, w, h, u64::from(i) + 1)?;
+        } else {
+            std::fs::hard_link(dir.join(format!("t{kind:04}.jpg")), &p)?;
+        }
+    }
+    Ok(())
+}
+
 /// 애니메이션 GIF(재생 중 프레임 시간 표본용): 800×600, 60프레임, 프레임마다 40 ms(25 fps), 무한 반복.
 /// 프레임마다 다른 그라디언트 + 움직이는 띠라 인코더가 프레임을 합치지 못한다.
 fn make_anim_gif(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -171,6 +202,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let dir = Path::new("target/bench-fixtures");
             gen_webtoon(dir)?;
             println!("생성: {}/webtoon-1000", dir.display());
+        }
+        Some("thumbs") => {
+            let dir = Path::new("target/bench-fixtures");
+            gen_thumbs(dir)?;
+            println!("생성: {}/thumbs-1000", dir.display());
         }
         Some("anim") => {
             let dir = Path::new("target/bench-fixtures");

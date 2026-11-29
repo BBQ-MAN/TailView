@@ -609,6 +609,7 @@ fn no_two_commands_share_a_chord_unless_they_are_the_documented_pairs() {
         Key::PageDown,
         Key::Home,
         Key::End,
+        Key::Enter,
     ];
     let mut seen: Vec<(KeyChord, &str)> = Vec::new();
     for d in COMMANDS {

@@ -75,6 +75,32 @@ pub fn settings_dir_for(os: Os, env: &dyn Fn(&str) -> Option<OsString>) -> Optio
     Some(base.join(APP_DIR))
 }
 
+/// 썸네일 디스크 캐시 폴더(D-83, M-4). 이미지 축소본이 들어 있어 **로밍·백업 대상이 아닌 캐시 위치**에 둔다: macOS
+/// `~/Library/Caches/tailview/thumbs`, Windows `%LOCALAPPDATA%\tailview\thumbs`(`%APPDATA%`는 로밍이라 쓰지 않는다), 그 밖
+/// `$XDG_CACHE_HOME` 또는 `~/.cache`의 `tailview/thumbs`. `TAILVIEW_SETTINGS_DIR`(격리 실행·시험)가 있으면 그 폴더 아래
+/// `thumbs/`로 모은다. 위치를 못 정하면 `None`(그러면 디스크 캐시 없이 산다). 지우려면 이 폴더(또는 앱의 "캐시 지우기")를 지운다.
+pub fn thumbs_dir_for(os: Os, env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if let Some(p) = settings_dir_override(os, env) {
+        return Some(p.join("thumbs"));
+    }
+    let base = match os {
+        Os::MacOs => absolute_env(os, env, "HOME")?
+            .join("Library")
+            .join("Caches"),
+        Os::Windows => absolute_env(os, env, "LOCALAPPDATA")?,
+        Os::Other => match absolute_env(os, env, "XDG_CACHE_HOME") {
+            Some(p) => p,
+            None => absolute_env(os, env, "HOME")?.join(".cache"),
+        },
+    };
+    Some(base.join(APP_DIR).join("thumbs"))
+}
+
+/// 지금 프로세스의 썸네일 캐시 폴더.
+pub fn thumbs_dir() -> Option<PathBuf> {
+    thumbs_dir_for(Os::current(), &|k| std::env::var_os(k))
+}
+
 /// 지금 프로세스의 설정 폴더.
 pub fn settings_dir() -> Option<PathBuf> {
     settings_dir_for(Os::current(), &|k| std::env::var_os(k))

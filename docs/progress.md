@@ -29,5 +29,8 @@
 | 11a | M7 메타데이터 | tdd-guide(sonnet) | done | 자체 EXIF·PNG 청크·XMP(quick-xml)·AI 프롬프트(A1111·ComfyUI·NovelAI) 파서, 메타 서비스·정보 창·요약·GPS 지도·복사. kamadak-exif·serde_json 미사용(D-74). D-74~D-77 |
 | 11b | M7 평가·보안 리뷰·수정 | sonnet | done | 1회차 평가 FAIL 7.4(프롬프트 파서 제곱 시간 41 s)+보안 HIGH 2(썸네일 텍스처 패닉 가능) → 수정 2회차(28 ms, 메타 스레드 썸네일 축소, 서비스 데드라인) → 재평가 PASS 8.3. D-78~D-82(D-82: GPS 외부 전송 안내 사용자 판단). #J2는 M9 이후. 실기기 M7-01~08. 07 스크린샷은 수정 뒤 다시 안 찍음 |
 | 12 | 2회차 보고서 | 직접 | done | docs/review/tailview-review-20261126.html. 다음: M6 또는 M8(독립), 사용자 판단 D-60·D-82·D-09·D-20, 실기기 M4·M5·M7 |
+| 13a | M6a 코어(썸네일·디스크 캐시·폴링 감시·비동기 스캔·폴더/무작위/파일 관리자 정렬·이월) | tdd-guide(sonnet) | done | 코어 +115 시험. D-83~D-88. 감시는 notify 대신 폴링(D-84). 7z 파일 수 훅 없음 재확인(D-87) |
+| 13b | M6b UI(띠·선택창·감시 연결·--bench-thumbs) | tdd-guide(sonnet) | done | 스크린샷 5장. D-89~D-93. P8 콜드 159 ms·적중 10 ms |
+| 13c | M6 평가·리뷰·수정 | sonnet | done | 1회차 FAIL(verify 시험 시간 초과, 제곱 시간) → 수정 2회차 → 재평가 PASS 8.2. 보안 리뷰 MED 5 수정, Rust 리뷰 HIGH 1(같은 길이 목록 변경 시 칸 영구 Loading)·MED 수정 3회차. D-94~D-99. 이월은 D-98·D-99. M6 상태 awaiting-device(실기기 M6-01~16) |
 
 ## 메모

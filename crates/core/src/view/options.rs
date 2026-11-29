@@ -82,6 +82,14 @@ pub struct ViewOptions {
     pub webtoon_width: u16,
     /// 사진 정보 요약(M7)을 화면 모서리에 보인다.
     pub meta_summary: bool,
+    /// 다음·이전 폴더로 옮겨도 지금 정렬을 유지한다(끄면 기본 정렬로 돌아간다, M6 #B5).
+    pub keep_sort: bool,
+    /// 폴더 변화를 지켜보고 목록을 갱신한다(M6 #A7, 기본 켜짐).
+    pub watch_folder: bool,
+    /// 썸네일을 디스크 캐시에 남긴다(M6 #A11, 기본 켜짐). 끄면 읽지도 쓰지도 않는다.
+    pub thumb_disk_cache: bool,
+    /// 창 아래 썸네일 띠를 보인다(M6b, 기본 꺼짐).
+    pub thumb_strip: bool,
 }
 
 impl ViewOptions {
@@ -121,6 +129,10 @@ impl Default for ViewOptions {
             webtoon_gap: 0,
             webtoon_width: 100,
             meta_summary: false,
+            keep_sort: true,
+            watch_folder: true,
+            thumb_disk_cache: true,
+            thumb_strip: false,
         }
     }
 }

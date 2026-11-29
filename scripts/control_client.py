@@ -3,6 +3,7 @@
 사용: control_client.py shot <포트> <토큰파일> <이미지> <출력.png>
       control_client.py book <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <기대 쪽 수>   (두 쪽 보기: 열고 `nav.next`를 N번 누른 뒤 찍는다)
       control_client.py toon <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <축소 횟수> <기대 장 수 이상>   (웹툰: 열고 `nav.next`·`view.zoom_out`을 누른 뒤 찍는다)
+      control_client.py thumbs <포트> <토큰파일> <경로> <출력.png> <filled|mixed>   (썸네일: 열고 패널이 `filled`=보이는 칸이 모두 그려짐 / `mixed`=그려진 칸·만드는 중인 칸·실패 칸이 함께 보일 때 찍는다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -45,8 +46,8 @@ class Channel:
                 sys.exit(f"시간 초과: {st}")
             time.sleep(0.05)
 
-    def shot(self, out):
-        time.sleep(0.4)  # 새 이미지·상태 줄이 한 프레임 이상 그려지게 한다.
+    def shot(self, out, delay=0.4):
+        time.sleep(delay)  # 새 이미지·상태 줄이 한 프레임 이상 그려지게 한다.
         r = self.call({"cmd": "screenshot"})
         if not r.get("ok"):
             sys.exit(f"스크린샷 실패: {r}")
@@ -140,6 +141,30 @@ def toon(port, token_file, path, out, nexts, zooms, min_pages):
                       "webtoon": st.get("webtoon"), "position": st["position"], "file": st["file"]}, ensure_ascii=False))
 
 
+def thumbs(port, token_file, path, out, mode):
+    """썸네일 증거(M6b): `path`를 열고 패널(띠 또는 `--picker`로 연 선택창)이 `mode` 상태가 될 때까지 기다려 화면을 저장한다.
+    `filled`: 열린 패널의 보이는 칸이 모두 준비·실패로 끝남. `mixed`: 준비된 칸·만드는 중인 칸·실패 칸이 한 화면에 함께 있다."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    deadline = time.time() + 60
+    while True:
+        st = ch.call({"cmd": "state"})["state"]
+        t = st["thumbs"]
+        ok = (t["open"] and t["visible"][1] > t["visible"][0] and t["loading"] == 0 and t["ready"] > 0) if mode == "filled" else (
+            t["open"] and t["ready"] > 0 and t["loading"] > 0 and t["failed"] > 0)
+        if ok and not st["loading"]:
+            break
+        if time.time() > deadline:
+            sys.exit(f"썸네일 상태가 안 됨({mode}): {t}")
+        time.sleep(0.03 if mode == "mixed" else 0.1)
+    r = ch.shot(out, delay=0.4 if mode == "filled" else 0.0)
+    st = ch.call({"cmd": "state"})["state"]
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "mode": st["mode"], "thumbs": st["thumbs"],
+                      "position": st["position"], "file": st["file"]}, ensure_ascii=False))
+
+
 def meta(port, token_file, path, out, files, mode):
     """사진 정보 증거(M7): `path`를 열고, 정보 요약(`mode`=summary) 또는 정보 창(`mode`=window; 앱을 `--meta-tab`으로 띄웠다)이
     떠서 `files`개 파일의 메타가 모두 읽힐(ready 또는 failed) 때까지 기다린 뒤 화면을 저장하고 state의 meta를 출력한다."""
@@ -170,6 +195,8 @@ def main():
         return toon(*sys.argv[2:9])
     if len(sys.argv) == 8 and sys.argv[1] == "book":
         return book(*sys.argv[2:8])
+    if len(sys.argv) == 7 and sys.argv[1] == "thumbs":
+        return thumbs(*sys.argv[2:7])
     if len(sys.argv) == 6 and sys.argv[1] == "flow":
         return flow(*sys.argv[2:6])
     if len(sys.argv) != 6 or sys.argv[1] != "shot":

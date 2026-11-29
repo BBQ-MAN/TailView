@@ -155,3 +155,23 @@ fn the_control_state_reports_file_position_sort_title_and_notice_read_only() {
         .run(Command::Open(PathBuf::from("/no/such/tailview-dir/x.png")));
     h.until("알림", |h| h.app.state_json()["notice"].is_string());
 }
+
+#[test]
+fn the_thumbnail_bench_folder_is_new_every_time_and_never_reuses_a_name() {
+    let (a, b) = (
+        crate::app::bench::thumbs::fresh_bench_dir().unwrap(),
+        crate::app::bench::thumbs::fresh_bench_dir().unwrap(),
+    );
+    assert_ne!(a, b);
+    assert!(a.is_dir() && b.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&a).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    let _ = std::fs::remove_dir(&a);
+    let _ = std::fs::remove_dir(&b);
+}

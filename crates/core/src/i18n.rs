@@ -128,9 +128,36 @@ msg_keys! {
     CmdMetaWindow => ("사진 정보 창 열기/닫기", "Open/close the photo info window"),
     CmdMetaClose => ("사진 정보 창 닫기", "Close the photo info window"),
     CmdMetaCopy => ("사진 정보 복사(현재 탭)", "Copy photo info (current tab)"),
+    CmdNextFolder => ("다음 폴더(압축 안이면 다음 압축 파일)", "Next folder (next archive when in an archive)"),
+    CmdPrevFolder => ("이전 폴더(압축 안이면 이전 압축 파일)", "Previous folder (previous archive when in an archive)"),
+    CmdRandomNext => ("무작위 다음", "Next at random"),
+    CmdRandomPrev => ("무작위 이전(직전에 본 것)", "Previous random (the one seen just before)"),
+    CmdSortFileManager => ("파일 관리자 순서로 정렬", "Sort in file manager order"),
     CmdMetaMap => ("촬영 위치를 지도에서 열기", "Open the shooting location on a map"),
     CmdMetaTabNext => ("다음 정보 탭", "Next info tab"),
     CmdMetaTabPrev => ("이전 정보 탭", "Previous info tab"),
+    CmdThumbs => ("썸네일 띠 보이기/숨기기", "Show/hide the thumbnail strip"),
+    CmdPicker => ("파일 선택창(썸네일 격자) 열기/닫기", "Open/close the file picker (thumbnail grid)"),
+    CmdPickerClose => ("파일 선택창 닫기", "Close the file picker"),
+    CmdPickerOpen => ("선택창에서 고른 파일 열기", "Open the file chosen in the picker"),
+    CmdPickerLeft => ("선택창: 왼쪽 칸", "Picker: previous cell"),
+    CmdPickerRight => ("선택창: 오른쪽 칸", "Picker: next cell"),
+    CmdPickerUp => ("선택창: 위 줄", "Picker: row above"),
+    CmdPickerDown => ("선택창: 아래 줄", "Picker: row below"),
+    CmdPickerHome => ("선택창: 처음 칸", "Picker: first cell"),
+    CmdPickerEnd => ("선택창: 마지막 칸", "Picker: last cell"),
+    CmdGoTo => ("목록의 n번째 파일로 이동(썸네일 클릭)", "Go to the n-th file in the list (thumbnail click)"),
+    CmdWatch => ("폴더 변화 감시 켜기/끄기", "Turn folder watching on/off"),
+    CmdThumbCache => ("썸네일 디스크 캐시 켜기/끄기 (사진 축소본이 이 컴퓨터에 저장됩니다)", "Turn the thumbnail disk cache on/off (small copies of your pictures are stored on this computer)"),
+    CmdThumbCacheClear => ("썸네일 디스크 캐시 지우기 (저장된 사진 축소본 삭제)", "Clear the thumbnail disk cache (deletes the stored small copies)"),
+    ThumbListLabel => ("썸네일 목록", "Thumbnail list"),
+    ThumbPickerLabel => ("파일 선택", "Choose a file"),
+    ThumbCell => ("{position}번째, {name}", "No. {position}, {name}"),
+    ThumbCellLoading => ("{position}번째, {name}, 만드는 중", "No. {position}, {name}, loading"),
+    ThumbCellFailed => ("{position}번째, {name}, 썸네일 실패: {reason}", "No. {position}, {name}, thumbnail failed: {reason}"),
+    ThumbCurrent => ("보는 중", "viewing"),
+    ThumbPickerHint => ("방향키로 고르고 Enter로 열기, Esc로 닫기", "Arrows to choose, Enter to open, Esc to close"),
+    NoticeThumbCacheCleared => ("썸네일 캐시를 지웠습니다 ({count}개 파일)", "Thumbnail cache cleared ({count} file(s))"),
     MetaTitle => ("사진 정보", "Photo info"),
     MetaTabExif => ("EXIF", "EXIF"),
     MetaTabXmp => ("XMP", "XMP"),
@@ -248,6 +275,24 @@ msg_keys! {
         "Could not start another program: {reason}"
     ),
     ScanFailed => ("폴더를 읽지 못함: {reason}", "Could not read the folder: {reason}"),
+    Scanning => ("폴더 읽는 중… {count}개", "Reading the folder… {count} found"),
+    NoticeCurrentRemoved => (
+        "보던 파일이 사라져 이웃 파일로 옮겼습니다",
+        "The file you were viewing was removed; moved to a neighbouring file"
+    ),
+    NoticeFolderUpdated => (
+        "폴더가 바뀜: {added}개 추가, {removed}개 삭제",
+        "Folder changed: {added} added, {removed} removed"
+    ),
+    NoticeNoMoreFolders => (
+        "이미지가 있는 다음 폴더가 없습니다",
+        "No more folders with images in this direction"
+    ),
+    NoticeNoMoreArchives => (
+        "이 폴더에 더 이상 압축 파일이 없습니다",
+        "No more archives in this folder in this direction"
+    ),
+    WebFailedPages => ("열지 못한 장 {count}개", "{count} page(s) could not be opened"),
     SettingsSaveFailed => (
         "설정을 저장하지 못했습니다. 계속 다시 시도합니다",
         "Could not save settings. Will keep retrying"
@@ -255,6 +300,7 @@ msg_keys! {
     SortLabelName => ("이름", "Name"),
     SortLabelDate => ("날짜", "Date"),
     SortLabelSize => ("크기", "Size"),
+    SortLabelFileManager => ("파일 관리자 순", "File manager order"),
     SortAscending => ("오름차순", "ascending"),
     SortDescending => ("내림차순", "descending"),
     StatusLine => (
@@ -278,6 +324,15 @@ pub fn tr(lang: Lang, key: MsgKey, args: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thumbnail_cache_commands_say_that_picture_copies_are_stored() {
+        for key in [MsgKey::CmdThumbCache, MsgKey::CmdThumbCacheClear] {
+            assert!(text(Lang::Ko, key).contains("사진 축소본"), "{key:?}");
+            let en = text(Lang::En, key);
+            assert!(en.contains("small copies"), "{key:?}: {en}");
+        }
+    }
 
     #[test]
     fn every_key_is_non_empty_in_both_languages() {

@@ -35,6 +35,7 @@ pub struct FolderCollection {
     recursive: bool,
     entries: Vec<Entry>,
     truncated: bool,
+    incomplete: bool,
 }
 
 impl Collection for FolderCollection {
@@ -56,6 +57,11 @@ impl FolderCollection {
     pub fn truncated(&self) -> bool {
         self.truncated
     }
+    /// 읽다가 못 읽은 곳이 있었는가(하위 폴더·항목 읽기 실패 등). 그러면 목록에 없다고 "사라졌다"고 볼 수 없다: 다시 훑기
+    /// 병합은 이 값이 참이면 없는 파일을 지우지 않는다(일시 오류 한 번에 폴더가 비는 것을 막는다).
+    pub fn incomplete(&self) -> bool {
+        self.incomplete
+    }
     /// 항목을 꺼낸다.
     pub fn into_entries(self) -> Vec<Entry> {
         self.entries
@@ -66,12 +72,34 @@ impl FolderCollection {
         Self::scan_with(dir, opts, cancel, &mut |_| {})
     }
 
+    /// `scan`에 관찰 함수를 단다(비동기 스캔이 쓴다): `visit`는 항목을 살피기 직전에, `found`는 이미지를 하나 담을 때마다
+    /// 지금까지 담은 목록과 함께 불린다.
+    pub(crate) fn scan_observed(
+        dir: &Path,
+        opts: &ScanOptions,
+        cancel: &CancelToken,
+        visit: &mut dyn FnMut(&Path),
+        found: &mut dyn FnMut(&[Entry]),
+    ) -> Result<Self, ViewerError> {
+        Self::scan_inner(dir, opts, cancel, visit, found)
+    }
+
     /// `visit`는 디렉터리 항목을 하나 살펴보기 직전에 불린다(시험이 "읽는 중 삭제"·중간 취소를 결정적으로 만든다).
     fn scan_with(
         dir: &Path,
         opts: &ScanOptions,
         cancel: &CancelToken,
         visit: &mut dyn FnMut(&Path),
+    ) -> Result<Self, ViewerError> {
+        Self::scan_inner(dir, opts, cancel, visit, &mut |_| {})
+    }
+
+    fn scan_inner(
+        dir: &Path,
+        opts: &ScanOptions,
+        cancel: &CancelToken,
+        visit: &mut dyn FnMut(&Path),
+        found: &mut dyn FnMut(&[Entry]),
     ) -> Result<Self, ViewerError> {
         if is_rejected_path(dir) {
             return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));
@@ -86,6 +114,7 @@ impl FolderCollection {
             recursive: opts.recursive,
             entries: Vec::new(),
             truncated: false,
+            incomplete: false,
         };
         let mut seen = 0usize;
         // 깊이는 스택에 같이 든다(재귀 없음).
@@ -96,7 +125,10 @@ impl FolderCollection {
                 Ok(r) => r,
                 // 루트만 오류다. 하위 폴더는 사라졌거나 권한이 없을 수 있다.
                 Err(e) if first => return Err(e.into()),
-                Err(_) => continue,
+                Err(_) => {
+                    out.incomplete = true;
+                    continue;
+                }
             };
             first = false;
             for item in read {
@@ -106,17 +138,30 @@ impl FolderCollection {
                     return Ok(out);
                 }
                 seen += 1;
-                let Ok(item) = item else { continue };
+                let Ok(item) = item else {
+                    out.incomplete = true;
+                    continue;
+                };
                 visit(&current.join(item.file_name()));
-                let Ok(kind) = item.file_type() else { continue };
+                let Ok(kind) = item.file_type() else {
+                    out.incomplete = true;
+                    continue;
+                };
                 if kind.is_dir() && opts.recursive {
                     let path = item.path();
                     if depth >= opts.max_depth {
                         out.truncated = true;
-                    } else if let Ok(id) = dir_id(&path)
-                        && visited.insert(id)
-                    {
-                        pending.push((path, depth + 1));
+                    } else {
+                        match dir_id(&path) {
+                            Ok(id) => {
+                                if visited.insert(id) {
+                                    pending.push((path, depth + 1));
+                                }
+                            }
+                            // 사라진 폴더는 정상이다. 그 밖의 오류는 못 읽은 것이다.
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(_) => out.incomplete = true,
+                        }
                     }
                 } else if kind.is_file() && is_image_path(Path::new(&item.file_name())) {
                     let path = item.path();
@@ -124,12 +169,19 @@ impl FolderCollection {
                         continue;
                     }
                     // 목록을 만든 뒤 사라진 파일은 여기서 오류가 나므로 건너뛴다.
-                    let Ok(meta) = item.metadata() else { continue };
+                    let meta = match item.metadata() {
+                        Ok(m) => m,
+                        Err(e) => {
+                            out.incomplete |= e.kind() != std::io::ErrorKind::NotFound;
+                            continue;
+                        }
+                    };
                     let stamp = FileStamp {
                         len: meta.len(),
                         mtime: meta.modified().ok(),
                     };
                     out.entries.push(Entry::file(path, stamp));
+                    found(&out.entries);
                 }
             }
         }
@@ -193,6 +245,7 @@ mod tests {
     fn lists_only_image_files_of_the_folder_with_stamps() {
         let d = tree();
         let c = scan(d.path(), &ScanOptions::default()).unwrap();
+        assert!(!c.incomplete());
         assert_eq!(names(&c), ["B.JPG", "a.png"]);
         assert!(!c.truncated() && !c.recursive());
         let a = c
@@ -369,6 +422,7 @@ mod tests {
         );
         let c = r.unwrap();
         assert_eq!(names(&c), ["B.JPG"]);
+        assert!(!c.incomplete(), "읽는 중 사라진 것은 오류가 아니다");
     }
 
     #[cfg(unix)]
@@ -387,6 +441,7 @@ mod tests {
         if readable {
             return;
         }
+        assert!(c.incomplete(), "못 읽은 폴더가 있었다고 알린다(M-2)");
         assert_eq!(
             names(&c),
             ["B.JPG", "a.png"],

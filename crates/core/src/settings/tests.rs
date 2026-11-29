@@ -344,6 +344,70 @@ fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Op
 }
 
 #[test]
+fn the_thumbnail_cache_lives_in_the_cache_location_not_in_the_roaming_settings_folder() {
+    use super::thumbs_dir_for;
+    let p = |s: &str| PathBuf::from(s);
+    // macOS: ~/Library/Caches(Time Machine 백업·동기화 대상이 아니다).
+    let mac = env_of(&[("HOME", "/Users/me")]);
+    assert_eq!(
+        thumbs_dir_for(Os::MacOs, &mac),
+        Some(p("/Users/me/Library/Caches/tailview/thumbs"))
+    );
+    // Windows: %LOCALAPPDATA%(로밍하지 않는다). %APPDATA%만 있으면 그곳을 쓰지 않고 디스크 캐시 없이 산다.
+    let win = env_of(&[
+        ("LOCALAPPDATA", "C:\\Users\\me\\AppData\\Local"),
+        ("APPDATA", "C:\\Users\\me\\AppData\\Roaming"),
+    ]);
+    let got = thumbs_dir_for(Os::Windows, &win).unwrap();
+    assert!(got.starts_with("C:\\Users\\me\\AppData\\Local"), "{got:?}");
+    assert!(got.ends_with("tailview/thumbs") || got.ends_with("tailview\\thumbs"));
+    assert_eq!(
+        thumbs_dir_for(
+            Os::Windows,
+            &env_of(&[("APPDATA", "C:\\Users\\me\\AppData\\Roaming")])
+        ),
+        None
+    );
+    assert_eq!(
+        thumbs_dir_for(Os::Windows, &env_of(&[("LOCALAPPDATA", "Local")])),
+        None,
+        "상대 경로는 거부"
+    );
+    // 그 밖: $XDG_CACHE_HOME, 없으면 ~/.cache.
+    assert_eq!(
+        thumbs_dir_for(
+            Os::Other,
+            &env_of(&[("XDG_CACHE_HOME", "/x/cache"), ("HOME", "/h")])
+        ),
+        Some(p("/x/cache/tailview/thumbs"))
+    );
+    assert_eq!(
+        thumbs_dir_for(Os::Other, &env_of(&[("HOME", "/h")])),
+        Some(p("/h/.cache/tailview/thumbs"))
+    );
+    assert_eq!(thumbs_dir_for(Os::MacOs, &env_of(&[])), None);
+}
+
+#[test]
+fn the_settings_dir_override_also_moves_the_thumbnail_cache_for_isolated_runs() {
+    use super::thumbs_dir_for;
+    for os in [Os::MacOs, Os::Windows, Os::Other] {
+        let env = env_of(&[("TAILVIEW_SETTINGS_DIR", "/tmp/iso"), ("HOME", "/Users/me")]);
+        let env = if os == Os::Windows {
+            env_of(&[("TAILVIEW_SETTINGS_DIR", "C:\\iso")])
+        } else {
+            env
+        };
+        let got = thumbs_dir_for(os, &env).unwrap();
+        assert!(
+            got.ends_with("thumbs") && !got.to_string_lossy().contains("Caches"),
+            "{got:?}"
+        );
+        assert_eq!(got.parent(), settings_dir_for(os, &env).as_deref());
+    }
+}
+
+#[test]
 fn the_settings_folder_follows_each_operating_system() {
     let mac = settings_dir_for(Os::MacOs, &env_of(&[("HOME", "/Users/me")]));
     assert_eq!(
@@ -438,6 +502,10 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "webtoon_gap",
                 "webtoon_width",
                 "meta_summary",
+                "keep_sort",
+                "watch_folder",
+                "thumb_disk_cache",
+                "thumb_strip",
                 "wheel_percent",
                 "name_encoding",
                 "lang",
@@ -482,6 +550,10 @@ fn view_options_round_trip_through_the_text_form() {
         title_details: false,
         wheel_percent: 200,
         meta_summary: true,
+        keep_sort: false,
+        watch_folder: false,
+        thumb_disk_cache: false,
+        thumb_strip: true,
         ..s.view_options()
     };
     assert!(s.set_view_options(&changed));

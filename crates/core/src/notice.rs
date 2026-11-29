@@ -23,6 +23,16 @@ pub enum Notice {
     NameEncoding(NameEncoding),
     /// 압축을 열 때 위험한 이름·너무 깊거나 깨진 안쪽 압축 때문에 `n`개 항목을 목록에서 뺐다.
     ArchiveSkipped(usize),
+    /// 보던 파일이 폴더에서 사라져 이웃 파일로 옮겼다(감시, M6).
+    CurrentFileRemoved,
+    /// 감시가 폴더의 변화를 반영했다(추가·삭제 수).
+    FolderUpdated { added: usize, removed: usize },
+    /// 다음·이전 폴더(`NextFolder`)로 더 갈 곳이 없다.
+    NoMoreFolders,
+    /// 같은 폴더에 다음·이전 압축 파일이 없다.
+    NoMoreArchives,
+    /// 썸네일 디스크 캐시를 지웠다(지운 파일 수).
+    ThumbCacheCleared(usize),
 }
 
 impl Notice {
@@ -51,6 +61,22 @@ impl Notice {
             Self::ArchiveSkipped(n) => {
                 tr(lang, MsgKey::ArchiveSkipped, &[("count", &n.to_string())])
             }
+            Self::CurrentFileRemoved => text(lang, MsgKey::NoticeCurrentRemoved).to_owned(),
+            Self::FolderUpdated { added, removed } => tr(
+                lang,
+                MsgKey::NoticeFolderUpdated,
+                &[
+                    ("added", &added.to_string()),
+                    ("removed", &removed.to_string()),
+                ],
+            ),
+            Self::NoMoreFolders => text(lang, MsgKey::NoticeNoMoreFolders).to_owned(),
+            Self::NoMoreArchives => text(lang, MsgKey::NoticeNoMoreArchives).to_owned(),
+            Self::ThumbCacheCleared(n) => tr(
+                lang,
+                MsgKey::NoticeThumbCacheCleared,
+                &[("count", &n.to_string())],
+            ),
         }
     }
 }
@@ -70,6 +96,14 @@ mod tests {
             Notice::SettingsSaveFailed,
             Notice::NameEncoding(NameEncoding::Cp949),
             Notice::ArchiveSkipped(3),
+            Notice::CurrentFileRemoved,
+            Notice::FolderUpdated {
+                added: 2,
+                removed: 1,
+            },
+            Notice::NoMoreFolders,
+            Notice::NoMoreArchives,
+            Notice::ThumbCacheCleared(7),
         ] {
             for lang in [Lang::Ko, Lang::En] {
                 let m = n.message(lang);

@@ -603,6 +603,24 @@ impl Viewer {
 
     // ---- 변경 감지(작업 중 파일 갱신) ----
 
+    /// 파일이 바뀌었다고 알려 온 장을 웹툰 상태에서 내려놓는다(다시 훑기 병합이 부른다; `tick_webtoon`이 하는 것과 같다).
+    pub(super) fn webtoon_forget_source(&mut self, id: &SourceId) {
+        self.web.pages.remove(id);
+        self.web.failed.remove(id);
+        self.web.asked.remove(id);
+        self.web.probe_failed.remove(id);
+        self.web.dirty = true;
+    }
+
+    /// 웹툰에서 열지 못한 장(현재 장이 아닌 것 포함)의 수. 상태 줄이 개수로 알린다(D-83).
+    pub fn webtoon_failed_pages(&self) -> usize {
+        if self.webtoon_active() {
+            self.web.failed.len()
+        } else {
+            0
+        }
+    }
+
     /// 다음 변경 확인 시각(웹툰이 아니면 `None`). UI가 이때 다시 그리게 예약한다.
     pub fn webtoon_check_due(&self, now: Instant) -> Option<Instant> {
         self.webtoon_active()

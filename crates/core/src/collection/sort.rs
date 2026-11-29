@@ -12,6 +12,8 @@ pub enum SortKey {
     Name,
     Date,
     Size,
+    /// 파일 관리자 순서(#B5, D-83): 숫자 덩어리는 값으로, 대소문자·악센트는 무시한다. OS API를 부르지 않는 근사다.
+    FileManager,
 }
 
 /// 기준과 방향.
@@ -57,6 +59,58 @@ impl NaturalKey {
     }
 }
 
+impl NaturalKey {
+    /// 파일 관리자 순서 키(#B5, D-83). `new`와 같이 숫자 덩어리는 값으로 비교하고 대소문자를 무시하며, 더해서 (1) 라틴 글자의
+    /// 악센트를 접어("é" = "e") Finder·탐색기처럼 가까이 두고, (2) 공백·문장부호를 숫자보다 앞에 두며(`new`는 `_`·`~` 등이
+    /// 글자 사이에 끼인다), (3) 값이 같은 숫자는 앞자리 0이 적은 쪽이 먼저다(키 끝에 붙인 꼬리표라 이름 나머지 비교를 가리지
+    /// 않는다). **OS API를 부르지 않는 근사**다: Windows `StrCmpLogicalW`의 하이픈 무시·로캘별 조합(예: 스웨덴어 å)과 macOS
+    /// 로캘 정렬은 같지 않을 수 있다(실기기 비교는 device-checklist M6).
+    pub fn file_manager(name: &str) -> Self {
+        fn flush(out: &mut Vec<u8>, tail: &mut Vec<u8>, run: &mut Vec<u8>) {
+            if run.is_empty() {
+                return;
+            }
+            let skip = run.iter().take_while(|&&d| d == b'0').count();
+            let digits = run.get(skip..).unwrap_or_default();
+            let len = u16::try_from(digits.len()).unwrap_or(u16::MAX);
+            out.push(b'0');
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(digits);
+            tail.push(u8::try_from(skip).unwrap_or(u8::MAX));
+            run.clear();
+        }
+        // 악센트 접기: 합성 라틴 글자의 첫 글자(기본 글자)만 남긴다. 한글 등은 그대로 둔다.
+        fn fold(c: char) -> char {
+            if !matches!(c, '\u{00C0}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}') {
+                return c;
+            }
+            let mut base = None;
+            unicode_normalization::char::decompose_canonical(c, |d| {
+                base.get_or_insert(d);
+            });
+            base.unwrap_or(c)
+        }
+        let mut out = Vec::with_capacity(name.len() + 4);
+        let mut tail = Vec::new();
+        let mut run = Vec::new();
+        for c in name.nfc().flat_map(char::to_lowercase).map(fold) {
+            if c.is_ascii_digit() {
+                run.push(c as u8);
+                continue;
+            }
+            flush(&mut out, &mut tail, &mut run);
+            if !c.is_alphanumeric() {
+                out.push(0x01); // 공백·문장부호: 숫자(0x30)와 글자보다 앞
+            }
+            out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        flush(&mut out, &mut tail, &mut run);
+        out.push(0x00);
+        out.extend_from_slice(&tail);
+        Self(out)
+    }
+}
+
 /// 이름 순서: 자연순 키 → 표시 이름 바이트 → 경로. 전순서라 입력 순서와 무관하다.
 fn name_order(a: &(NaturalKey, Entry), b: &(NaturalKey, Entry)) -> Ordering {
     a.0.cmp(&b.0)
@@ -77,7 +131,7 @@ fn archive_position(id: &crate::source::SourceId) -> Option<(u32, Option<u32>)> 
 
 fn compare(a: &(NaturalKey, Entry), b: &(NaturalKey, Entry), sort: Sort) -> Ordering {
     let primary = match sort.key {
-        SortKey::Name => {
+        SortKey::Name | SortKey::FileManager => {
             let o = name_order(a, b);
             return if sort.descending { o.reverse() } else { o };
         }
@@ -94,9 +148,13 @@ fn compare(a: &(NaturalKey, Entry), b: &(NaturalKey, Entry), sort: Sort) -> Orde
 
 /// 정렬한다(안정). 날짜·크기 정렬에서 같은 키는 방향과 상관없이 이름 오름차순이다.
 pub fn sort_entries(entries: &mut Vec<Entry>, sort: Sort) {
+    let key_of = |name: &str| match sort.key {
+        SortKey::FileManager => NaturalKey::file_manager(name),
+        _ => NaturalKey::new(name),
+    };
     let mut keyed: Vec<_> = entries
         .drain(..)
-        .map(|e| (NaturalKey::new(&e.display_name), e))
+        .map(|e| (key_of(&e.display_name), e))
         .collect();
     keyed.sort_by(|a, b| compare(a, b, sort));
     entries.extend(keyed.into_iter().map(|(_, e)| e));
@@ -153,6 +211,83 @@ mod tests {
                 "img10.png"
             ]
         );
+    }
+
+    const BY_MANAGER: Sort = Sort {
+        key: SortKey::FileManager,
+        descending: false,
+    };
+
+    #[test]
+    fn file_manager_order_compares_numbers_by_value_ignoring_case() {
+        let v = vec![
+            entry("/d/img10.png", 1, None),
+            entry("/d/IMG2.png", 1, None),
+            entry("/d/img1.png", 1, None),
+            entry("/d/Img 3.png", 1, None),
+        ];
+        assert_eq!(
+            names(&sorted(v, BY_MANAGER)),
+            ["Img 3.png", "img1.png", "IMG2.png", "img10.png"]
+        );
+    }
+
+    #[test]
+    fn file_manager_order_folds_accents_and_puts_punctuation_before_digits_before_letters() {
+        let v = vec![
+            entry("/d/resume2.png", 1, None),
+            entry("/d/résumé.png", 1, None),
+            entry("/d/Resume1.png", 1, None),
+        ];
+        // 악센트를 접으면 résumé.png는 "resume.png": "." 이 숫자보다 앞이라 맨 앞이다(악센트가 안 접히면 맨 뒤).
+        assert_eq!(
+            names(&sorted(v, BY_MANAGER)),
+            ["résumé.png", "Resume1.png", "resume2.png"]
+        );
+        let v = vec![
+            entry("/d/ab.png", 1, None),
+            entry("/d/a1.png", 1, None),
+            entry("/d/a_b.png", 1, None),
+            entry("/d/a b.png", 1, None),
+            entry("/d/a~b.png", 1, None),
+        ];
+        assert_eq!(
+            names(&sorted(v, BY_MANAGER)),
+            ["a b.png", "a_b.png", "a~b.png", "a1.png", "ab.png"]
+        );
+    }
+
+    #[test]
+    fn file_manager_order_is_total_deterministic_and_keeps_hangul_numbers_in_value_order() {
+        let a = sorted(
+            vec![
+                entry("/d/사진 10.png", 1, None),
+                entry("/d/e.png", 1, None),
+                entry("/d/é.png", 1, None),
+                entry("/d/사진 2.png", 1, None),
+                entry("/d/a02.png", 1, None),
+                entry("/d/a2.png", 1, None),
+            ],
+            BY_MANAGER,
+        );
+        let b = sorted(a.iter().rev().cloned().collect(), BY_MANAGER);
+        assert_eq!(names(&a), names(&b), "입력 순서와 무관");
+        let n = names(&a);
+        let pos = |s: &str| n.iter().position(|x| *x == s).unwrap();
+        assert!(pos("사진 2.png") < pos("사진 10.png"));
+        assert!(
+            pos("a2.png") < pos("a02.png"),
+            "값이 같으면 앞자리 0이 적은 쪽이 먼저"
+        );
+        assert!(pos("e.png") < pos("é.png") && pos("é.png") < pos("사진 2.png"));
+        let desc = sorted(
+            a.clone(),
+            Sort {
+                key: SortKey::FileManager,
+                descending: true,
+            },
+        );
+        assert_eq!(names(&desc), n.iter().rev().copied().collect::<Vec<_>>());
     }
 
     #[test]

@@ -46,6 +46,13 @@ pub struct Args {
     /// `--speed <N>`: 스크롤 속도(논리 px/s, 기본 3000).
     #[cfg(feature = "control")]
     pub scroll_speed: u64,
+    /// `--bench-thumbs <폴더>`: 썸네일 격자가 보이는 영역을 채우는 시간·스크롤 프레임 시간·디스크 캐시 적중 재열기를 JSON 한 줄로 내고
+    /// 끝낸다(P8). 디스크 캐시는 벤치가 임시 폴더에 새로 만든다.
+    #[cfg(feature = "control")]
+    pub bench_thumbs: Option<PathBuf>,
+    /// `--picker`: 폴더가 열리면 파일 선택창(썸네일 격자)을 연다(스크린샷용, 제어 채널 빌드만).
+    #[cfg(feature = "control")]
+    pub picker: bool,
     /// `--meta-tab <exif|xmp|prompt>`: 시작하면 사진 정보 창을 그 탭으로 연다(스크린샷용, 제어 채널 빌드만).
     #[cfg(feature = "control")]
     pub meta_tab: Option<tailview_core::MetaTab>,
@@ -65,6 +72,8 @@ impl Default for Args {
             flip_interval_ms: 100,
             no_prefetch: false,
             bench_scroll: None,
+            bench_thumbs: None,
+            picker: false,
             scroll_seconds: 30,
             scroll_speed: 3000,
             meta_tab: None,
@@ -82,6 +91,7 @@ impl Args {
                 || self.bench_empty
                 || self.bench_flip.is_some()
                 || self.bench_scroll.is_some()
+                || self.bench_thumbs.is_some()
         }
         #[cfg(not(feature = "control"))]
         {
@@ -135,6 +145,7 @@ enum Awaiting {
     BenchOpen,
     BenchFlip,
     BenchScroll,
+    BenchThumbs,
     Count,
     Interval,
     Seconds,
@@ -164,6 +175,7 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
                 }
                 Awaiting::Interval => out.flip_interval_ms = number.unwrap_or(out.flip_interval_ms),
                 Awaiting::BenchScroll => out.bench_scroll = Some(PathBuf::from(arg)),
+                Awaiting::BenchThumbs => out.bench_thumbs = Some(PathBuf::from(arg)),
                 Awaiting::Seconds => {
                     out.scroll_seconds = number.filter(|&n| n > 0).unwrap_or(out.scroll_seconds);
                 }
@@ -193,6 +205,10 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             Some("--bench-flip") => awaiting = Some(Awaiting::BenchFlip),
             #[cfg(feature = "control")]
             Some("--bench-scroll") => awaiting = Some(Awaiting::BenchScroll),
+            #[cfg(feature = "control")]
+            Some("--bench-thumbs") => awaiting = Some(Awaiting::BenchThumbs),
+            #[cfg(feature = "control")]
+            Some("--picker") => out.picker = true,
             #[cfg(feature = "control")]
             Some("--seconds") => awaiting = Some(Awaiting::Seconds),
             #[cfg(feature = "control")]
@@ -435,6 +451,7 @@ mod tests {
         assert!(args(&["--bench-open", "a.jpg"]).is_bench());
         assert!(args(&["--bench-empty"]).is_bench());
         assert!(args(&["--bench-scroll", "dir"]).is_bench());
+        assert!(args(&["--bench-thumbs", "dir"]).is_bench());
         assert!(!args(&["--control", "a.jpg"]).is_bench());
         assert!(!args(&[]).is_bench());
     }
@@ -501,6 +518,7 @@ mod tests {
             &["--bench-open", "a.jpg"],
             &["--bench-flip", "d"],
             &["--bench-scroll", "d"],
+            &["--bench-thumbs", "d"],
         ] {
             let home = FakeHome::new("iso");
             let file = home.user_file();
@@ -584,6 +602,18 @@ mod tests {
         let a = args(&["--seconds", "x", "--speed", "0"]);
         assert_eq!((a.scroll_seconds, a.scroll_speed), (30, 3000));
         assert_eq!(args(&["--bench-scroll"]).bench_scroll, None);
+    }
+
+    #[cfg(feature = "control")]
+    #[test]
+    fn thumbs_bench_and_picker_flags_parse() {
+        let a = args(&["--bench-thumbs", "dir", "--seconds", "4"]);
+        assert_eq!(a.bench_thumbs, Some(PathBuf::from("dir")));
+        assert_eq!(a.scroll_seconds, 4);
+        assert_eq!(args(&["--bench-thumbs"]).bench_thumbs, None);
+        assert!(args(&["--picker", "d"]).picker);
+        assert!(!args(&["d"]).picker);
+        assert!(!args(&["--picker"]).is_bench());
     }
 
     #[cfg(feature = "control")]

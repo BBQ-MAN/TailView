@@ -14,6 +14,8 @@ mod help;
 mod meta;
 mod pages;
 mod prefs;
+mod thumbs;
+mod watch;
 mod webtoon;
 
 use crate::cli::Args;
@@ -102,6 +104,19 @@ pub struct ViewerApp {
     budget: Arc<MemoryBudget>,
     /// 돌고 있는 폴더 스캔(새 스캔이 오면 이전 것은 취소).
     scan: Option<effects::ScanJob>,
+    /// 돌고 있는 형제 폴더·압축 찾기(다음·이전 폴더).
+    sibling: Option<effects::SiblingJob>,
+    /// 폴더 감시(M6b)와 그 신호로 도는 다시 훑기.
+    watch: watch::Watch,
+    rescan: Option<watch::RescanJob>,
+    /// 감시 조사 주기·디바운스(시험이 짧게 줄인다).
+    pub watch_config: tailview_core::WatchConfig,
+    /// 다시 훑기 사이 최소 간격(마지막 훑기 시간의 10배와 둘 중 큰 쪽). 바쁜 폴더·느린 디스크를 계속 두드리지 않게 한다.
+    pub rescan_min_gap: Duration,
+    /// 폴더 스캔의 항목마다 불리는 함수(시험이 느린 폴더를 흉내 낸다).
+    pub scan_hook: Option<tailview_core::ScanHook>,
+    /// 썸네일 띠·선택창(M6b).
+    thumbs: thumbs::ThumbUi,
     /// 놓은 파일들을 항목으로 만드는 중.
     dropping: Option<effects::DropJob>,
     /// 파일 관리자·새 창을 시작하는 함수. 기본은 `system::spawn`.
@@ -161,6 +176,9 @@ pub struct ViewerApp {
     control: Option<control_glue::Control>,
     #[cfg(feature = "control")]
     bench: Option<bench::Bench>,
+    /// `--picker`: 폴더 목록이 갖춰지면 파일 선택창을 한 번 연다(스크린샷).
+    #[cfg(feature = "control")]
+    open_picker: bool,
     /// 벤치 `--no-prefetch`: 이웃 미리 디코드를 끈다.
     #[cfg(feature = "control")]
     no_prefetch: bool,
@@ -205,6 +223,8 @@ impl ViewerApp {
         )));
         viewer.set_default_zoom(settings.zoom);
         viewer.set_sort(settings.sort);
+        // "폴더 이동 시 정렬 유지"를 끈 경우 다음 폴더가 이 정렬로 열린다(시작 때의 설정 값; 이후 손으로 고른 정렬이 아니다).
+        viewer.set_default_sort(settings.sort);
         viewer.set_options(settings.view_options());
         let applied_dark = settings.dark_mode;
         ctx.set_visuals(visuals_for(applied_dark));
@@ -213,6 +233,17 @@ impl ViewerApp {
             ctx: ctx.clone(),
             budget,
             scan: None,
+            sibling: None,
+            watch: watch::Watch::default(),
+            rescan: None,
+            watch_config: tailview_core::WatchConfig::default(),
+            rescan_min_gap: Duration::from_secs(2),
+            scan_hook: None,
+            thumbs: thumbs::ThumbUi::new(
+                settings_dir.as_ref().map(|d| d.join("thumbs")),
+                settings.view.thumb_disk_cache,
+                settings.limits(),
+            ),
             dropping: None,
             launcher: Arc::new(system::spawn),
             title: crate::window_title(lang),
@@ -251,6 +282,8 @@ impl ViewerApp {
             #[cfg(feature = "control")]
             bench: None,
             #[cfg(feature = "control")]
+            open_picker: false,
+            #[cfg(feature = "control")]
             no_prefetch: false,
             #[cfg(feature = "control")]
             bench_report: None,
@@ -265,6 +298,7 @@ impl ViewerApp {
         #[cfg(feature = "control")]
         {
             app.meta.pending_tab = args.meta_tab;
+            app.open_picker = args.picker;
         }
         if let Some(path) = initial {
             app.open_path(path);
@@ -396,6 +430,14 @@ impl ViewerApp {
             Command::Close | Command::Drop { append: false, .. }
         ) {
             self.scan = None;
+            self.rescan = None;
+        }
+        // 다른 것을 열거나 닫으면 낡은 형제 찾기는 쓸모없다(끝나서 엉뚱한 폴더를 열면 안 된다).
+        if matches!(
+            command,
+            Command::Open(_) | Command::Close | Command::Drop { append: false, .. }
+        ) {
+            self.sibling = None;
         }
         // 새 목록이면 지난 목록의 크기 조회 기억은 쓸모없다.
         if matches!(
@@ -453,13 +495,18 @@ impl ViewerApp {
         let started = Instant::now();
         self.begin_frame(&ctx);
         self.banners(ui);
+        self.thumb_panel(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(self.background_color()))
             .show(ui, |ui| self.canvas(ui));
         self.overlays(&ctx);
         self.end_frame(&ctx);
         #[cfg(feature = "control")]
-        self.note_draw_time(started.elapsed());
+        {
+            let took = started.elapsed();
+            self.note_draw_time(took);
+            self.note_thumb_draw_time(took);
+        }
     }
 
     /// 프레임 앞부분: 끝난 일(디코드·해석·스캔·제어 채널)을 반영하고, 재생·웹툰 시계를 진행하고, 놓은 파일을 받는다.
@@ -486,8 +533,20 @@ impl ViewerApp {
             self.sync_demand();
         }
         self.poll_scan();
+        self.drive_watch();
+        self.poll_rescan();
+        self.poll_sibling();
         self.poll_drop();
         self.meta_begin_frame();
+        #[cfg(feature = "control")]
+        if self.open_picker
+            && self.scan.is_none()
+            && self.resolving.is_none()
+            && self.viewer.list().len() > 1
+        {
+            self.open_picker = false;
+            self.run(Command::TogglePicker);
+        }
         let (dropped, shift) = ctx.input(|i| {
             let paths: Vec<PathBuf> = i
                 .raw
@@ -643,6 +702,19 @@ pub fn screen_side_for_view(device_limit: u32, viewport_physical_long_side: f32)
     screen_side(device_limit).min(wanted)
 }
 
+/// 실제 실행의 썸네일 디스크 캐시 폴더. 저장이 허용된 실행(`persist`: 설정 폴더가 있다)에서만 쓰고, 캐시 위치(로밍·백업이
+/// 아닌 곳, `tailview_core::thumbs_dir_for`)에 둔다. 시험은 이 함수를 거치지 않아 사용자 캐시를 건드리지 않는다.
+pub(crate) fn thumb_cache_dir(
+    persist: bool,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    if persist {
+        tailview_core::thumbs_dir_for(tailview_core::Os::current(), env)
+    } else {
+        None
+    }
+}
+
 /// 창이 만들어진 뒤(GPU 준비 완료) 앱을 만든다. GPU 렌더러가 없으면 오류.
 pub fn from_creation(
     cc: &eframe::CreationContext<'_>,
@@ -660,6 +732,7 @@ pub fn from_creation(
     renderer::install(state);
     // 장치 텍스처 한도는 더 이상 축소본 크기를 묶지 않는다(타일로 올린다).
     let max_side = screen_side(u32::MAX);
+    let persist = settings_dir.is_some();
     let mut app = ViewerApp::with_settings(
         &cc.egui_ctx,
         lang,
@@ -669,6 +742,8 @@ pub fn from_creation(
         settings,
         settings_dir,
     );
+    app.thumbs
+        .set_disk_dir(thumb_cache_dir(persist, &|k| std::env::var_os(k)));
     if let Some(rx) = os_lang {
         app.follow_os_lang(rx);
     }

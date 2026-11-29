@@ -185,7 +185,7 @@ wgpu 30.0(2026-07-01)부터 `SurfaceConfiguration.color_space`와 `Surface::disp
 | rfd | 0.18.0 (2026-11-07) | MIT (확인) | 예(OS API) | 내부 | 0.17 → 0.18 올라감. 변경점 확인 후 갱신 | 추천 | https://github.com/PolyMeilex/rfd |
 | trash | 5.4.0 (2026-11-17) | MIT (확인) | 예(OS API) | 내부 | macOS 기본 `DeleteMethod::Finder`는 추가 권한을 물을 수 있음 → `NsFileManager` 검토(되돌리기 메뉴 없음) | 추천(M2) | https://github.com/ArturKovacs/trash |
 | arboard | 3.7.0 | MIT OR Apache-2.0 (확인) | 예(OS API) | 내부 | 이미지·텍스트 클립보드. 파일 목록 복사(#K7)는 미지원 → 필요 시 `tailview-platform` | 추천(M8) | https://github.com/1Password/arboard |
-| notify | 8.2.1 | CC0-1.0 (확인) | 예 | 내부 | 폴더 동기화(#A7) | 추천(M6) | https://github.com/notify-rs/notify |
+| notify | 8.2.1 | CC0-1.0 (확인) | 예 | 내부 | 폴더 동기화(#A7) | **미채택(D-84, M6a 2026-11-29)**: 허용 목록 밖 라이선스·FFI·네트워크 폴더 이벤트 없음 → 폴링으로 구현. 아래 6절 "M6a 판정" | https://github.com/notify-rs/notify |
 
 ### 2.12 일괄 변환 (M13)
 
@@ -352,3 +352,12 @@ C/C++를 빌드하는 크레이트는 없다. `build.rs`가 있는 새 크레이
 | serde_json | — | — | — | — | — | **core에 쓰지 않음**: 배포 빌드 의존성 그래프에는 제어 채널용 serde_json이 없어야 한다(verify.sh nocontrol, S1). ComfyUI·NovelAI JSON은 자체 읽기(`meta/json.rs`)로 처리 |
 | kamadak-exif | 0.6.2 | BSD-2 | 예 | **미확인**: 이 세션에서 원본 소스를 받아 `Cargo.toml`·`LICENSE`·`build.rs`를 열어 보지 못했다 | — | **미채택**: S7 상한(IFD 방문·깊이·오프셋 집합·시간)을 안쪽 순회에 걸 수 없고 소스 확인이 안 돼서 EXIF는 자체 파서(`meta/exif.rs`, 약 400줄)로 쓴다(D-74). 나중에 M9~M10에서 HEIC·RAW용 파서가 필요하면 그때 소스를 확인하고 다시 판단 |
 | `png` 텍스트 청크 | — | — | — | — | — | 쓰지 않음: `png` 0.18의 텍스트 읽기는 상한·CRC 정책을 우리가 바꿀 수 없어 청크 순회기를 자체로 쓰고 `flate2`(기존)·`flate2::Crc`만 쓴다 |
+
+### M6a 채택·미채택 판정 (2026-11-29, 썸네일·폴더 감시, decisions D-83·D-84)
+
+**새 의존성 없음**(`Cargo.toml`·`Cargo.lock` 변경 없음). 썸네일은 기존 디코드 서비스·`fast_image_resize`와 표준 라이브러리(파일·`rename`·`set_modified`)만 쓴다. 무작위 이동의 난수는 xorshift64*(외부 크레이트 없음).
+
+| 크레이트 | 버전 | 라이선스(원 출처) | 순수 Rust | `build.rs`·C 빌드 검토 | 쓰는 곳 | 판정 |
+|----------|------|-------------------|-----------|------------------------|---------|------|
+| notify | **8.2.0**(로컬 레지스트리 소스. 후보표의 8.2.1이 아니다) | `license = "CC0-1.0"`, `LICENSE-CC0`, `repository = https://github.com/notify-rs/notify.git` (로컬 소스의 `Cargo.toml` 직접 확인 2026-11-29) | 부분(macOS 기본 기능 `macos_fsevent` = `fsevent-sys` C 바인딩, Linux `inotify`, Windows `windows-sys`, BSD `kqueue`) | `build.rs` 없음(소스 폴더: `Cargo.toml`·`LICENSE-CC0`·`README.md`·`src`). 의존성: `libc`·`log`·`notify-types`·`walkdir`(+ 선택 `crossbeam-channel`·`flume`) | — | **미채택**: (1) `CC0-1.0`은 `deny.toml` 허용 목록 밖이라 예외가 필요하다, (2) 기본 구성이 FFI(`fsevent-sys`)를 끌어온다, (3) 네트워크 폴더(SMB·NFS)에서는 이벤트가 안 와서 폴링 보조가 어차피 필요하다(명세 3번), (4) 폴링(1초 + 디바운스 0.3초)만으로 목표 반응(1~2초)을 얻는다. `core/watch/`가 표준 라이브러리만으로 폴링한다 |
+| sevenz-rust2 | 0.25.0(기존 의존성) | 이미 6절·M4a 판정 | 예 | — | core | **소스 재확인(D-87)**: "최대 파일 수" 인자·훅 없음(`read_with_memory_limit`의 `memory_limit_kb`뿐). 최소 헤더 파서는 이번에도 이월 |

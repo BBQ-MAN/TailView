@@ -3,7 +3,7 @@
 //! 원하는 장 목록이 바뀌면 세대가 올라가고, 낡은 장의 진행 중 읽기는 취소·결과는 버린다. 파일이 바뀌면(`FileStamp`)
 //! `revalidate`가 항목을 버려 다시 읽는다. 압축 항목은 같은 소스 어댑터(압축 상한 그대로)로 앞쪽만 읽는다.
 
-use super::report::{MetaReport, read_meta_with};
+use super::report::{MetaNote, MetaReport, read_meta_with};
 use super::{ByteSource, MetaLimits};
 use crate::archive::ReadCtx;
 use crate::cancel::CancelToken;
@@ -110,6 +110,8 @@ struct Adapter {
     len: u64,
     cancel: CancelToken,
     deadline: Instant,
+    /// 압축 항목에서 앞쪽 `ARCHIVE_PREFIX` 밖을 읽으려 했다(D-83, D-82 이월): 그 뒤의 메타는 못 본다.
+    beyond_head: bool,
 }
 
 impl Adapter {
@@ -125,6 +127,7 @@ impl Adapter {
             len,
             cancel,
             deadline,
+            beyond_head: false,
         };
         if open.is_file() {
             a.open = Some(open);
@@ -132,6 +135,11 @@ impl Adapter {
             a.head = open.read_prefix(ARCHIVE_PREFIX).map_err(|e| e.kind)?;
         }
         Ok(a)
+    }
+
+    /// 앞쪽만 메모리에 푼 압축 항목이고, 읽는 쪽이 그 밖의 바이트를 찾았는가(= 일부 메타를 못 봤다).
+    fn cut_short(&self) -> bool {
+        self.open.is_none() && self.beyond_head && self.len > self.head.len() as u64
     }
 
     fn stopped(&self) -> bool {
@@ -151,6 +159,10 @@ impl ByteSource for Adapter {
         match &mut self.open {
             Some(open) => open.read_range(offset, len).ok(),
             None => {
+                let end = offset.saturating_add(len as u64);
+                if end > self.head.len() as u64 && self.len > self.head.len() as u64 {
+                    self.beyond_head = true;
+                }
                 let mut slice: &[u8] = &self.head;
                 slice.read_at(offset, len)
             }
@@ -174,7 +186,11 @@ fn load(
     let stamp = open.stamp.clone();
     let result = Adapter::new(open, cancel.clone(), deadline).map(|mut a| {
         let stop = || cancel.is_cancelled() || Instant::now() >= deadline;
-        Arc::new(read_meta_with(&mut a, meta_limits, &stop))
+        let mut report = read_meta_with(&mut a, meta_limits, &stop);
+        if a.cut_short() && !report.notes.contains(&MetaNote::Truncated) {
+            report.notes.push(MetaNote::Truncated);
+        }
+        Arc::new(report)
     });
     (stamp, result)
 }

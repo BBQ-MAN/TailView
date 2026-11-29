@@ -183,6 +183,7 @@ fn every_function_without_a_default_key_has_a_documented_keyboard_route() {
         ("file.drop", "file.open_dialog"), // 끌어 놓기: 열기 대화상자
         ("view.zoom_at", "view.zoom_in"),  // 휠·핀치: + / -
         ("view.pan", "view.pan_left"),     // 끌기: 방향키
+        ("nav.goto", "ui.picker"),         // 썸네일 클릭: 파일 선택창(Cmd/Ctrl+L)의 방향키 + Enter
     ];
     for id in &keyless {
         let route = routes.iter().find(|(k, _)| k == id);

@@ -1,8 +1,9 @@
 //! 명령 표·키 배치. 단축키·메뉴·제어 채널이 모두 이 표의 id로 같은 명령을 부른다.
 
-use crate::collection::{Entry, SortKey};
+use crate::collection::{Entry, SiblingKind, SortKey};
 use crate::i18n::MsgKey;
-use crate::view::{Anchor, Vec2, ViewMode, Viewer};
+use crate::source::{FileStamp, SourceId};
+use crate::view::{Anchor, PickerStep, Vec2, ViewMode, Viewer};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -60,6 +61,12 @@ pub enum Command {
     /// 10장 단위(끝·처음에서 멈춤).
     NextTen,
     PrevTen,
+    /// 같은 부모의 다음·이전 폴더(압축 안이면 같은 폴더의 다음·이전 압축 파일). UI가 형제를 찾아 연다(M6 #B2).
+    NextFolder,
+    PrevFolder,
+    /// 무작위 다음(한 바퀴에 한 번씩)·무작위 이전(직전에 본 것, M6 #B3).
+    RandomNext,
+    RandomPrev,
     SortBy(SortKey),
     ToggleSortOrder,
     ToggleSubfolders,
@@ -129,6 +136,17 @@ pub enum Command {
     MetaTabPrev,
     MetaCopy,
     MetaOpenMap(usize),
+    /// 썸네일(M6b, 모두 원격 불가): 띠 켜기·끄기, 파일 선택창(큰 격자) 열기·닫기·커서 이동·열기, 목록 `n`번으로 이동(클릭),
+    /// 폴더 감시 켜기·끄기, 썸네일 디스크 캐시 켜기·끄기·지우기.
+    ToggleThumbs,
+    TogglePicker,
+    PickerMove(PickerStep),
+    PickerOpen,
+    PickerClose,
+    GoTo(usize),
+    ToggleWatch,
+    ToggleThumbDiskCache,
+    ClearThumbCache,
 }
 
 impl Command {
@@ -163,9 +181,14 @@ impl Command {
             Self::Last => "nav.last",
             Self::NextTen => "nav.next10",
             Self::PrevTen => "nav.prev10",
+            Self::NextFolder => "nav.next_folder",
+            Self::PrevFolder => "nav.prev_folder",
+            Self::RandomNext => "nav.random_next",
+            Self::RandomPrev => "nav.random_prev",
             Self::SortBy(SortKey::Name) => "list.sort_name",
             Self::SortBy(SortKey::Date) => "list.sort_date",
             Self::SortBy(SortKey::Size) => "list.sort_size",
+            Self::SortBy(SortKey::FileManager) => "list.sort_file_manager",
             Self::ToggleSortOrder => "list.sort_reverse",
             Self::ToggleSubfolders => "list.subfolders",
             Self::CycleNameEncoding => "list.name_encoding",
@@ -230,6 +253,20 @@ impl Command {
             Self::MetaTabPrev => "meta.tab_prev",
             Self::MetaCopy => "meta.copy",
             Self::MetaOpenMap(_) => "meta.map",
+            Self::ToggleThumbs => "ui.thumbs",
+            Self::TogglePicker => "ui.picker",
+            Self::PickerMove(PickerStep::Left) => "picker.left",
+            Self::PickerMove(PickerStep::Right) => "picker.right",
+            Self::PickerMove(PickerStep::Up) => "picker.up",
+            Self::PickerMove(PickerStep::Down) => "picker.down",
+            Self::PickerMove(PickerStep::Home) => "picker.home",
+            Self::PickerMove(PickerStep::End) => "picker.end",
+            Self::PickerOpen => "picker.open",
+            Self::PickerClose => "picker.close",
+            Self::GoTo(_) => "nav.goto",
+            Self::ToggleWatch => "list.watch",
+            Self::ToggleThumbDiskCache => "ui.thumb_cache",
+            Self::ClearThumbCache => "ui.thumb_cache_clear",
         })
     }
 }
@@ -257,8 +294,20 @@ pub enum Effect {
     SetDecorations(bool),
     /// 텍스트를 클립보드에 넣는다(사진 정보 복사).
     CopyText(String),
+    /// 형제 폴더(또는 압축 파일)를 작업 스레드에서 찾아(`find_sibling`, 취소 가능) 결과를 `Viewer::on_sibling`에 넘긴다.
+    FindSibling {
+        from: PathBuf,
+        forward: bool,
+        kind: SiblingKind,
+    },
+    /// 경로(폴더·압축·파일)를 일반 열기 경로 해석을 거쳐 연다.
+    OpenPath(PathBuf),
     /// 지도 같은 http(s) 주소를 기본 브라우저로 연다(셸 없이 OS 열기 명령. 코어가 만든 고정 템플릿 주소만 온다).
     OpenUrl(String),
+    /// 썸네일 디스크 캐시 파일을 모두 지운다(UI가 `ThumbService::clear_disk`를 부르고 지운 수를 알린다).
+    ClearThumbCache,
+    /// 앱에서 지운(휴지통으로 보낸) 사진의 썸네일을 메모리·디스크 캐시에서 지운다(지운 파일의 지문으로 찾는다).
+    ForgetThumb { id: SourceId, stamp: FileStamp },
 }
 
 /// 키.
@@ -362,6 +411,15 @@ fn in_fullscreen(v: &Viewer) -> bool {
 fn has_file(v: &Viewer) -> bool {
     matches!(v.source(), Some(crate::source::SourceId::File { .. }))
 }
+fn can_step_folder(v: &Viewer) -> bool {
+    matches!(
+        v.source(),
+        Some(crate::source::SourceId::File { .. } | crate::source::SourceId::ArchiveEntry { .. })
+    )
+}
+fn can_random(v: &Viewer) -> bool {
+    v.list().len() > 1
+}
 fn has_folder(v: &Viewer) -> bool {
     v.has_folder()
 }
@@ -392,6 +450,12 @@ fn webtoon_can_page_up(v: &Viewer) -> bool {
 }
 fn help_is_open(v: &Viewer) -> bool {
     v.help_open()
+}
+fn picker_is_open(v: &Viewer) -> bool {
+    v.picker_open()
+}
+fn can_pick(v: &Viewer) -> bool {
+    !v.list().is_empty()
 }
 fn meta_is_open(v: &Viewer) -> bool {
     v.meta_open()
@@ -463,6 +527,112 @@ pub static COMMANDS: &[CommandDef] = &[
         always,
         false,
         Command::HelpToggle
+    ),
+    // 파일 선택창(M6b)은 열려 있는 동안 방향·Home/End·Enter·Esc를 먼저 받는다(표 앞쪽).
+    row!(
+        "picker.close",
+        CmdPickerClose,
+        &[plain(Key::Escape)],
+        picker_is_open,
+        false,
+        Command::PickerClose
+    ),
+    row!(
+        "picker.open",
+        CmdPickerOpen,
+        &[plain(Key::Enter)],
+        picker_is_open,
+        false,
+        Command::PickerOpen
+    ),
+    row!(
+        "picker.left",
+        CmdPickerLeft,
+        &[plain(Key::Left)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::Left)
+    ),
+    row!(
+        "picker.right",
+        CmdPickerRight,
+        &[plain(Key::Right)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::Right)
+    ),
+    row!(
+        "picker.up",
+        CmdPickerUp,
+        &[plain(Key::Up)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::Up)
+    ),
+    row!(
+        "picker.down",
+        CmdPickerDown,
+        &[plain(Key::Down)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::Down)
+    ),
+    row!(
+        "picker.home",
+        CmdPickerHome,
+        &[plain(Key::Home)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::Home)
+    ),
+    row!(
+        "picker.end",
+        CmdPickerEnd,
+        &[plain(Key::End)],
+        picker_is_open,
+        false,
+        Command::PickerMove(PickerStep::End)
+    ),
+    row!(
+        "ui.picker",
+        CmdPicker,
+        &[chord('l', true, false)],
+        can_pick,
+        false,
+        Command::TogglePicker
+    ),
+    row!(
+        "ui.thumbs",
+        CmdThumbs,
+        &[chord('l', false, false)],
+        always,
+        false,
+        Command::ToggleThumbs
+    ),
+    row!("nav.goto", CmdGoTo, &[], can_pick, false, Command::GoTo(0)),
+    row!(
+        "list.watch",
+        CmdWatch,
+        &[with(Key::Char('f'), false, false, true)],
+        always,
+        false,
+        Command::ToggleWatch
+    ),
+    row!(
+        "ui.thumb_cache",
+        CmdThumbCache,
+        &[with(Key::Char('t'), false, false, true)],
+        always,
+        false,
+        Command::ToggleThumbDiskCache
+    ),
+    row!(
+        "ui.thumb_cache_clear",
+        CmdThumbCacheClear,
+        &[with(Key::Char('t'), false, true, true)],
+        always,
+        false,
+        Command::ClearThumbCache
     ),
     // 사진 정보 창(M7)은 열려 있는 동안 Esc·←→·복사를 먼저 받는다(표 앞쪽).
     row!(
@@ -1012,6 +1182,38 @@ pub static COMMANDS: &[CommandDef] = &[
         Command::PrevTen
     ),
     row!(
+        "nav.next_folder",
+        CmdNextFolder,
+        &[with(Key::Down, true, false, false)],
+        can_step_folder,
+        false,
+        Command::NextFolder
+    ),
+    row!(
+        "nav.prev_folder",
+        CmdPrevFolder,
+        &[with(Key::Up, true, false, false)],
+        can_step_folder,
+        false,
+        Command::PrevFolder
+    ),
+    row!(
+        "nav.random_next",
+        CmdRandomNext,
+        &[chord('n', false, false)],
+        can_random,
+        false,
+        Command::RandomNext
+    ),
+    row!(
+        "nav.random_prev",
+        CmdRandomPrev,
+        &[chord('n', false, true)],
+        can_random,
+        false,
+        Command::RandomPrev
+    ),
+    row!(
         "list.sort_name",
         CmdSortName,
         &[with(Key::Char('1'), false, false, true)],
@@ -1034,6 +1236,14 @@ pub static COMMANDS: &[CommandDef] = &[
         always,
         false,
         Command::SortBy(SortKey::Size)
+    ),
+    row!(
+        "list.sort_file_manager",
+        CmdSortFileManager,
+        &[with(Key::Char('4'), false, false, true)],
+        always,
+        false,
+        Command::SortBy(SortKey::FileManager)
     ),
     row!(
         "list.sort_reverse",

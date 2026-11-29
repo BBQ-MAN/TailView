@@ -7,7 +7,7 @@ mod store;
 
 pub use store::{
     Os, load_from, load_session, save_merged, save_to, settings_dir, settings_dir_for,
-    settings_dir_override,
+    settings_dir_override, thumbs_dir, thumbs_dir_for,
 };
 
 use crate::collection::{Sort, SortKey};
@@ -98,6 +98,7 @@ fn sort_name(k: SortKey) -> &'static str {
         SortKey::Name => "name",
         SortKey::Date => "date",
         SortKey::Size => "size",
+        SortKey::FileManager => "file_manager",
     }
 }
 
@@ -193,6 +194,7 @@ impl Settings {
             s.sort.key = match k {
                 "date" => SortKey::Date,
                 "size" => SortKey::Size,
+                "file_manager" => SortKey::FileManager,
                 _ => SortKey::Name,
             };
         }
@@ -223,6 +225,10 @@ impl Settings {
             ("spread_cover_alone", &mut s.view.cover_alone),
             ("webtoon", &mut s.view.webtoon),
             ("meta_summary", &mut s.view.meta_summary),
+            ("keep_sort", &mut s.view.keep_sort),
+            ("watch_folder", &mut s.view.watch_folder),
+            ("thumb_disk_cache", &mut s.view.thumb_disk_cache),
+            ("thumb_strip", &mut s.view.thumb_strip),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
@@ -375,6 +381,10 @@ impl Settings {
             ("spread_cover_alone", v.cover_alone),
             ("webtoon", v.webtoon),
             ("meta_summary", v.meta_summary),
+            ("keep_sort", v.keep_sort),
+            ("watch_folder", v.watch_folder),
+            ("thumb_disk_cache", v.thumb_disk_cache),
+            ("thumb_strip", v.thumb_strip),
         ] {
             line(key, on.to_string());
         }

@@ -152,7 +152,7 @@ fn j_and_shift_j_slide_the_pairing_by_one_page() {
 fn the_help_lists_the_new_keys_with_their_labels() {
     let (_d, mut h) = folder("help", 3);
     h.until("목록", |h| h.app.viewer().list().len() == 3);
-    h.size = egui::vec2(1400.0, 3000.0); // 표 전체가 한 화면에 그려지게
+    h.size = egui::vec2(1400.0, 4200.0); // 표 전체가 한 화면에 그려지게(M6에서 행이 늘어 3000 -> 4200)
     press(&mut h, egui::Key::F1, NONE);
     let mut last = usize::MAX;
     for _ in 0..120 {

@@ -37,3 +37,11 @@
 ## M7 메타데이터 시험 입력
 
 타사 이미지 없음. 전부 코드로 만든다: `tailview_core::meta::samples`(시험·예제만 부르는 생성기: TIFF/EXIF 빌더 `build_tiff`·`IfdSpec`, `jpeg_with_exif`·`jpeg_with_xmp`·`png_with_chunks`·`text_chunk`/`ztxt_chunk`/`itxt_chunk`, A1111·ComfyUI·NovelAI 본문). `cargo run --release -p tailview-core --example meta_fixtures -- gen target/meta-fixtures`가 `exif-camera.jpg`(EXIF·내장 썸네일), `gps-seoul.jpg`(북·동), `gps-buenos-aires.jpg`(남·서), `xmp.jpg`, `long-korean.jpg`(긴 한글 UserComment), `sd-a1111.png`·`comfy.png`·`novelai.png`·`raw-text.png`, 손상 `broken-exif.jpg`·`truncated.png`·`ztxt-bomb.png`(32 MiB 0을 압축), `pair/a.jpg`·`pair/b.jpg`를 만든다(커밋하지 않음). 촬영 일시·카메라 이름 등은 모두 가상 값("ACME"). `meta_fixtures -- bench`는 12 MiB 24 MP JPEG를 임시 폴더에 만들어 읽기 시간을 잰다. 스크린샷: `scripts/shots-meta.sh <폴더>`.
+
+## M6a 썸네일·감시 시험 입력
+
+타사 이미지 없음. 전부 코드로 만든다: 시험은 `crate::testutil`(`png`·`jpeg`·`jpeg_with_orientation`·`png_with_size`·`jpeg_with_size`)과 `archive::testgen`(압축 항목·압축 폭탄 시늉: 0으로 채운 32 MiB 항목)로, 압축 항목 뒤쪽 EXIF 시험은 `meta::samples`의 `png_with_chunks`로 5 MiB 알 수 없는 청크 뒤에 `eXIf`를 붙여 만든다. 벤치 예제 `crates/core/examples/bench_thumbs.rs`는 고정 시드 노이즈 + 그라디언트 JPEG(품질 90)를 `target/bench-fixtures/thumbs-<장수>-<가로>x<세로>/`에 만든다(커밋하지 않음, `bench_fixtures`의 `make_jpeg`와 같은 방식).
+
+## M6b 썸네일 시험·스크린샷 입력
+
+타사 이미지 없음. 전부 코드로 만든다: 헤드리스 시험은 시험 코드가 PNG를 만든다(같은 30×40 PNG를 복사해 1000장 폴더 등). 벤치 입력은 `cargo run --release -p tailview-core --example bench_fixtures -- thumbs`가 `target/bench-fixtures/thumbs-1000/`(1600×1200·2000×1500·2400×1600·2400×2000·2800×2100 JPEG 품질 90, 고정 시드 노이즈 + 그라디언트 5종 + 하드 링크 995개)를 만든다(커밋하지 않음). 스크린샷 입력은 `scripts/make_thumbs_fixtures.py <폴더> [24mp.jpg]`(표준 라이브러리만): `many/p0001.png … p1000.png`(128×96·96×128·96×96 PNG를 돌려 가며 장마다 다른 배경색 + 큰 순번 숫자(7세그먼트) + 노란 테두리, `p0498`·`p0503`은 일부러 깨뜨린 파일)와 `slow/s01.jpg … s36.jpg`(`bench_fixtures -- gen`의 24 MP JPEG 하드 링크 + 깨진 `s05.jpg`). 실행은 `scripts/shots-thumbs.sh <출력 폴더>`(두 쪽·웹툰 장면은 M4b·M5b 입력 `target/book-fixtures`·`target/webtoon-fixtures`를 다시 쓴다) → `_workspace/gan/M6/shots/`.

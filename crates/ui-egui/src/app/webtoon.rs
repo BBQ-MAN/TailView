@@ -15,6 +15,8 @@ impl ViewerApp {
     /// 코어에 넘긴다.
     pub(super) fn drive_webtoon(&mut self, ctx: &egui::Context, now: Instant) {
         if !self.viewer.webtoon_active() {
+            // 웹툰을 끈 뒤에는 남은 조회 대기열을 비운다(D-83, L-1). 비어 있으면 값싸다.
+            self.probe.set_wanted(Vec::new());
             return;
         }
         if self.viewer.tick_webtoon(now) {

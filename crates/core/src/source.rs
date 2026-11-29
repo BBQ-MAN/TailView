@@ -1,6 +1,7 @@
 //! 이미지 소스와 바이트 읽기(threat-model S3). 파일은 한 번 열고 그 핸들에서 검사·읽는다.
 
 use crate::archive::{Archive, ReadCtx, resolve_entry};
+use crate::cancel::CancelToken;
 use crate::collection::{NaturalKey, is_image_path};
 use crate::error::{ErrorKind, ViewerError};
 use std::fs::File;
@@ -368,11 +369,20 @@ const MAX_DIR_ENTRIES: usize = 200_000;
 /// 폴더 인자용: 폴더 바로 아래 지원 확장자 파일 중 목록(자연순 이름 정렬)에서 맨 앞인 것(링크는 따라가지 않음).
 /// 목록을 만들고 정렬하기 전에 첫 디코드를 시작하려고(P2) 순회·정렬 없이 한 번에 고른다.
 pub fn find_first_image(dir: &Path) -> Result<PathBuf, ViewerError> {
+    find_first_image_cancellable(dir, &CancelToken::default())
+}
+
+/// `find_first_image`에 취소를 더한 것(느린 폴더를 훑는 중에도 취소가 듣는다). 취소되면 `Cancelled`.
+pub fn find_first_image_cancellable(
+    dir: &Path,
+    cancel: &CancelToken,
+) -> Result<PathBuf, ViewerError> {
     if is_rejected_path(dir) {
         return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));
     }
     let mut best: Option<(NaturalKey, std::ffi::OsString, PathBuf)> = None;
     for entry in std::fs::read_dir(dir)?.take(MAX_DIR_ENTRIES) {
+        cancel.check()?;
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;

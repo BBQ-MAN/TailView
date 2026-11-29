@@ -209,11 +209,20 @@ impl Harness {
 
     /// 글자 `label`이 그려진 자리를 눌렀다 뗀다(버튼 클릭).
     fn click_text(&mut self, label: &str) {
-        let at = self
-            .text_pos
-            .iter()
-            .find(|(t, _)| t == label)
-            .map(|(_, p)| *p + egui::vec2(3.0, 3.0))
+        // 비동기로 도착한 내용(사진 정보 읽기 등)이 창을 다시 키우면 글자 자리가 옮겨 가 누름이 빗나간다(부하가 큰 실행에서
+        // 가끔 `clicking_a_tab_selects_it`이 그랬다). 글자 자리가 두 프레임 연속 같을 때까지(최대 12프레임) 돌린 뒤 누른다.
+        let find = |h: &Self| h.text_pos.iter().find(|(t, _)| t == label).map(|(_, p)| *p);
+        let mut last = find(self);
+        for _ in 0..12 {
+            self.frame();
+            let now = find(self);
+            if now.is_some() && now == last {
+                break;
+            }
+            last = now;
+        }
+        let at = find(self)
+            .map(|p| p + egui::vec2(3.0, 3.0))
             .unwrap_or_else(|| panic!("화면에 없는 글자: {label} / {:?}", self.texts));
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -243,6 +252,8 @@ mod nav;
 mod options;
 mod prefs;
 mod spread;
+mod thumbs;
+mod watch;
 mod webtoon;
 
 #[test]

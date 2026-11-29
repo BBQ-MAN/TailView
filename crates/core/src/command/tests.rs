@@ -90,6 +90,7 @@ fn every_command_executes_with_and_without_an_image() {
                         | "list.sort_name"
                         | "list.sort_date"
                         | "list.sort_size"
+                        | "list.sort_file_manager"
                         | "list.sort_reverse"
                         | "file.drop"
                         | "ui.help"
@@ -172,9 +173,14 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::Last,
         Command::NextTen,
         Command::PrevTen,
+        Command::NextFolder,
+        Command::PrevFolder,
+        Command::RandomNext,
+        Command::RandomPrev,
         Command::SortBy(SortKey::Name),
         Command::SortBy(SortKey::Date),
         Command::SortBy(SortKey::Size),
+        Command::SortBy(SortKey::FileManager),
         Command::ToggleSortOrder,
         Command::ToggleSubfolders,
         Command::CycleNameEncoding,
@@ -240,6 +246,20 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::MetaTabPrev,
         Command::MetaCopy,
         Command::MetaOpenMap(0),
+        Command::ToggleThumbs,
+        Command::TogglePicker,
+        Command::PickerMove(crate::view::PickerStep::Left),
+        Command::PickerMove(crate::view::PickerStep::Right),
+        Command::PickerMove(crate::view::PickerStep::Up),
+        Command::PickerMove(crate::view::PickerStep::Down),
+        Command::PickerMove(crate::view::PickerStep::Home),
+        Command::PickerMove(crate::view::PickerStep::End),
+        Command::PickerOpen,
+        Command::PickerClose,
+        Command::GoTo(0),
+        Command::ToggleWatch,
+        Command::ToggleThumbDiskCache,
+        Command::ClearThumbCache,
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
@@ -365,11 +385,24 @@ fn key(k: Key) -> KeyChord {
 fn arrow_keys_pan_and_escape_dismisses_the_error_in_the_default_keymap() {
     let km = Keymap::default_keymap();
     let id = |k: Key| km.lookup(ViewMode::Single, key(k)).map(|i| i.as_str());
-    assert_eq!(id(Key::Up), Some("view.pan_up"));
-    assert_eq!(id(Key::Down), Some("view.pan_down"));
-    // ←→는 사진 정보 창이 열려 있을 때만 탭 이동이고(`enabled`), 아니면 패닝·이동이다(표 순서).
-    assert_eq!(id(Key::Left), Some("meta.tab_prev"));
-    assert_eq!(id(Key::Right), Some("meta.tab_next"));
+    // 방향키는 파일 선택창(M6b)이 열려 있을 때만 그 칸 이동이고(`enabled`), 아니면 패닝·이동이다(표 순서).
+    assert_eq!(id(Key::Up), Some("picker.up"));
+    assert_eq!(id(Key::Down), Some("picker.down"));
+    for (k, pan) in [(Key::Up, "view.pan_up"), (Key::Down, "view.pan_down")] {
+        assert!(
+            km.bound(ViewMode::Single, key(k))
+                .iter()
+                .any(|i| i.as_str() == pan)
+        );
+    }
+    // ←→는 파일 선택창 → 사진 정보 창이 열려 있을 때만 그쪽 이동이고, 아니면 패닝·이동이다(표 순서).
+    assert_eq!(id(Key::Left), Some("picker.left"));
+    assert_eq!(id(Key::Right), Some("picker.right"));
+    assert!(
+        km.bound(ViewMode::Single, key(Key::Left))
+            .iter()
+            .any(|i| i.as_str() == "meta.tab_prev")
+    );
     // Esc는 여러 명령이 나눠 쓴다(열려 있는 도움말이 먼저, 그다음 오류 닫기…). 오류 닫기도 Esc에 걸려 있다.
     assert_eq!(id(Key::Escape), Some("ui.help_close"));
     assert!(
@@ -541,15 +574,32 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     // 방향키(패닝이 먼저, 아니면 이동)와 Esc(도움말 → 오류 배너 → 삭제 확인 → 전체 화면) 말고는 공유 키가 없다.
     // 스페이스는 재생·정지 → 한 페이지 스크롤 → 다음 사진(Shift는 이전 방향) 순서다.
     // M5: PageUp·PageDown은 웹툰에서만 스크롤이고(`webtoon.page_*`가 `nav.*`보다 앞) 한 장 보기에서는 이전·다음 사진 그대로다.
-    assert_eq!(shared.len(), 7, "{shared:?}");
+    // M6b: 파일 선택창이 열려 있을 때만 켜지는 행(`picker.*`)이 방향키·Home/End·Enter·Esc 앞에 붙어 공유 키가 5개 늘었다.
+    assert_eq!(shared.len(), 12, "{shared:?}");
+    assert!(names.contains(&vec!["picker.up", "view.pan_up"]));
+    assert!(names.contains(&vec!["picker.down", "view.pan_down"]));
+    assert!(names.contains(&vec!["picker.home", "nav.first"]));
+    assert!(names.contains(&vec!["picker.end", "nav.last"]));
+    assert!(names.contains(&vec!["picker.open", "file.delete_confirm"]));
     assert!(names.contains(&vec!["webtoon.page_down", "nav.next"]));
     assert!(names.contains(&vec!["webtoon.page_up", "nav.prev"]));
     assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
     assert!(names.contains(&vec!["view.page_up", "nav.prev"]));
-    assert!(names.contains(&vec!["meta.tab_prev", "view.pan_left", "nav.prev"]));
-    assert!(names.contains(&vec!["meta.tab_next", "view.pan_right", "nav.next"]));
+    assert!(names.contains(&vec![
+        "picker.left",
+        "meta.tab_prev",
+        "view.pan_left",
+        "nav.prev"
+    ]));
+    assert!(names.contains(&vec![
+        "picker.right",
+        "meta.tab_next",
+        "view.pan_right",
+        "nav.next"
+    ]));
     assert!(names.contains(&vec![
         "ui.help_close",
+        "picker.close",
         "meta.close",
         "ui.dismiss_error",
         "file.delete_cancel",

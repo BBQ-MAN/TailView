@@ -1,5 +1,9 @@
 //! 탐색 목록 상태: 정렬된 `Entry` 목록과 현재 위치. 끝에서 멈추고(순환 없음), 정렬을 바꿔도 현재 파일을 유지한다.
 
+mod rescan;
+
+pub use rescan::RescanReport;
+
 use crate::collection::{Entry, MAX_LIST_ENTRIES, Sort, sort_entries};
 use crate::source::{FileStamp, SourceId};
 use std::collections::HashMap;
@@ -216,5 +220,7 @@ impl FileList {
     }
 }
 
+#[cfg(test)]
+mod rescan_tests;
 #[cfg(test)]
 mod tests;

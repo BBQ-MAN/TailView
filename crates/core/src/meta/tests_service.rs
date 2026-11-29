@@ -488,3 +488,70 @@ fn the_wanted_list_is_capped_at_four_sources() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(s.cached_len(), 4);
 }
+
+// ---- D-83(D-82 이월): 압축 항목 어댑터가 "앞쪽 4 MiB에서 잘렸다"를 알린다 -------------------------------------------------
+
+/// 큰 알 수 없는 청크(5 MiB) 뒤에 eXIf가 오는 PNG: 앞쪽 4 MiB 밖에 EXIF가 있다.
+fn png_with_late_exif() -> Vec<u8> {
+    let late = png_with_chunks(
+        &png_image(8, 8),
+        &[
+            png_chunk(b"juNk", &vec![0u8; 5 * 1024 * 1024]),
+            png_chunk(b"eXIf", &build_tiff(&camera_ifd(), true)),
+        ],
+    );
+    assert!(late.len() > 5 * 1024 * 1024);
+    late
+}
+
+fn archive_entry_id(dir: &TempDir, name: &str, body: &[u8]) -> SourceId {
+    let path = dir.write(name, &mk::zip(&[Z::new("p.png", body).stored()]));
+    let c =
+        crate::archive::ArchiveCollection::open(&path, Default::default(), &CancelToken::default())
+            .unwrap();
+    c.entries().first().unwrap().id.clone()
+}
+
+#[test]
+fn an_archive_entry_whose_exif_lies_beyond_the_first_4_mib_reports_truncated_not_silence() {
+    let dir = TempDir::new();
+    let id = archive_entry_id(&dir, "big.cbz", &png_with_late_exif());
+    let (s, rx) = service(4 << 20);
+    s.set_wanted(vec![id.clone()]);
+    wait_until(&rx, || ready(&s, &id).is_some());
+    let r = ready(&s, &id).unwrap();
+    assert!(r.exif.is_none(), "4 MiB 밖의 EXIF는 읽지 못한다");
+    assert!(
+        r.notes.contains(&super::MetaNote::Truncated),
+        "조용히 빠지지 않고 잘림을 알린다: {:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn small_archive_entries_and_the_same_late_exif_in_a_plain_file_are_not_reported_truncated() {
+    let dir = TempDir::new();
+    let small = archive_entry_id(
+        &dir,
+        "small.cbz",
+        &png_with_chunks(
+            &png_image(8, 8),
+            &[png_chunk(b"eXIf", &build_tiff(&camera_ifd(), true))],
+        ),
+    );
+    let plain = file(dir.write("late.png", &png_with_late_exif()));
+    let (s, rx) = service(4 << 20);
+    s.set_wanted(vec![small.clone(), plain.clone()]);
+    wait_until(&rx, || {
+        ready(&s, &small).is_some() && ready(&s, &plain).is_some()
+    });
+    for id in [&small, &plain] {
+        let r = ready(&s, id).unwrap();
+        assert!(r.exif.is_some(), "{id:?}");
+        assert!(
+            !r.notes.contains(&super::MetaNote::Truncated),
+            "{id:?}: {:?}",
+            r.notes
+        );
+    }
+}
