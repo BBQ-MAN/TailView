@@ -947,6 +947,78 @@ fn an_archive_entry_that_cannot_be_opened_ends_as_an_error_not_a_hang() {
     );
 }
 
+/// JPEG XR 시험 파일(기능이 꺼진 빌드는 없다).
+#[cfg(feature = "jxr")]
+fn jxr_sample() -> Option<(&'static str, Vec<u8>, (u32, u32))> {
+    use jxr::{ChannelLayout, EncodeRequest, PixelFormat, SourceImage, SourceSamples};
+    let px: Vec<u8> = (0..16 * 16 * 3).map(|i| i as u8).collect();
+    let img = SourceImage::new(
+        16,
+        16,
+        PixelFormat::U8(ChannelLayout::Rgb),
+        SourceSamples::U8(&px),
+    )
+    .ok()?;
+    Some((
+        "f.jxr",
+        jxr::encode(&img, &EncodeRequest::lossless()).ok()?,
+        (16, 16),
+    ))
+}
+
+#[cfg(not(feature = "jxr"))]
+fn jxr_sample() -> Option<(&'static str, Vec<u8>, (u32, u32))> {
+    None
+}
+
+#[test]
+fn m9b_formats_decode_through_the_service_with_thumbnails_and_release_the_reservation() {
+    use crate::decode::testgen_m9b::*;
+    use crate::decode::testvec::*;
+    let budget = MemoryBudget::new(64 * 1024 * 1024, 64 * 1024 * 1024);
+    let r = rig_with(cfg(2), Arc::new(crate::decode::ImageDecoder), budget);
+    let psd = psd_bytes(&PsdSpec::new(
+        3,
+        8,
+        3,
+        6,
+        4,
+        planes8(6, 4, 3, |c, x, y| (c as u32 * 40 + x + y) as u8),
+    ));
+    let files: Vec<(&str, Vec<u8>, (u32, u32))> = [
+        ("a.psd", psd, (6, 4)),
+        ("b.j2k", J2K_RGB_8X4.to_vec(), (8, 4)),
+        ("c.jp2", JP2_RGBA_8X4.to_vec(), (8, 4)),
+        ("d.jxl", JXL_RGB_8X4.to_vec(), (8, 4)),
+        ("e.jxl", JXL_RGB_CONTAINER_8X4.to_vec(), (8, 4)),
+    ]
+    .into_iter()
+    .chain(jxr_sample())
+    .collect();
+    let dir = crate::testutil::TempDir::new();
+    let ids: Vec<SourceId> = files
+        .iter()
+        .map(|(n, b, _)| SourceId::File {
+            path: dir.write(n, b),
+        })
+        .collect();
+    let items: Vec<(&SourceId, Priority)> = ids.iter().map(|i| (i, Priority::Visible)).collect();
+    r.demand(&items);
+    let out = r.collect(files.len(), 20);
+    assert_eq!(out.len(), files.len());
+    for o in &out {
+        let name = name_of(o);
+        let (_, _, want) = files.iter().find(|(n, _, _)| *n == name).unwrap();
+        let img = o.result.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((img.width, img.height), *want, "{name}");
+        assert!(crate::thumb::make_thumb(img, 8).is_ok(), "{name}");
+    }
+    assert!(
+        wait_until(2, || r.budget.used(Kind::Inflight) == 0),
+        "디코드가 끝나면 진행 중 예약이 0"
+    );
+}
+
 #[test]
 fn m9a_formats_decode_through_the_service_and_a_tiff_with_its_ifd_past_the_header_peek_opens() {
     use crate::decode::testgen::*;

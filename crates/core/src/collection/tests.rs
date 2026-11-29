@@ -27,14 +27,14 @@ fn image_extensions_are_the_core_formats_case_insensitively() {
         // ".png"는 확장자가 없는 숨김 파일 이름이다.
         assert!(!is_image_path(Path::new(no)), "{no}");
     }
-    assert_eq!(IMAGE_EXTENSIONS.len(), 20);
+    assert_eq!(IMAGE_EXTENSIONS.len(), 30);
 }
 
 #[test]
 fn m9a_extensions_are_image_paths_in_any_case_and_the_list_has_no_duplicates() {
     for ext in [
         "tif", "TIFF", "tga", "Pnm", "pbm", "PGM", "ppm", "pam", "qoi", "ICO", "hdr", "EXR", "dds",
-        "pcx",
+        "pcx", "psd", "PSB", "jp2", "J2K", "j2c", "jpf", "jxl", "JXR", "wdp", "hdp",
     ] {
         assert!(is_image_path(Path::new(&format!("/x/a.{ext}"))), "{ext}");
     }

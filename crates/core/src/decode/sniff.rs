@@ -1,6 +1,6 @@
 //! 형식 판별 보조(M9a). `image::guess_format`이 모르는 TGA·PCX와, 느슨한 PNM 판별을 바로잡는 검사. 모두 앞쪽 몇십 바이트만
 //! 보고 입력 범위 밖은 읽지 않는다. 오탐(아무 파일이나 이 형식으로 여는 것)을 막는 것이 목적이다(D-124).
-//! 판별만 한다: 머리 상한·길이 선검사는 `precheck.rs`(D-133·D-134).
+//! 판별만 한다: 머리 상한·길이 선검사는 `precheck.rs`(D-133·D-134). PSD·JPEG 2000·JPEG XL·JPEG XR 표지도 여기에 둔다(D-150).
 
 /// PNM 머리 표지(`P1`~`P7`) 바로 뒤에 공백 문자가 있는가. `image::guess_format`은 "P1"로 시작하기만 하면 PNM이라 한다.
 pub(super) fn is_pnm(b: &[u8]) -> bool {
@@ -12,6 +12,48 @@ pub(super) fn is_pnm(b: &[u8]) -> bool {
             b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c
         ])
     )
+}
+
+/// PSD·PSB 머리 표지: `8BPS` + 버전 1(PSD) 또는 2(PSB).
+pub(super) fn is_psd(b: &[u8]) -> bool {
+    b.starts_with(b"8BPS") && matches!(b.get(4..6), Some([0, 1 | 2]))
+}
+
+const JP2_SIGNATURE: [u8; 12] = [
+    0, 0, 0, 0x0C, b'j', b'P', b' ', b' ', 0x0D, 0x0A, 0x87, 0x0A,
+];
+/// J2K 코드스트림의 첫 마커 둘: SOC·SIZ.
+pub(super) const SOC_SIZ: [u8; 4] = [0xFF, 0x4F, 0xFF, 0x51];
+
+/// JPEG 2000 JP2 컨테이너 서명 박스.
+pub(super) fn is_jp2(b: &[u8]) -> bool {
+    b.starts_with(&JP2_SIGNATURE)
+}
+
+/// JPEG 2000 맨 코드스트림.
+pub(super) fn is_j2k(b: &[u8]) -> bool {
+    b.starts_with(&SOC_SIZ)
+}
+
+/// JPEG XL 맨 코드스트림 서명(두 바이트뿐이라 판별은 맨 마지막에 한다).
+pub(super) const JXL_CODESTREAM: [u8; 2] = [0xFF, 0x0A];
+/// JPEG XL 컨테이너 서명 박스.
+pub(super) const JXL_CONTAINER: [u8; 12] = [
+    0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
+];
+
+pub(super) fn is_jxl(b: &[u8]) -> bool {
+    b.starts_with(&JXL_CODESTREAM) || b.starts_with(&JXL_CONTAINER)
+}
+
+/// JPEG XR 맨 코드스트림(이미지 머리) 표지.
+pub(super) const JXR_WAVELET: &[u8] = b"WMPHOTO\0";
+/// JPEG XR 컨테이너(TIFF 비슷한 IFD) 표지.
+const JXR_CONTAINER: [u8; 4] = [0x49, 0x49, 0xBC, 0x01];
+
+/// 기능 `jxr`이 꺼진 빌드도 JPEG XR을 알아봐야 "미지원"으로 안내할 수 있어 이 판별은 기능과 무관하다.
+pub(super) fn is_jxr(b: &[u8]) -> bool {
+    b.starts_with(&JXR_CONTAINER) || b.starts_with(JXR_WAVELET)
 }
 
 const TGA_FOOTER_TAG: &[u8] = b"TRUEVISION-XFILE.\0";

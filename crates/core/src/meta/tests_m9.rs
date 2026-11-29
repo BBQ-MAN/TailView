@@ -76,6 +76,36 @@ fn every_new_format_is_sniffed_by_content_and_named() {
             "DDS",
         ),
     ];
+    let mut cases = cases;
+    cases.extend([
+        (
+            crate::decode::testgen_m9b::psd_bytes(&crate::decode::testgen_m9b::PsdSpec::new(
+                3,
+                8,
+                3,
+                2,
+                2,
+                vec![0; 12],
+            )),
+            MetaFormat::Psd,
+            "PSD",
+        ),
+        (
+            crate::decode::testvec::J2K_RGB_8X4.to_vec(),
+            MetaFormat::Jpeg2000,
+            "JPEG 2000",
+        ),
+        (
+            crate::decode::testvec::JXL_RGB_8X4.to_vec(),
+            MetaFormat::Jxl,
+            "JPEG XL",
+        ),
+        (
+            vec![0x49, 0x49, 0xBC, 0x01, 8, 0, 0, 0],
+            MetaFormat::Jxr,
+            "JPEG XR",
+        ),
+    ]);
     for (bytes, fmt, name) in cases {
         let r = read_meta_bytes(&bytes);
         assert_eq!(r.format, fmt, "{name}");
@@ -88,6 +118,20 @@ fn every_new_format_is_sniffed_by_content_and_named() {
     assert_eq!(MetaFormat::Unknown.name(), None);
     assert_eq!(MetaFormat::Jpeg.name(), Some("JPEG"));
     assert_eq!(MetaFormat::WebP.name(), Some("WebP"));
+}
+
+#[test]
+fn m9b_formats_report_their_pixel_size() {
+    use crate::decode::testgen_m9b::*;
+    use crate::decode::testvec::*;
+    let psd = psd_bytes(&PsdSpec::new(3, 8, 3, 7, 5, vec![0; 7 * 5 * 3]));
+    assert_eq!(read_meta_bytes(&psd).dimensions, Some((7, 5)));
+    assert_eq!(read_meta_bytes(J2K_RGB_8X4).dimensions, Some((8, 4)));
+    assert_eq!(read_meta_bytes(JXL_RGB_8X4).dimensions, Some((8, 4)));
+    assert_eq!(
+        read_meta_bytes(JXL_RGB_CONTAINER_8X4).dimensions,
+        Some((8, 4))
+    );
 }
 
 #[test]

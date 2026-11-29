@@ -108,6 +108,18 @@
 | D-135 | M9a 2회차: DDS `scratch_bytes` 계수 재확인, 4096² BC6H는 거부(상한 설계) | 잠정 채택 | 아래 절 | 낮음 |
 | D-136 | M9a 3회차: 큰 TIFF 메타(IFD 구역 읽기)와 Rust 리뷰 구조 정리 | 잠정 채택 | 아래 절 | 낮음 |
 | D-137 | M9a 3회차 이월(리뷰 L1·L6·L8·L9·L11) | 잠정 채택 | 아래 절 | 낮음 |
+| D-138 | M9b PSD·PSB·32비트 PSD 경로 | 잠정 채택 | **zune-psd 미채택, 자체 병합 이미지 리더 하나로 통일**(PSD 8/16도 자체). 버전 1·2, 깊이 1·8·16·32, 압축 0~3, 모드 비트맵·회색·듀오톤·색인·RGB·CMYK·Lab. 구역은 길이만 읽고 건너뜀, ICC(리소스 1039)만 추출 | 낮음 |
+| D-139 | M9b 스레드·rayon·직접 의존 추가 | 잠정 채택 | JXL은 `JxlThreadPool::none()`(jxl-oxide 기본 `rayon` 기능 끔), JXR는 전용 2스레드 풀(`rayon =1.12.0` 직접 의존). 헤더 검사용 `jxl-bitstream =1.1.0`·`jxl-oxide-common =1.0.0` 직접 의존(이미 전이) | 낮음 |
+| D-140 | M9b JPEG XL: 첫 프레임, 색·HDR 경로, 상한 | 잠정 채택 | 아래 절 | 낮음 |
+| D-141 | M9b JPEG XR 판정: 기본 켬, MSRV 1.99 실행 | 잠정 채택 | 아래 절 | 낮음 |
+| D-142 | M9b JPEG 2000: 8비트 한계, 선검사, ICC 거부 | 잠정 채택 | 아래 절 | 낮음 |
+| D-143 | M9b 예약 계수 실측과 알려진 한계(큰 JXL·JP2) | 잠정 채택 | 아래 절 | 낮음 |
+| D-144 | M9b 이월·알려진 한계 | 잠정 채택 | 아래 절 | 낮음 |
+| D-145 | M9b 2회차: JXL 컨테이너를 우리가 푼다(brob 폭탄), ICC 복원 크기, 오류 종류 분류, 직접 의존 `jxl-color`·`jxl-grid` | 잠정 채택 | 아래 절 | 낮음 |
+| D-146 | M9b 2회차: JXL 첫 키프레임 전 프레임 수 상한 32(참조 사슬 스택 오버플로) | 잠정 채택 | 아래 절 | 낮음 |
+| D-147 | M9b 2회차: JXL 스플라인 프레임 거부, **JXL은 기본 기능 유지** | 잠정 채택 | 아래 절 | 낮음 |
+| D-148 | M9b 2회차: J2K COD·COC 구조 선검사, JXR 타일 수·계수 한도 | 잠정 채택 | 아래 절 | 낮음 |
+| D-149 | M9b 2회차: 예약 계수 재실측(D-143 정정), 추적기 한도 사실 | 잠정 채택 | 아래 절 | 낮음 |
 
 ## D-01 앱 이름 — 확정(사용자, 2026-11-18)
 
@@ -1033,3 +1045,136 @@ Rust 리뷰(HIGH 1·MED 9)와 4b 평가 2회차(MED)의 반드시 항목. 항목
 
 - 이월: L1(`Chain::read`를 `&[u8]: Read`로 단순화), L6(`tone_map_f32` 픽셀 단위 순회·LUT 한 번 받기: f32 벤치가 없어 측정 후), L8(`ImageInfo::new` 생성자: 다음 필드 추가 때), L9(`probe` 실패 시 결정적 거부 종류는 전체 읽기를 건너뜀: 기존 동작), L11(`limited` 이름·시험 소소한 것). L7의 `tonemap` `pub(crate)` 축소는 M12 전까지 두 크레이트 경계를 보고 결정(D-128 쪽), 지금은 `#[must_use]`만.
 - 되돌리는 비용: 낮음.
+
+## D-138 M9b PSD·PSB·32비트 PSD: 자체 리더로 통일(잠정 채택)
+
+- 선택지: (a) PSD 8/16비트는 `zune-psd`, 나머지(PSB·32비트·CMYK 등)만 자체 (b) 자체 리더 하나. D-118은 (a)였으나 구현 중 **(b)로 바꿨다**.
+- 근거(zune-psd 0.5.1 소스 확인): 회색·RGB·알파만(CMYK·Lab·색인·비트맵 불가), 머리의 크기로 `vec![0; w*h*채널 + 10]`을 **데이터 길이를 보기 전에** 잡는다(M9a 보안 리뷰 H1과 같은 모양: 작은 파일이 큰 할당을 요구), ICC 추출 없음. PSB·32비트·모든 모드를 어차피 자체로 써야 해서 두 경로를 유지하면 검증할 표면이 둘이 된다. 의존성 하나가 줄고(`zune-psd` 제거) `Cargo.lock`에 `zune-core`도 안 들어온다.
+- 구현(`decode/psd.rs`): 머리 26바이트(채널 ≤ 56, 한 변 ≤ 30,000(PSB 300,000), 깊이·모드 조합), 색 모드 자료·이미지 리소스·레이어/마스크는 **길이 칸만 읽고 건너뜀**(구역이 파일을 넘으면 `Corrupt`), 예외 둘: ICC 리소스(1039)를 찾으려 리소스 블록 머리만 훑고(≤ 4096개, 할당 없음, 값 ≤ `max_icc_bytes`), 레이어 수 칸 2바이트를 읽어 알파 여부를 정한다. 데이터 길이 선검사(`whole`): 원본 = 정확한 크기, RLE = 줄 길이 표(채널 × 높이 × 2/4바이트)가 입력에 들어가고 줄 하나 ≤ `줄 바이트 × 2 + 2`·합계 ≤ 남은 입력, ZIP = 입력 × 1032 ≥ 선언 크기. 출력은 줄 단위로 선언 크기에 고정(RLE 런이 줄을 넘으면 자름, ZIP은 선언한 줄 수만 읽음).
+- 의미: 첫 여분 채널은 **레이어 정보가 비었거나 레이어 수 칸이 음수일 때만** 알파다(명세: 음수 = 첫 알파가 병합 결과의 투명도). 레이어가 있고 양수면 여분 채널은 저장한 선택 영역일 수 있어 무시한다. CMYK는 반전 저장(255 = 잉크 없음)이라 R = C·K/255(ICC 없이 단순식), Lab은 D50에서 sRGB(브래드퍼드 포함 행렬), 듀오톤은 회색, 16비트 CMYK·Lab은 8비트로 줄임, 32비트는 회색·RGB만(회색은 R·G·B로 복제), 32비트는 `tonemap`으로 SDR(PSD의 32비트 채널은 선형 장면값). 멀티채널(7)·32비트 CMYK/Lab·1비트 ZIP 예측은 `UnsupportedFormat`.
+- 예약: CMYK·Lab·색인은 8비트 채널 임시 버퍼(원본 크기의 2배까지)를 `scratch_bytes`로 잡는다. 나머지는 원본 버퍼 하나뿐이라 0.
+- 시험: `tests_m9b.rs` 20개(정확한 픽셀 값: 압축 4종·PSB·모드 6종·16비트·32비트 골든, ICC, probe 26바이트, 거대 선언·구역 길이·RLE 폭탄·ZIP 폭탄, 접두 잘림·변이). 변이 퍼징 스모크는 시드 6종 × 1,000건 이상(`tests_m9b2.rs`).
+- 되돌리는 비용: 낮음(`zune-psd`를 다시 넣고 8/16비트 RGB·회색만 위임).
+
+## D-139 M9b 스레드 예산·rayon·직접 의존 추가(잠정 채택)
+
+- 사실: jxl-oxide는 기본 `rayon` 기능으로 전역 풀(`rayon_global`)을 쓴다. `jxr`(jxr-native)는 항상 rayon을 쓰고 끄는 공개 API가 없다(`CpuCapabilities::on_calling_thread`는 jxr-native 안쪽이고 `JxrDecoder::new`가 `detect()`로 고정한다). rayon 1.12.0·rayon-core 1.13.0은 MIT OR Apache-2.0, `cargo deny` 통과(새 예외 없음).
+- 채택: (1) jxl-oxide는 `default-features = false, features = ["moxcms"]`로 rayon 기능을 끄고 `JxlThreadPool::none()`을 넘긴다: 디코드는 **우리 작업 스레드 안에서만** 돈다. (2) JXR는 `rayon::ThreadPoolBuilder`로 **2스레드 전용 풀**(`tailview-jxr-N`)을 처음 쓸 때 만들고 `install`로 디코드를 돌린다: 전역 풀이 CPU 수만큼 생기지 않는다. 직접 의존 `rayon = "=1.12.0"`은 `jxr` 기능에서만 켜진다.
+- 실측(`ps -M`, 4096×3072 파일): JXR 3스레드(메인 + 풀 2), JXL·J2K 1스레드. 풀이 안 만들어지면(`build` 실패) 그 자리에서 돈다.
+- `jxl-bitstream =1.1.0`·`jxl-oxide-common =1.0.0`을 직접 의존으로 올렸다(둘 다 jxl-oxide의 전이 의존이라 `Cargo.lock` 판 그대로): `ImageHeader`를 디코더에 입력을 먹이기 전에 읽어 크기·ICC·채널 수를 검사하는 데 쓴다.
+- `moxcms`는 `Cargo.lock`에 **0.8.1 한 벌**(image·hayro-jpeg2000·jxl-oxide가 공유)이다.
+- 2회차(D-145)에 `jxl-color =0.11.0`·`jxl-grid =0.6.2`를 같은 방식으로 직접 의존으로 올렸다.
+- 되돌리는 비용: 낮음.
+
+## D-140 M9b JPEG XL(잠정 채택)
+
+- 첫 프레임만: 애니메이션 JXL도 첫 키프레임을 정지 이미지로 연다(안내 문구 없음). 입력은 256 KiB씩 먹이다 첫 키프레임이 적재되면 멈춘다(나머지 프레임은 먹이지 않는다).
+- 방향: jxl-oxide의 출력 스트림이 이미 적용하고 `width()/height()`도 방향 적용 값이라 `orientation()`은 항상 `NoTransforms`(이중 회전 방지).
+- 색: 8·16비트 정수 색 이미지는 파일의 인코딩 그대로 받고 ICC는 `rendered_icc()`(sRGB CICP면 생략, 불필요한 변환 방지). **부동소수·PQ·HLG 색 이미지**는 선형 sRGB(`srgb_linear`)로 요청해 f32로 받아 우리 톤 매핑(D-122)으로 SDR 8비트를 만든다(ICC 없음, 이미 sRGB). CMYK는 sRGB로 요청. 한계: 회색 부동소수는 16비트로 받아 1.0에서 잘린다(L32F 형식이 없다).
+- 선검사(`jxl::precheck`, jxl-oxide와 같은 `ImageHeader` 파서로 입력을 먹이기 **전**): 한 변·픽셀 수(`Limits`) → `TooLarge`, 여분 채널 ≤ 16(`UnsupportedFormat`), **내장 ICC 부호화 크기 > `max_icc_bytes`면 `TooLarge`**(jxl-oxide는 선언 크기(최대 256 MiB)만큼 버퍼를 추적기 밖에서 잡아 채운다). `AllocTracker`에 `max_inflight_bytes` 상한. 컨테이너는 `jxlc`/`jxlp` 박스에서 첫 코드스트림 조각만 찾고(박스 ≤ 64개) 못 찾으면 거부.
+- 퍼징이 찾아 고친 결함 둘: (1) 입력을 끝까지 줘도 `feed_bytes`가 0을 소비하면 첫 프레임 적재 루프가 끝나지 않았다(30초 시한에서 걸림) → 소비 0이면 조각을 키우고, 끝까지 줬는데도 0이면 `Corrupt`(회귀: `JXL_FEED_LOOP_REGRESSION`). (2) jxl-color의 ICC 합성이 XYB 색 공간·모르는 전달 함수에서 `todo!()`/`panic!()` → 그 호출만 `catch_unwind`로 감싸 ICC 없이(sRGB) 연다(회귀: `jxl_head_xyb_space`).
+- ~~알려진 위험(미확인): 내장 ICC 복원 출력~~ → **2회차에서 해결·정정(D-145)**: 복원 크기(`output_size`)는 입력 × 약 24배까지 채워질 수 있고(명령당 최대 24 B), `decode_icc`는 선언 크기만큼 `with_capacity`를 먼저 요청한다(최대 256 MiB, 134바이트 스트림으로 재현됨). `precheck`가 이제 복원 크기 선언도 `max_icc_bytes`로 거른다. 또 이 결정의 "컨테이너는 `jxlc`/`jxlp`에서 첫 조각만 찾는다"는 D-145가 **모든 조각을 이어 붙이는 방식으로 대체**했다.
+- 방향은 시험이 `JXL_RGB_8X4`의 머리 비트를 다시 조립해(`jxl_with_orientation`: `extra_fields`·방향 3비트·톤 매핑 칸 삽입, 프레임은 그대로) 방향 6에서 크기가 4×8로 바뀌고 픽셀이 (3 − y, x)로 가며 우리 쪽 방향은 `Normal`임을 확인한다.
+- 시험 벡터가 없어 검증하지 못한 경로: 애니메이션 JXL, PQ·HLG, ICC가 sRGB가 아닌 파일의 색 통과(인코더가 색 공간을 안 줘서).
+- 되돌리는 비용: 낮음.
+
+## D-141 M9b JPEG XR 판정과 MSRV 상승 실행(잠정 채택)
+
+- 판정(D-118의 조건): **기본으로 켠다**(`default = ["jxr"]`). 우리 퍼징 기준 결과: 시드 파일 5종(RGB·RGBA·회색·16비트·f32, 48×32)의 접두 잘림 전부 + 무작위 변이 3,000건 × 3 시드 = **64,977건, 패닉(`catch_unwind`가 잡은 것 포함) 0, 무한 루프 0(건당 5초 제한, 최악 1.4 ms), 시험 바이너리 최대 RSS 11.7 MB(바탕 6.1 MB, 증가 5.6 MB)**. 가로·세로를 속인 파일(65,535²·16,384²·한 변 65,535·8192² + 데이터 없음)은 `DecodeLimits`가 할당 전에 `TooLarge`/`OutOfMemory`로 거부하거나 데이터 부족 `Corrupt`로 끝난다. 시험: `jxr_full_fuzz_3000_x_3_seeds`(`--ignored`, 위 수치), 상시 회귀는 접두 잘림 + 변이 300건 × 3(`jxr_prefix_truncation_and_mutations_never_panic`)과 스모크 1,000건.
+- 한계(2회차 갱신, D-148): 머리 파서(`JxrView::parse`)는 한도를 받지 못하지만 **타일 수는 우리가 머리 비트에서 먼저 읽어** 거른다(색인 `Vec` 용량 요청). 그 밖의 머리 필드는 여전히 퍼징과 입력 길이 상한에 기댄다. 신생 크레이트(`=0.5.2` 고정, 올릴 때마다 변경점과 이 퍼징을 다시 한다). 우리 시험 벡터는 `jxr`의 인코더가 만든 것뿐이라 Windows·카메라·HD Photo 도구의 실제 파일은 검증하지 못했다(실기기 M9-03).
+- 출력: ≤ 8비트 → 8비트, 9~16비트 → 16비트, 부동소수·고정소수 → f32(톤 매핑, ICC 없음), 회색 부동소수는 16비트. CMYK·N성분·YUVK·RGBE는 `UnsupportedFormat`. 알파는 `Preserve`(직선). 방향은 `orientation()`(EXIF 코드 1~8 매핑, 실제 방향 파일은 검증 못 함). ICC(Annex A)는 정수 경로에서 통과.
+- 기능을 끈 빌드(`--no-default-features`): 서명은 알아보고 `UnsupportedFormat`("JPEG XR support is not built in")으로 끝난다("미지원 안내"). 시험이 두 빌드 모두 통과한다.
+- **MSRV 상승 실행(D-116)**: 워크스페이스 `rust-version`을 1.95 → **1.99**로 올렸다. `rust-toolchain.toml`은 `stable`(로컬 1.99.1)이라 그대로, README의 Rust 행에 "최소 1.99"를 적었다, CI는 `rust-toolchain.toml`을 따르므로 문구 수정 없음(`.github/workflows/ci.yml`에 버전 고정 없음 확인).
+- 되돌리는 비용: 낮음(`default`에서 `jxr`를 빼면 된다. MSRV는 jxr·M9c의 avif-decode를 모두 빼야 내릴 수 있다).
+
+## D-142 M9b JPEG 2000(잠정 채택)
+
+- `hayro-jpeg2000 =0.5.0`의 `Image`가 `image::ImageDecoder`를 직접 구현한다(`open`이 그대로 반환). **출력은 8비트**(16비트 JP2·J2K도 8비트로 줄어든다: D-118 위험 항목 7, 시험이 윗바이트 근사를 확인). 크레이트 내부에 `unwrap`·인덱싱이 있어 패닉 가능하지만 변이 퍼징(시드 5종 × 1,000건 + 접두 잘림)에서는 0건이었다(`catch_unwind`는 안전망으로 유지).
+- 선검사(`j2k::precheck`, 크레이트가 머리를 읽기 전): JP2 박스 훑기(최상위 ≤ 1024·`jp2h` 안 ≤ 64, `jp2c` 앞 박스는 입력 안), `ihdr` 크기(`Limits`), `pclr` 항목 ≤ 1024, **`colr` ICC가 `max_icc_bytes`를 넘으면 `TooLarge`로 거부**(크레이트가 박스를 통째로 복사해서 건너뛸 수 없다. S7의 "ICC > 4 MiB는 무시하고 sRGB"와 다른 점: 이 형식만 이미지째 거부), SIZ: 크기·성분 1~16·깊이 1~16·**부표본화 없음(1:1만, 아니면 `UnsupportedFormat`)**·타일 격자·**타일 수 ≤ 16,384**. 모두 u64.
+- 팔레트(`pclr`)·알파(`cdef`)·CMYK→sRGB 변환은 크레이트가 되는 만큼(알파 시험 있음, 팔레트·CMYK는 시험 벡터 없음). `.jpx`(Part 2)는 지원 범위 밖이라 확장자에 넣지 않았다(`.jpf`는 Part 1 호환 파일만 열린다).
+- 메모리: 성분마다 f32 평면(타일 계수 포함) + `cdef`가 있으면 크레이트가 성분을 복제해 정렬한다. 계수는 D-143.
+- 되돌리는 비용: 낮음.
+
+## D-143 M9b 예약 계수 실측과 알려진 한계(잠정 채택)
+
+- 방법(M9a 보안 리뷰와 같다): 계수 할당기(`GlobalAlloc`로 현재·최고 바이트)를 단 별도 릴리스 크레이트(`target/eval-tmp/mem`, 끝나고 지움)가 파일을 읽은 뒤 `probe` → `plan`, `decode`를 돌려 "파일 바이트 위 힙 최고점"과 `plan.transient_bytes`를 비교. 4096×3072(PSD는 3000² 32비트)·2048×1536(f32·cdef RGBA)의 Pillow·imagecodecs·`jxr` 인코더 파일. 값은 MB, 최고점/plan.
+- 결과(정한 계수로 다시 잰 값): PSD RGB8 원본 1.00·ZIP 1.00·RGBA8 1.00·RGB16 0.69·32비트 3000² 0.94·CMYK 0.54 / JXR RGB8 0.76·RGBA8 0.92·RGB16 0.59·f32 0.75 / JXL 손실 RGB 0.90·무손실 0.55·RGBA 0.91·16비트 0.83·f32(2048×1536) 0.91 / J2K 손실 0.78·무손실 JP2 0.78·타일 0.49·`cdef` RGBA(2048×1536) 0.95. ~~**전부 ≤ 1.00**~~ **사실과 달랐다**: 평가가 회색 손실 JXL 1.92배·J2K 회색 1.08~1.09배·JXR RGBA 1.07배·JXL RGBA 노이즈 1.004배를 찾았다(위 표는 이 입력들을 재지 않았다). 정정한 계수와 새 표는 **D-149**.
+- 계수(`info_of`의 `scratch_bytes`): PSD 변환 모드는 원본의 2배, JXR는 원본의 0.75배 + (16비트·f32 출력이면 원본 1배: 타입 있는 임시 버퍼), JXL은 채널·픽셀당 8 B(부동소수 11 B), J2K는 성분·픽셀당 8 B(`cdef` 박스가 있으면 11 B). 첫 계수는 JXL RGBA 1.36배·J2K `cdef` RGBA 2.27배·JXR RGBA 1.61배로 계획을 넘어서 위 값으로 올렸다(`cdef`가 성분을 복제하는 것이 J2K 쪽 원인).
+- **알려진 한계(상한 설계, 크래시 아님)**: 진행 중 합계 512 MiB 안에 못 드는 큰 JXL·JP2는 `OutOfMemory`로 안 열린다. 대략 RGB 8비트 JXL은 17 MP, JP2는 `cdef` 없으면 약 17 MP·`cdef` RGBA면 약 9 MP까지(4096×3072 JXL·JP2 RGB는 열림, 4096×3072 `cdef` RGBA JP2는 안 열림). 카메라 24 MP JXL은 열리지 않는다. 풀려면 사용자 설정 메모리 상한 또는 M12 축소·영역 디코드(jxl-oxide는 `set_image_region`)가 필요하다. PSD·JXR는 원본 크기 위주라 큰 파일도 열린다.
+- 되돌리는 비용: 낮음(`info_of` 계수).
+
+## D-144 M9b 이월·알려진 한계(잠정 채택)
+
+- 이월: PSD의 EXIF(1058)·XMP(1060) 리소스와 JXL의 `Exif`·`xml ` 박스는 읽지 않는다(정보 창은 형식 이름·크기만, 기존 파서 재사용은 M9c 이후). PSD 레이어 개별 보기·투명도 레이어 선택, 멀티채널·32비트 CMYK/Lab, 듀오톤 색 곡선, CMYK ICC 변환(단순식만). JXL 애니메이션 재생(첫 프레임만), 회색 HDR 부동소수, 프리뷰 프레임 사용. JP2 16비트 출력·부표본화 성분·`.jpx`. JXR 방향 있는 실제 파일·CMYK·N성분.
+- 시험 벡터가 없어 코드 경로만 있는 것: 애니메이션 JXL, PQ·HLG JXL, sRGB가 아닌 JXL의 ICC 통과, JP2 팔레트·CMYK, JXR 방향.
+- 확인: `cargo tree -d`의 중복(`miniz_oxide` 0.8.9·0.9.1, `thiserror` 1·2, `syn`)은 M9a 커밋(HEAD)의 `Cargo.lock`에도 있다. 이번 의존 추가가 만든 중복은 없다(`moxcms`는 0.8.1 한 벌).
+- 되돌리는 비용: 낮음.
+
+## D-145 M9b 2회차: JXL 컨테이너를 우리가 푼다, ICC 복원 크기, 오류 종류 분류(잠정 채택)
+
+- 문제(평가 H1, 재현됨): jxl-oxide 0.12.6의 `aux_box.rs`는 코드스트림이 아닌 **모든** 박스(`Exif`·`xml `·알 수 없는 종류, `brob`이면 brotli)를 상한 없이 풀어 `Vec`에 모은다(추적기 밖, `plan`에도 안 보임). 585 KB 파일이 4.1 GiB를 요청했고 크기는 선형이라 상한이 없다(abort 가능). 첫 화면용 64 KiB 머리 `probe`에서도 시작된다.
+- 채택: **크레이트에 컨테이너를 주지 않는다.** `jxl::codestream_of`가 박스 머리를 훑어(≤ 4096개, 길이 칸 0·1·확장 길이 모두 `checked`) `jxlc` 전체·`jxlp`의 4바이트 순번 뒤 조각만 모아 **맨 코드스트림**으로 먹인다. `brob`·Exif·xml·`jbrd`·알 수 없는 박스는 내용을 읽지 않는다(건너뜀). 조각이 하나면 입력을 빌려 복사가 없고, `jxlp`가 여럿이면 이어 붙인다(상한 `max_inflight_bytes/2`, 넘으면 `TooLarge`). 전체 파일·머리 64 KiB `probe`가 같은 경로다. 부수 효과: `jxlp` 조각이 머리에 걸쳐도 열린다(평가 L3 해결), 보조 박스 개수 한도 64가 4096으로(건너뛰는 박스는 값이 싸다). 대가: JPEG 재구성(`jbrd`)·Exif·XMP를 이 경로로는 못 읽는다(D-144 이월 그대로, 필요하면 그때 상한 있는 읽기를 우리가 쓴다).
+- 증거: 시험 `jxl_container_boxes_other_than_the_codestream_are_never_given_to_the_crate`(3 GiB를 푸는 brotli 폭탄 박스 2.3 KB를 코드스트림 앞·뒤·알 수 없는 종류로 넣어도 `codestream_of`가 코드스트림만 돌려주고 디코드·머리 `probe` 성공), 평가의 재현 파일 `jxl_brob_3gib.jxl`·`jxl_brob_exif_bomb.jxl`은 최고 할당 0.02 MB(이전 2~4 GiB)로 열렸다. 같은 파일의 앞 64 KiB를 코드스트림 앞 폭탄 한가운데서 자른 입력은 코드스트림이 없어 `Corrupt`(풀지 않음). brotli 폭탄 생성기는 시험이 비트 쓰개로 직접 만든다(기호 하나짜리 접두 부호 → 메타블록 16 MiB가 약 12바이트).
+- **ICC 복원 크기(보안 M1, 평가 L2·D-140 "미확인" 정정)**: `decode_icc`는 선언 `output_size`(≤ 2^28)만큼 `Vec::with_capacity`를 먼저 요청한다(보안 리뷰가 부호화 ICC 134바이트로 256 MiB 요청을 재현). 복원 크기는 부호화 스트림 첫 LEB128 값이므로 `precheck`가 부호화 크기(`read_icc`가 그 크기로 버퍼를 늘리기 전에 복제본으로 먼저 확인)와 `jxl_color::icc::read_icc`로 읽은 복원 크기 선언을 둘 다 `max_icc_bytes`와 비교해 `TooLarge`로 거부한다. ICC가 한도(4 MiB)를 넘으면 JXL은 **이미지째 거부**(D-140 그대로, S7의 "ICC 무시하고 sRGB"와 다른 점). 시험: 엔트로피 부호화 ICC 스트림을 비트로 조립(`jxl_icc_stream`), 복원 크기 2^28-1 → `TooLarge`, 작은 선언은 과잉 거부 없음.
+- **오류 종류 분류(평가 M2)**: 문자열("memory"·"alloc" 포함 검사) 대신 `source()` 사슬을 걸으며 `jxl_grid::OutOfMemory`·`TryReserveError` **형**을 찾아 `OutOfMemory`로, 그 밖은 `Corrupt`로 분류한다. 읽기 경로(`read_image`)의 오류는 `ErrorKind`를 `image` 오류 종류(`Limits`·`Unsupported`)로 옮겨 `map_image_err`가 되돌린다(이전엔 전부 `Decoding` = 손상으로 보였다). 이전의 "unsupported" 문구 검사는 실제 문구("not supported")와 맞지 않아 쓰이지 않았으므로 지웠다. 시험: 형이 같고 문구가 다른 오류·문구만 같은 오류.
+- **직접 의존 둘 추가(새 패키지 아님)**: `jxl-color =0.11.0`(ICC 복원 선검사)·`jxl-grid =0.6.2`(오류 형 분류). 둘 다 jxl-oxide의 전이 의존이고 기능이 없으며 `Cargo.lock` 패키지·버전은 그대로이고 `tailview-core`의 의존 목록만 늘었다(D-139의 `jxl-bitstream`·`jxl-oxide-common`과 같은 방식). 새 라이선스·예외 없음(`cargo deny` 통과). **사용자가 "새 의존성 금지"를 전이 의존의 승격까지 포함해 읽었다면 되돌릴 수 있다**(ICC 선검사 대신 "ICC가 있는 JXL은 부호화 크기 ≤ 1 MiB" 같은 거친 상한, 분류는 문구 기반으로 복귀).
+- 되돌리는 비용: 낮음.
+
+## D-146 M9b 2회차: JXL 첫 키프레임 전 프레임 수 상한(잠정 채택)
+
+- 문제(보안 C1, 재현됨·이번에 시험이 같은 abort를 재현): 앞 프레임을 참조하는 비키프레임을 이은 파일(프레임당 약 129바이트, 1만 개 ≈ 1.3 MB)을 그리면 `render_frame(0)`이 참조 프레임의 `run_with_image()`를 재귀로 불러 스택이 넘친다(`fatal runtime error: stack overflow`, abort, `catch_unwind` 불가). 우리는 `JxlThreadPool::none()`이라(D-139) 풀이 프레임을 미리 그려 재귀를 얕게 해 주는 일이 없다. 썸네일 작업자(16 MiB 스택)도 같다.
+- 채택: `load_first_frame`이 입력을 한 조각(256 KiB) 먹일 때마다(그리고 첫 조각 전에) `num_loaded_frames()`를 보고 **`FRAMES_MAX = 32`를 넘으면 `Corrupt`("too many frames before the first keyframe")로 거부**한다. 적재(`feed_bytes`)는 반복문이라 스택에 안전하고 그리기 전에 멈추므로 재귀 깊이는 32 이하다. 정상 파일의 LF·참조 프레임은 한 자리 수(libjxl 진행형 프레임 5개 안팎)이고 32는 그 위에 넉넉한 여유다. 조각 크기 때문에 검사 전에 적재되는 프레임은 한 조각 분량(수천 개)이지만 메모리·시간이 작다. 작업자 스택을 키우는 것은 해결이 아니다(선형으로 늘 뿐).
+- 증거: 시험이 프레임 머리 비트를 직접 조립한다(`jxl_frame`: 실제 프레임 129바이트와 **바이트 단위로 같은 출력을 내는지 먼저 시험**한 쓰개). 1만 개 사슬은 거부, 40개도 거부, 3개는 열린다. 한도를 풀면(RED) 같은 시험이 `stack overflow, aborting`으로 프로세스를 죽이는 것을 확인했다.
+- 되돌리는 비용: 낮음.
+
+## D-147 M9b 2회차: JXL 스플라인 프레임 거부, JXL은 기본 기능 유지(잠정 채택)
+
+- 근거 확인(소스, 재현은 하지 않았다): `jxl-render` `render_spline`의 `get_samples`는 선 길이 1 단위마다 12바이트 `SplineArc`를 `Vec`에 `push`하고(위 길이는 제어점 변위에서 나온다) 이 `Vec`는 `AllocTracker` 밖이며 호출부(`render.rs:201`)에도 상한이 없다. 유일한 방어는 `jxl-frame`의 `estimate_area`(= Σ 폭 추정 × `manhattan_distance`) ≤ `min(2^42, 1024 × 픽셀 + 2^32)`인데, 폭 추정이 `log_color`(= 색 DCT 계수 합의 log2)에 비례해 **색 계수가 전부 0이면 `log_color = 0`, 면적 0으로 길이와 무관하게 통과**한다(`log2_ceil(1 + 0) = 0`). 보안 리뷰의 가설이 코드 읽기로 확인됐다. 이 입력의 완전한 재현(엔트로피 부호화 스플라인 구역 조립)은 비용이 커서 하지 않았다.
+- 우리 쪽에서 막을 신호가 있다: 스플라인이 있는 프레임은 **프레임 머리 `flags`의 스플라인 비트**(`FrameHeader::flags.splines()`, jxl-oxide가 공개)가 켜진다. 그리기 전에 적재된 모든 프레임(적재 중인 것의 머리 포함)의 비트를 보고 켜진 것이 있으면 **`UnsupportedFormat`**("splines are not supported")으로 거부한다. 보안 리뷰 수정안 (1)과 같다.
+- **판단: JXL은 기본 기능으로 유지한다**(`jxl` 기능 플래그로 가르지 않음). 이유: 스플라인은 일반 사진·그래픽에 거의 없는 기능이고(일반 인코더는 보통 만들지 않는다) 거부 신호가 공개 API로 있어 위험이 닫힌다. 비기본으로 두려면 JXL 전체를 잃는데 닫을 수 있는 위험 하나 때문에 그럴 이유가 없다. 재도입 조건 대신 **재허용 조건**: 상류가 `estimate_area`에 `max(1, log_color)` 하한 또는 샘플 수 상한을 넣거나 `get_samples`가 추적기를 거치게 되면 크레이트 버전을 올리며 이 거부를 푼다.
+- 한계: 스플라인이 필요 없는 프레임(나중 프레임 등)이 스플라인을 쓰더라도 그 프레임이 적재돼 있으면 거부된다(정상 사진에서는 없다). 시험은 스플라인 비트만 켠 프레임 머리 + 잘린 자료(적재 중인 프레임의 머리만 읽힌 상태)로 `UnsupportedFormat`을 확인하고, 비트만 끈 같은 잘린 파일은 `Corrupt`임을 대조로 확인한다(실제 스플라인 구역이 있는 파일은 인코더가 없어 만들지 못했다: 시험 벡터 한계).
+- 되돌리는 비용: 낮음.
+
+## D-148 M9b 2회차: J2K COD·COC 구조 선검사, JXR 타일 수·계수 한도(잠정 채택)
+
+- **J2K 문제(보안 H1, 재현됨)**: 크레이트는 COD의 정밀 구역 지수·코드블록 크기·계층 수로 정밀 구역·태그 트리·코드블록·계층 구조를 **데이터를 읽기 전에** 만든다. 데이터 없는 102바이트 파일(4096², 지수 1, 4x4 블록, 계층 32)이 수 GiB를 요청한다(abort). `plan`은 성분·픽셀당 8 B만 잡았다.
+- 채택: `j2k::structure_bytes`(`precheck`가 `siz_ok` 뒤에 호출). 주 머리의 COD·COC와 **모든 타일 파트 머리의 COD·COC 재정의**(SOT 뒤 SOD까지 마커 ≤ 64개, 타일 파트 ≤ 65,536, 세그먼트 합계 ≤ 4,096)를 훑어, 가장 큰 스타일이 모든 성분·모든 타일에 적용된다고 보고 구조 바이트를 어림한다: 해상도마다 정밀 구역 수 × 256 B + 코드블록 수 × (192 B + 24 B × 계층). 코드블록 수는 (부대역 블록 수 + 정밀 구역 수)의 곱으로 넉넉히 센다(실측의 수 배). **`max_inflight_bytes`의 1/4(128 MiB)를 넘으면 `TooLarge`**, 분해 수 > 32·블록 지수·계층 > 32는 `Corrupt`. 통과한 어림은 `scratch_bytes`에 더해 `plan`이 예약한다(정상 8192² 계층 12 구조는 약 8 MB). 계수는 보안 리뷰 H1 표의 실측(1024² 1계층 230 MiB, 32계층 974 MiB)에서 거꾸로 맞췄다.
+- 시험: 4096² 한 성분 데이터 없는 코드스트림(200바이트 미만)에서 지수 1·4x4 블록 계층 32와 1을, **주 머리 COD·COC·타일 파트 머리 COD·COC** 네 곳에 두어 모두 `TooLarge`(디코드·머리 `probe` 둘 다), 분해 33·계층 33은 `Corrupt`. 정상 스타일(기본 정밀 구역·256·128 정밀 구역, 계층 12)은 8192²에서도 통과.
+- **못 줄인 것(사실대로)**: 평가 L1의 "676 B J2K의 SIZ만 4096²로 고치면 402 MB를 쓰고 123 ms"는 **그대로**다. J2K는 빈 패킷이 패킷당 1바이트라 정상 파일도 입력 대비 수천 배로 풀릴 수 있어 입력 길이로 선검사를 할 근거가 없다(4096² RGB 한 타일의 패킷 머리가 수십 바이트일 수 있다). 이 입력은 `plan` 예약 안에서 일어나므로 abort는 아니고 폴더에 수백 개 두면 썸네일 예약이 포화된다. 이월(M12 영역 디코드 또는 사용자 설정 메모리 상한).
+- **JXR 타일 수(보안 M3)**: `jxr_dec::declared_tiles`가 머리(맨 코드스트림이면 처음, 컨테이너면 IFD의 `IMAGE_OFFSET`)의 T.832 비트 필드(타일 사용·짧은 머리·크기·열−1·행−1, 서명 뒤 상위 비트부터)를 읽어 열 × 행이 16,384를 넘으면 머리 파서(`JxrView::parse`)에 넘기기 전에 `TooLarge`. 머리 파서는 이 값으로 색인 `Vec` 용량을 잡는다(최대 4096×4096 타일 → 수백 MiB 요청). 시험: 4096×4096 타일 선언(서명 + 플래그 + 크기 + 타일 필드, 인코더가 만든 플래그 바이트 기반) 맨 코드스트림·컨테이너 둘 다 `TooLarge`(이전엔 "Truncated" `Corrupt`), 정상 파일은 열림.
+- **JXR 계수 한도(보안 M4)**: `DecodeLimits`의 `max_coefficient_bytes`(기본 4 GiB)를 `max_inflight_bytes`로 낮췄다(`max_host_allocation_bytes`는 이미 그랬다). 이제 모든 필드를 명시하므로 `..Default` 줄을 지웠다(새 필드가 생기면 컴파일이 알려 준다). 큰 JXR(18 MB)의 **머리 `probe` 실패(평가 L4)는 이월**: `JxrView::parse`가 64 KiB 앞부분으로 성공하지 못하는 크레이트 쪽 동작이고 결과가 "크기 모름"(안전)이다.
+- 되돌리는 비용: 낮음.
+
+## D-149 M9b 2회차: 예약 계수 재실측(D-143 정정), 추적기 한도의 사실(잠정 채택)
+
+- 정정: D-143은 "전부 ≤ 1.00"이라 했으나 평가가 입력을 넓혀 반증했다(회색 손실 JXL 1.92배, J2K 회색 1.08·1.09배, JXR RGBA 1.07배, JXL RGBA 노이즈 1.004배). 새 계수(`info_of`):
+  - **JXL**: 채널·픽셀당 8 → **9 B**(부동소수 11 → **12 B**), **회색 손실(헤더 `xyb_encoded`)은 채널 수를 +2**(내부가 XYB 색 3채널; 알파는 따로). 머리를 못 읽으면 XYB로 본다(보수적). `jxl::scratch_bytes`.
+  - **J2K**: 회색(성분 1개) 8 → **10 B**, 그 밖 8 B, `cdef` 있으면 11 B(그대로) + 구조 어림(D-148).
+  - **JXR**: 작업 공간 원본의 0.75 → **0.875배**(+ 16비트·f32는 원본 1배, 그대로).
+- 새 표(같은 방법: 계수 할당기 `GlobalAlloc`, 파일 바이트 제외, 결과 버퍼 포함, 최고점 / `plan.transient_bytes`, 4096×3072, 정정 후 코드로 이번에 다시 재음): 회색 손실 JXL **0.78**(이전 1.92)·RGBA 손실 노이즈 JXL **0.90**(1.004)·회색 무손실 JXL 0.41·RGB 손실 JXL 0.79·J2K 회색(JP2·J2K 코드스트림) **0.94**(1.08)·RGB JP2 0.78·타일 J2K 0.48. 회색 J2K는 이전과 같은 시료 계열을 새로 만들어 쟀다(Pillow). **재측정하지 못한 것**: JXR RGBA(평가의 최고점 89.8 MB를 새 계획값 94.3 MB(원본 50.3 + 0.875배)에 대 0.95로 계산한 추정), 16비트 회색 J2K(2048×1536, 이전 1.09배에 계수 8→10 비율을 곱해 0.87로 계산한 추정), JXL f32(11→12 B로 올림만: 이전 0.91). 나머지 PSD·JXR RGB 계열은 계수를 바꾸지 않았으므로 D-143의 값이 유효하다.
+- **추적기 상한(보안 M2) 사실 기록, 코드는 바꾸지 않음**: jxl-oxide의 `AllocTracker` 상한(= `max_inflight_bytes` 512 MiB)은 `plan`의 예약과 **별도로** 더해진다(TOC가 선언한 그룹 크기의 입력 사본·내부 격자도 추적기에 잡힌다). 한 건이 예약보다 더 쓸 수 있고(추적기가 막아 `OutOfMemory`로 끝난다: abort 아님), 작업자가 여럿이면 곱해진다. 상한을 예약 남은 몫으로 줄이면 정상 큰 파일이 우리 어림 오차로 열리지 않을 수 있어 하지 않았다(위 새 표의 여유 10~60% 안에서는 걸리지 않는다). 이월: 사용자 설정 메모리 상한(M12) 때 추적기를 `plan` 남은 몫에 묶는다.
+- 되돌리는 비용: 낮음(계수 숫자).
+
+## D-150 M9b 3회차: Rust 리뷰 반영(구조·오류 길·공용화), 동작 변화 없음(잠정 채택)
+
+- **H1 `PsdDecoder::read_image` 분할 + 측정**: 117줄·중첩 7단을 `open_rows`(읽개 만들기)·`store_bitmap`·`store_derived`·`store_direct`(+`scatter`)·`read_plane`(채널 평면 하나)과 44줄짜리 본체로 나눴다. 출력 줄을 `chunks_exact_mut`로 미리 잘라 경계 검사가 **줄마다 한 번**이다(표본마다 `get`·`y * w + x` 곱이 없다. `get`·checked 규칙은 그대로). 10,000×10,000(100 MP) 합성 PSD의 `read_image`만 release 빌드로 3회씩 2번 잰 최솟값(`cargo test --release -p tailview-core psd_read_image_speed -- --ignored --nocapture`, 시험 `tests_m9b.rs`, 출력만 하고 단언하지 않음): 고치기 전 RGB8 원본 306 ms·RGB8 RLE 309·RGBA8 410·RGB16 238·CMYK8(색 변환) 245 → 고친 뒤 **97·98·130·143·160 ms**(각 0.32·0.32·0.32·0.60·0.65배). 회귀 없음. 첫 시도(표본마다 `copy_sample` 슬라이스 패턴 `match`를 줄 단위 `chunks_exact_mut`와 함께 쓴 형태)는 RGB8이 306 → 505 ms로 **느려졌고**, 반복자 `skip(oc).step_by(out_ch)`에 `as_chunks`로 N바이트 표본을 건너 쓰는 `scatter<N>`으로 바꿔 빨라졌다(측정 없이 하지 말라는 리뷰의 경고가 맞았다). 부수: `px * nch` 곱은 `checked_mul`을 한 번만 하고, 임시 버퍼 할당 실패는 `carry`로 `OutOfMemory`가 된다(이전엔 `decode_err` = `Corrupt`).
+- **M2 오류 길 하나**: `decode/mod.rs`에 `carry(ViewerError) -> ImageError`(`DecodingError`에 `ViewerError`를 그대로 실음)와 `map_image_err`의 되꺼내기(`source()`가 `ViewerError`면 `clone`)를 두었다. JXL·JXR은 안쪽을 `ViewerError`로 끝까지 가고 `read_image` 경계에서 `carry`로 **한 번만** 싣는다. `jxl::io_err`(36줄)·왕복 우회는 삭제. 효과: JXL 오류 문구의 `Format error decoding JPEG XL: Corrupt: …` 접두 겹침이 없고 `TooLarge` 상세가 남는다. JXR은 디코드 때 걸리는 한도 초과(`LimitExceeded`)·미지원이 이전엔 `Corrupt`("파일이 손상됨")였으나 이제 `TooLarge`·`UnsupportedFormat`이다(오류 종류만 바뀐 동작 변화: 의도된 수정). 시험: `jxr_limit_exceeded_at_decode_time_keeps_its_kind`(진행 중 합계를 64 B로 낮춘 한도로 `read_image`의 종류를 확인, 이전 코드로 되돌리면 `Corrupt`로 실패함을 확인), `a_viewer_error_survives_the_image_error_round_trip_unchanged`, JXR 한도 시험의 `[TooLarge, OutOfMemory]` 허용을 한 종류씩으로 좁힘(65,535²는 `plan` 픽셀 수 상한 = `TooLarge`, 16,384²는 원본 버퍼가 진행 중 합계 초과 = `OutOfMemory`).
+- **M3**: JXR 전용 풀에 `.stack_size(16 MiB)`(서비스 작업자 기본값과 같다. `install`이 클로저를 풀 스레드에서 돌리므로 디코드 본체가 이 스택을 쓴다). 문서 주석에 (a) 풀을 못 만들면 그 자리에서 돌려 크레이트가 rayon 전역 풀로 후퇴하고 실패를 영구 기억한다, (b) 10초 시한 뒤 작업자를 교체해도 `install`된 디코드는 취소할 수 없어 풀 스레드를 쥐고, 그동안 다음 JXR 디코드는 대기열에서 막힌다(다른 형식은 영향 없음)를 적었다. 스택 크기는 설정값이라 별도 시험은 없다(`jxr-native`의 재귀 깊이는 확인하지 못했다).
+- **M4**: JXR의 16비트·f32 임시 버퍼를 `try_zeroed`(`try_reserve_exact` + `resize`, 형 일반)로. 메모리 부족은 abort가 아니라 `OutOfMemory`. JXL 줄 버퍼 셋(`vec![0u8; if … { n } else { 0 }]` 꼴)은 `enum RowBuf { U8, U16, F32 }`가 표본 종류 하나만 만들고 같은 헬퍼를 쓴다.
+- **M1 `jxl::map_err`**: 사슬 걷기를 `iter::successors(..).take(16).any(is::<jxl_grid::OutOfMemory>)` 한 줄로. 소스로 확인한 사실을 사실대로 적었다(주석·여기): `jxl-frame`은 `TryReserveError`의 원인을 버리고 단위 변형 `Error::OutOfMemory`(`source()`가 `None`)로 바꾸는 데다 `jxl-frame`·`jxl-render`가 직접 의존이 아니라 형을 이름으로 검사할 수 없으므로, **`TryReserveError` 검사는 이 경로에서 절대 참이 될 수 없는 죽은 분기라 지웠다.** 그 경로(frame 적재·렌더 중 `try_reserve` 실패)의 할당 실패는 `Corrupt`로 분류된다(한계, 이월). 추적기 한도(`jxl_grid::OutOfMemory`)만 `OutOfMemory`다. 시험은 직접 만든 `Wrapped` 대신 **실제 크레이트 사슬**: 작은 `JXL_RGB_8X4`를 `max_inflight_bytes` 1 B~32 KiB(2의 거듭제곱 16단계)로 `JxlDecoder::new`+`read_image`까지 돌려 한도가 작으면 `OutOfMemory`가 나오고 `Corrupt`는 하나도 없으며(실제로는 1 KiB 이하에서 거절, 2 KiB부터 열림), 넉넉하면 열림을 확인한다(분류 검사를 다른 형으로 바꾸면 이 시험이 실패함을 확인: 판이 갈라져 형이 달라지는 경우를 잡는다). 문구와 형을 가르는 시험(`Wrapped`)은 이름을 바꿔 남겼다.
+- **M5·M6 공용화**(M9c가 같은 코드를 또 복사하지 않게): `decode/bytes.rs`(`be16/32/64`·`le16/32`, `first_chunk` 한 줄), `decode/bmff.rs`(JP2·JXL 박스 머리 하나: `len == 0`/`1` 처리 동일함을 확인하고 합침, 호출부 모두 입력 길이를 한계로 써서 `limit` 매개변수 삭제), `mod.rs`의 `Sample`·`color_type(gray, alpha, Sample)`(10팔 표 한 벌, 회색 F32도 명시 팔), `precheck.rs`의 `TILES_MAX`·`COMPONENTS_MAX`(J2K·JXR·`DecodeLimits.max_components`의 리터럴 16), `bad()` 네 벌(`psd`·`j2k`·`jxl`·`precheck`)을 `decode::err`로(JXR의 `.to_owned()` 6곳 포함). 형식 판별(`is_psd`·`is_jp2`·`is_j2k`·`is_jxl`·`is_jxr`)과 표지 상수는 모두 `sniff.rs`로: `is_jxr`가 `jxr` 기능과 무관해져 `jxr_magic` 함수 둘과 `#[cfg]` 쌍·`mod.rs:343`의 바이트 리터럴 복사본을 지웠다(`cfg`는 `open`의 `Format::Jxr` 팔 둘에만 남는다).
+- **M7 사실 기록**: (a) ICC 합성은 이제 `icc_profile`이 처음 불릴 때만 한 번 돈다(이전: `JxlDecoder::new`, 곧 `probe`마다 + 디코드 때 한 번 더). `probe`는 부르지 않는다. 재사용 구조는 `want_icc` 플래그 + `take`(`rendered_icc`·`rendered_cicp`는 `&self`만 써서 안쪽 `catch_unwind` 뒤에도 `image`를 써도 된다). (b) `jxlp` 조각이 둘 이상이면 이어 붙인 코드스트림 복사본(≤ `max_inflight/2`)이 `open`에서 생기고 `info_of`의 예약(`scratch_bytes`)에 들어가지 않으며 디코드 내내 쥔다: **예약 밖**(D-145 때와 같음, 고치지 않음). 256 MiB가 넘는 정상 다조각 JXL이 `TooLarge`가 되는 것도 그대로. 고치려면 `ranges`를 차례로 먹이는 구조(복사·`Cow` 제거)가 필요해 이월.
+- **M8 쪼갠 큰 함수**: `PsdDecoder::read_image`(H1), `JxlDecoder::new` 80줄 → 20줄(`init_image`·`request_output`·`feed_step`: 머리 먹이기와 `load_first_frame`에 두 벌이던 "먹이고 소비 0이면 조각을 키운다"를 `feed_step` 하나로), `JxlWithInput::read_image` 70줄 → `render_first_frame`+`RowBuf`, `JxrDecoder::new` 72줄 → 약 40줄(`decode_limits`·`color_type`), `psd::parse_header`(`mode_of`·`depth_ok`), `psd::check_data`(`check_rle`), `j2k::siz_ok`(`siz_components_ok`).
+- **LOW 반영**: L1 `psd::out_color`의 `_ =>`를 모드 열거로(+`pick`), `mod.rs::open`의 `_ => {}`를 변형 나열로(새 형식이 생기면 컴파일이 묻는다), `jxl.rs`의 `as` 캐스트·무검사 곱을 `try_from`·`checked_mul`로, `for_each` 부작용 → `for`, `"JPEG XL"` 리터럴 → `FMT`, 모듈 문서의 "첫 조각만"(D-145 이후 틀림)·mod.rs 1~2줄(M9b 형식 누락)·JXR 문서의 회색 16비트 한계·JXR 예약식을 포화 연산으로(L7).
+- 시험 수: `tailview-core` 1238 → **1241**(+3: JXL 실제 사슬·왕복·JXR 디코드 시 한도 종류. 기존 `jxl_memory_errors…` 1건은 둘로 나뉨) 통과, 무시 3 → 4(PSD 속도 측정). `--no-default-features`(JXR 끔) 1233 → 1235. `./verify.sh`·`./verify.sh --windows` 통과.
+- 되돌리는 비용: 낮음(구조 변경이라 되돌릴 이유는 없다).
+
+## D-151 M9b 3회차: 이월한 리뷰 항목(잠정 채택)
+
+3회차에서 고치지 않고 이월한 것(M9c 이후 또는 M12 사용자 설정 메모리 상한 때):
+- **M7(b)** `jxlp` 이어 붙임의 예약 밖 복사·256 MiB 상한: 위 D-150 참조(구조 변경 필요).
+- **M1 한계** `jxl-frame`의 `Error::OutOfMemory`(`try_reserve` 실패)는 `Corrupt`로 보인다(상류가 원인을 지운다). 크레이트 판 업그레이드 때 다시 본다.
+- **M8** 남은 큰 함수 `style_bytes`(52줄). 파일 크기 `decode/mod.rs`(약 890줄)·`tests_m9b2.rs`(약 975줄)의 800줄 권고 초과와 시험 파일 이름이 마일스톤 번호인 것(`tests_psd`·`tests_jxl`·`tests_j2k_jxr` 등으로)·`decode/formats/`·`decode/tests/` 하위 디렉터리 분리(L12): M9c(AVIF) 전에 하는 편이 싸다.
+- **M5 나머지** `meta/container.rs`·`meta/png.rs`·`thumb/disk.rs`의 비슷한 바이트 읽개·`bad()`(decode 밖이라 건드리지 않았다).
+- **LOW** L2 PSD 32비트 예측기 `x * 4 + k` 문서화, L3 PSD 32비트 예측기의 줄마다 `to_vec`, L4 `codestream_ranges`의 `Vec` 반복자화·`catch_unwind` 패닉 삼킴(현 상태 유지), L5 `exif_code` 변환 경로·5/6/10/12비트 JXR 소스 시험, L6 J2K 박스 걷기 세 벌(`boxes()` 반복자)·`scratch_bytes`의 `unwrap_or(0)` 문서·`jpf` 확장자 문구, L7 PSD/J2K 문서의 이력 문구·`first_extra_is_alpha`의 `unzip`, L8 `MetaFormat`의 `Jpeg2000`·`Jxr` `///` 누락, L9 `service/tests.rs`의 `jxr_sample()`이 인코드 실패를 삼키는 것·퍼징 시드 메시지, L10 `cargo tree -d`에 `jxl-*` 중복이 없는지 `verify.sh` 정책 한 줄·루트 `Cargo.toml`의 MSRV 이유 주석, L11 `hayro-jpeg2000`의 `simd` 기능이 D-138 표에 적혔는지 확인.
+- 되돌리는 비용: 해당 없음(미작업).

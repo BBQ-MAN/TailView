@@ -1,12 +1,12 @@
 //! 외부 크레이트(image·exr)가 머리를 읽기 전에 거는 머리 상한(HDR·EXR, D-133)과, 선언 크기 대비 입력 길이 선검사(D-134).
 //! `plan`보다 앞서고, 모든 읽기는 `get`·checked 연산으로 입력 범위 안에서만 한다. 형식 판별은 `sniff.rs`.
 
-use super::{Format, len64};
+use super::{Format, err, len64};
 use crate::error::{ErrorKind, ViewerError};
 
-fn bad(kind: ErrorKind, why: &str) -> ViewerError {
-    ViewerError::new(kind, why.to_owned())
-}
+/// 타일 수·성분 수의 공용 상한(JPEG 2000 `SIZ`·JPEG XR 머리·크레이트 `DecodeLimits`가 같은 값을 쓴다).
+pub(super) const TILES_MAX: u64 = 16_384;
+pub(super) const COMPONENTS_MAX: u16 = 16;
 
 // ---- HDR·EXR 머리 상한(D-133) ------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ pub(super) fn hdr_header_ok(b: &[u8]) -> Result<(), ViewerError> {
     let head = b.get(..HDR_HEADER_MAX).unwrap_or(b);
     let Some(end) = head.windows(2).position(|w| w == b"\n\n") else {
         return if b.len() >= HDR_HEADER_MAX {
-            Err(bad(ErrorKind::Corrupt, "HDR header too long"))
+            Err(err(ErrorKind::Corrupt, "HDR header too long"))
         } else {
             Ok(())
         };
@@ -30,7 +30,7 @@ pub(super) fn hdr_header_ok(b: &[u8]) -> Result<(), ViewerError> {
     let rest = b.get(end.saturating_add(2)..).unwrap_or_default();
     let line = rest.get(..HDR_RES_LINE_MAX);
     if line.is_some_and(|l| !l.contains(&b'\n')) {
-        return Err(bad(ErrorKind::Corrupt, "HDR resolution line too long"));
+        return Err(err(ErrorKind::Corrupt, "HDR resolution line too long"));
     }
     Ok(())
 }
@@ -115,29 +115,29 @@ fn parse_attr(h: &mut Head, name: &[u8], val: &[u8], max_side: u32) -> Result<()
         b"dataWindow" => {
             let g = |i| i32_at(val, i).map(i64::from);
             let (Some(x0), Some(y0), Some(x1), Some(y1)) = (g(0), g(4), g(8), g(12)) else {
-                return Err(bad(ErrorKind::Corrupt, "EXR dataWindow").into());
+                return Err(err(ErrorKind::Corrupt, "EXR dataWindow").into());
             };
             // i64로 계산한다(i32 극단값의 차도 넘치지 않는다).
             let (w, hh) = (x1 - x0 + 1, y1 - y0 + 1);
             if w < 1 || hh < 1 {
-                return Err(bad(ErrorKind::Corrupt, "EXR empty dataWindow").into());
+                return Err(err(ErrorKind::Corrupt, "EXR empty dataWindow").into());
             }
             if w > i64::from(max_side) || hh > i64::from(max_side) {
-                return Err(bad(ErrorKind::TooLarge, "EXR dataWindow exceeds side limit").into());
+                return Err(err(ErrorKind::TooLarge, "EXR dataWindow exceeds side limit").into());
             }
             let (Ok(w), Ok(hh)) = (u64::try_from(w), u64::try_from(hh)) else {
-                return Err(bad(ErrorKind::Corrupt, "EXR dataWindow").into());
+                return Err(err(ErrorKind::Corrupt, "EXR dataWindow").into());
             };
             h.window = Some((w, hh));
         }
         b"channels" => {
             let mut r = Reader { b: val, pos: 0 };
             let (mut count, mut bytes) = (0usize, 0u64);
-            let corrupt = |_| Stop::Bad(bad(ErrorKind::Corrupt, "EXR channel list"));
+            let corrupt = |_| Stop::Bad(err(ErrorKind::Corrupt, "EXR channel list"));
             while !r.cstr().map_err(corrupt)?.is_empty() {
                 count += 1;
                 if count > EXR_CHANNELS_MAX {
-                    return Err(bad(ErrorKind::Corrupt, "EXR too many channels").into());
+                    return Err(err(ErrorKind::Corrupt, "EXR too many channels").into());
                 }
                 let rec = r.take(16).map_err(corrupt)?; // 형식 4, 선형 1, 예약 3, 샘플 간격 4+4
                 bytes += if i32_at(rec, 0) == Some(1) { 2 } else { 4 };
@@ -148,13 +148,13 @@ fn parse_attr(h: &mut Head, name: &[u8], val: &[u8], max_side: u32) -> Result<()
         b"tiles" => {
             let at = |i| i32_at(val, i).and_then(|v| u32::try_from(v).ok());
             let (Some(x), Some(y)) = (at(0), at(4)) else {
-                return Err(bad(ErrorKind::Corrupt, "EXR tiles").into());
+                return Err(err(ErrorKind::Corrupt, "EXR tiles").into());
             };
             if x == 0 || y == 0 {
-                return Err(bad(ErrorKind::Corrupt, "EXR empty tile").into());
+                return Err(err(ErrorKind::Corrupt, "EXR empty tile").into());
             }
             if x > EXR_TILE_SIDE_MAX || y > EXR_TILE_SIDE_MAX {
-                return Err(bad(ErrorKind::TooLarge, "EXR tile exceeds limit").into());
+                return Err(err(ErrorKind::TooLarge, "EXR tile exceeds limit").into());
             }
             h.tile = Some((x, y));
         }
@@ -168,7 +168,7 @@ fn check_blocks(h: &Head) -> Result<(), ViewerError> {
     let (Some((w, ht)), Some(px)) = (h.window, h.px_bytes) else {
         return Ok(()); // 필수 속성이 없는 머리는 크레이트가 거부한다
     };
-    let too_big = || bad(ErrorKind::TooLarge, "EXR block exceeds limit");
+    let too_big = || err(ErrorKind::TooLarge, "EXR block exceeds limit");
     // w·ht ≤ 65,535, 줄 수 ≤ 256, px ≤ 64라 곱이 넘치지 않는다.
     let (block, tiles) = match h.tile {
         Some((tx, ty)) => (
@@ -187,7 +187,7 @@ fn walk(r: &mut Reader, max_side: u32) -> Result<(), Stop> {
     let [_, _, _, _, version, flags, _, _] =
         <[u8; 8]>::try_from(r.take(8)?).map_err(|_| Stop::End)?;
     if version != 2 {
-        return Err(bad(ErrorKind::Corrupt, "EXR version").into());
+        return Err(err(ErrorKind::Corrupt, "EXR version").into());
     }
     let multipart = flags & 0x10 != 0; // 버전 칸의 12번 비트
     let (mut headers, mut attrs) = (0usize, 0usize);
@@ -197,7 +197,7 @@ fn walk(r: &mut Reader, max_side: u32) -> Result<(), Stop> {
         }
         headers += 1;
         if headers > EXR_HEADERS_MAX {
-            return Err(bad(ErrorKind::Corrupt, "EXR too many headers").into());
+            return Err(err(ErrorKind::Corrupt, "EXR too many headers").into());
         }
         let mut head = Head::default();
         loop {
@@ -207,11 +207,11 @@ fn walk(r: &mut Reader, max_side: u32) -> Result<(), Stop> {
             }
             attrs += 1;
             if attrs > EXR_ATTRS_MAX {
-                return Err(bad(ErrorKind::Corrupt, "EXR too many attributes").into());
+                return Err(err(ErrorKind::Corrupt, "EXR too many attributes").into());
             }
             r.cstr()?; // 속성 형식 이름
             let size = usize::try_from(r.i32()?)
-                .map_err(|_| Stop::Bad(bad(ErrorKind::Corrupt, "EXR attribute size")))?;
+                .map_err(|_| Stop::Bad(err(ErrorKind::Corrupt, "EXR attribute size")))?;
             let val = r.take(size)?;
             parse_attr(&mut head, name, val, max_side)?;
         }
@@ -233,7 +233,7 @@ pub(super) fn exr_headers_ok(b: &[u8], max_side: u32) -> Result<(), ViewerError>
         Ok(()) => Ok(()),
         Err(Stop::Bad(e)) => Err(e),
         Err(Stop::End) if b.len() >= EXR_SECTION_MAX => {
-            Err(bad(ErrorKind::Corrupt, "EXR header section too long"))
+            Err(err(ErrorKind::Corrupt, "EXR header section too long"))
         }
         Err(Stop::End) => Ok(()),
     }

@@ -1,5 +1,6 @@
 //! 디코더. 입력은 경로가 아니라 `&[u8]`과 상한(`Limits`)이다. JPG·PNG·BMP·WebP·GIF 첫 프레임, M9a에서 TIFF(첫 쪽)·TGA·PNM·
-//! QOI·ICO·Radiance HDR·OpenEXR·DDS·PCX·애플 CgBI PNG. HDR 소스(HDR·EXR·BC6H·부동소수점 TIFF)는 `tonemap`으로 SDR이 된다.
+//! QOI·ICO·Radiance HDR·OpenEXR·DDS·PCX·애플 CgBI PNG, M9b에서 PSD·JPEG 2000·JPEG XL·JPEG XR. HDR 소스(HDR·EXR·BC6H·
+//! 부동소수점 TIFF·JXL·JXR)는 `tonemap`으로 SDR이 된다.
 //! 흐름: 머리만 읽어 `probe` → `plan`(상한·예약량 계산) → 원본 버퍼 디코드 → (축소) → RGBA8.
 
 use crate::animation::{DECODER_CANVASES, decode_animated, may_animate, scan};
@@ -27,11 +28,18 @@ macro_rules! boxed_read_image {
     };
 }
 
+mod bmff;
+mod bytes;
 mod cgbi;
 mod dds;
 pub(crate) mod guard;
+mod j2k;
+mod jxl;
+#[cfg(feature = "jxr")]
+mod jxr_dec;
 mod pcx;
 mod precheck;
+mod psd;
 mod sniff;
 
 /// 지원하는 파일 형식(내용으로 판별, 확장자는 보지 않는다).
@@ -54,10 +62,18 @@ pub enum Format {
     Exr,
     Dds,
     Pcx,
+    /// Photoshop PSD·PSB의 병합 이미지(자체 리더, D-138).
+    Psd,
+    /// JPEG 2000(JP2 컨테이너·J2K 코드스트림). 출력은 8비트(D-118).
+    Jpeg2000,
+    /// JPEG XL. 첫 프레임만(D-140).
+    Jxl,
+    /// JPEG XR(Cargo 기능 `jxr`이 꺼진 빌드는 `UnsupportedFormat`, D-141).
+    Jxr,
 }
 
 impl Format {
-    /// `image` 크레이트가 푸는 형식이면 그 이름. 자체 디코더(DDS·PCX)는 `None`.
+    /// `image` 크레이트가 푸는 형식이면 그 이름. 자체·외부 전용 디코더(DDS·PCX·PSD·JPEG 2000·JPEG XL·JPEG XR)는 `None`.
     fn to_image(self) -> Option<image::ImageFormat> {
         Some(match self {
             Self::Jpeg => image::ImageFormat::Jpeg,
@@ -72,7 +88,9 @@ impl Format {
             Self::Qoi => image::ImageFormat::Qoi,
             Self::Ico => image::ImageFormat::Ico,
             Self::Exr => image::ImageFormat::OpenExr,
-            Self::Dds | Self::Pcx => return None,
+            Self::Dds | Self::Pcx | Self::Psd | Self::Jpeg2000 | Self::Jxl | Self::Jxr => {
+                return None;
+            }
         })
     }
 }
@@ -265,6 +283,10 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, Viewer
 }
 
 pub(crate) fn map_image_err(e: ImageError) -> ViewerError {
+    // `carry`로 실어 온 `ViewerError`는 종류·상세를 그대로 돌려준다.
+    if let Some(v) = std::error::Error::source(&e).and_then(|s| s.downcast_ref::<ViewerError>()) {
+        return v.clone();
+    }
     let text = e.to_string();
     let detail: String = text.chars().take(200).collect();
     match e {
@@ -302,8 +324,13 @@ fn guess(bytes: &[u8]) -> Result<Format, ViewerError> {
     };
     // 표지가 약한 형식은 마지막에, 엄격한 검사를 통과할 때만(D-124).
     magic
+        .or_else(|| sniff::is_psd(bytes).then_some(Format::Psd))
+        .or_else(|| (sniff::is_jp2(bytes) || sniff::is_j2k(bytes)).then_some(Format::Jpeg2000))
+        .or_else(|| sniff::is_jxr(bytes).then_some(Format::Jxr))
         .or_else(|| sniff::is_pcx(bytes).then_some(Format::Pcx))
         .or_else(|| sniff::is_tga(bytes).then_some(Format::Tga))
+        // 맨 코드스트림 표지(`FF 0A`)는 두 바이트뿐이라 마지막에 둔다.
+        .or_else(|| sniff::is_jxl(bytes).then_some(Format::Jxl))
         .ok_or_else(|| {
             err(
                 ErrorKind::UnsupportedFormat,
@@ -378,6 +405,29 @@ fn open<'a>(
     match format {
         Format::Dds => return Ok(Box::new(dds::DdsDecoder::new(bytes, whole)?)),
         Format::Pcx => return Ok(Box::new(pcx::PcxDecoder::new(bytes, whole)?)),
+        Format::Psd => {
+            return Ok(Box::new(psd::PsdDecoder::new(
+                bytes,
+                limits.max_icc_bytes(),
+                whole,
+            )?));
+        }
+        Format::Jpeg2000 => return Ok(Box::new(j2k::open(bytes, limits)?)),
+        Format::Jxl => {
+            return Ok(Box::new(jxl::JxlWithInput {
+                dec: jxl::JxlDecoder::new(bytes, limits)?,
+                whole,
+            }));
+        }
+        #[cfg(feature = "jxr")]
+        Format::Jxr => return Ok(Box::new(jxr_dec::JxrDecoder::new(bytes, limits)?)),
+        #[cfg(not(feature = "jxr"))]
+        Format::Jxr => {
+            return Err(err(
+                ErrorKind::UnsupportedFormat,
+                "JPEG XR support is not built in",
+            ));
+        }
         Format::Png if cgbi::is_cgbi(bytes) => {
             return Ok(Box::new(cgbi::CgbiDecoder::new(bytes, whole)?));
         }
@@ -385,7 +435,15 @@ fn open<'a>(
         // 외부 크레이트가 머리를 읽기 전에 머리 상한을 건다(D-133).
         Format::Hdr => precheck::hdr_header_ok(bytes)?,
         Format::Exr => precheck::exr_headers_ok(bytes, limits.max_side())?,
-        _ => {}
+        Format::Png // CgBI가 아닌 PNG(위 가드가 CgBI를 먼저 받는다)
+        | Format::Jpeg
+        | Format::Bmp
+        | Format::WebP
+        | Format::Gif
+        | Format::Tiff
+        | Format::Tga
+        | Format::Pnm
+        | Format::Qoi => {}
     }
     if whole && !precheck::data_len_ok(format, bytes) {
         return Err(err(
@@ -460,9 +518,42 @@ fn decode_err(format: &'static str, why: &str) -> ImageError {
     ))
 }
 
+/// `ViewerError`를 `image` 오류에 실어 `read_image`를 지나 보내는 단 하나의 길(`map_image_err`가 그대로 꺼낸다): 오류 종류가
+/// 손상으로 뭉개지지 않고 문구에 접두가 겹치지 않는다(D-150). 자체·외부 디코더 연결(JPEG XL·JPEG XR)이 쓴다.
+fn carry(e: ViewerError) -> ImageError {
+    ImageError::Decoding(image::error::DecodingError::new(
+        image::error::ImageFormatHint::Name("tailview".into()),
+        e,
+    ))
+}
+
 /// 길이를 `u64`로(`usize`가 더 넓은 플랫폼이 없어 실패하지 않지만 `as`를 쓰지 않는다).
 fn len64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// 출력 표본 종류(JPEG XL·JPEG XR 연결 공용).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sample {
+    U8,
+    U16,
+    F32,
+}
+
+/// 회색 여부·알파 여부·표본 종류 → 출력 색 형식. 회색 부동소수는 없다(두 연결 모두 16비트로 받는다): 방어로 `L16`·`La16`.
+fn color_type(gray: bool, alpha: bool, sample: Sample) -> ColorType {
+    match (gray, alpha, sample) {
+        (true, false, Sample::U8) => ColorType::L8,
+        (true, true, Sample::U8) => ColorType::La8,
+        (true, false, Sample::U16 | Sample::F32) => ColorType::L16,
+        (true, true, Sample::U16 | Sample::F32) => ColorType::La16,
+        (false, false, Sample::U8) => ColorType::Rgb8,
+        (false, true, Sample::U8) => ColorType::Rgba8,
+        (false, false, Sample::U16) => ColorType::Rgb16,
+        (false, true, Sample::U16) => ColorType::Rgba16,
+        (false, false, Sample::F32) => ColorType::Rgb32F,
+        (false, true, Sample::F32) => ColorType::Rgba32F,
+    }
 }
 
 fn is_wide(ct: ColorType) -> bool {
@@ -501,7 +592,11 @@ fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]
             | Format::Ico
             | Format::Exr
             | Format::Dds
-            | Format::Pcx => false,
+            | Format::Pcx
+            | Format::Psd
+            | Format::Jpeg2000
+            | Format::Jxl
+            | Format::Jxr => false,
         },
         animated: may_animate(bytes),
         float: is_float(ct),
@@ -512,6 +607,21 @@ fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]
             Format::Tiff => native.saturating_add(native / 3),
             // image_dds는 표면을 디코드 벡터와 합친 벡터로 두 번 들고 있다.
             Format::Dds => native.saturating_mul(2),
+            // PSD: CMYK·Lab·색인은 8비트 채널 임시 버퍼를 따로 잡는다.
+            Format::Psd => psd::scratch_bytes(bytes, native),
+            // 아래 세 형식의 계수는 실측 최고점 이상으로 정했다(D-143 정정·D-148: 회색·알파·노이즈 입력까지 잰 표).
+            Format::Jpeg2000 => j2k::scratch_bytes(bytes, width, height),
+            // jxl-oxide의 채널별 f32 격자와 렌더 사본(채널·픽셀당 9 B, 부동소수 12 B). 회색 손실(XYB)은 내부가 3채널이다.
+            Format::Jxl => jxl::scratch_bytes(bytes, width, height, ct),
+            // 작업 공간(알파 평면 등)이 원본의 0.85배 정도(RGBA 실측 최고)이고, 16비트·f32 출력은 타입 있는 임시 버퍼가 하나 더 있다.
+            Format::Jxr => {
+                let typed = if is_wide(ct) || is_float(ct) {
+                    native
+                } else {
+                    0
+                };
+                native.saturating_sub(native / 8).saturating_add(typed)
+            }
             Format::Jpeg
             | Format::Png
             | Format::Bmp
@@ -531,6 +641,15 @@ fn alloc(n: usize) -> Result<Vec<u8>, ViewerError> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)
         .map_err(|_| err(ErrorKind::OutOfMemory, "allocation failed"))?;
+    Ok(v)
+}
+
+/// 0으로 채운 `n`개짜리 벡터. 메모리가 모자라면 abort하지 않고 `OutOfMemory`로 돌려준다(`vec![0; n]`은 abort).
+fn try_zeroed<T: Clone + Default>(n: usize) -> Result<Vec<T>, ViewerError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)
+        .map_err(|_| err(ErrorKind::OutOfMemory, "allocation failed"))?;
+    v.resize(n, T::default());
     Ok(v)
 }
 
@@ -753,6 +872,8 @@ impl Decoder for ImageDecoder {
 #[cfg(test)]
 pub(crate) mod testgen;
 #[cfg(test)]
+pub(crate) mod testgen_m9b;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_formats;
@@ -760,3 +881,11 @@ mod tests_formats;
 mod tests_formats2;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_m9b;
+#[cfg(test)]
+mod tests_m9b2;
+#[cfg(test)]
+mod tests_m9b3;
+#[cfg(test)]
+pub(crate) mod testvec;

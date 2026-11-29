@@ -38,6 +38,12 @@ pub enum MetaFormat {
     Exr,
     Dds,
     Pcx,
+    /// PSD·PSB. EXIF·XMP 리소스는 읽지 않는다(크기·형식 이름만, M9b·D-142).
+    Psd,
+    Jpeg2000,
+    /// JPEG XL의 `Exif`·`xml ` 박스는 읽지 않는다(크기·형식 이름만, M9b·D-142).
+    Jxl,
+    Jxr,
     Unknown,
 }
 
@@ -59,6 +65,10 @@ impl MetaFormat {
             Self::Exr => "OpenEXR",
             Self::Dds => "DDS",
             Self::Pcx => "PCX",
+            Self::Psd => "PSD",
+            Self::Jpeg2000 => "JPEG 2000",
+            Self::Jxl => "JPEG XL",
+            Self::Jxr => "JPEG XR",
             Self::Unknown => return None,
         })
     }
@@ -87,6 +97,10 @@ impl From<crate::decode::Format> for MetaFormat {
             F::Exr => Self::Exr,
             F::Dds => Self::Dds,
             F::Pcx => Self::Pcx,
+            F::Psd => Self::Psd,
+            F::Jpeg2000 => Self::Jpeg2000,
+            F::Jxl => Self::Jxl,
+            F::Jxr => Self::Jxr,
         }
     }
 }
@@ -227,6 +241,10 @@ pub fn read_meta_with(
         | MetaFormat::Exr
         | MetaFormat::Dds
         | MetaFormat::Pcx
+        | MetaFormat::Psd
+        | MetaFormat::Jpeg2000
+        | MetaFormat::Jxl
+        | MetaFormat::Jxr
         | MetaFormat::Unknown => (Blocks::default(), PngText::default()),
     };
     if blocks.truncated {

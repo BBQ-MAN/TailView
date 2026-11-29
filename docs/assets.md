@@ -50,3 +50,13 @@
 
 타사 이미지 없음. 전부 코드로 만든다(저장소에 파일 없음): `crates/core/src/decode/testgen.rs`가 TIFF(IFD·태그를 직접 써서 비압축·LZW(표 없는 9비트 코드)·Deflate·PackBits·두 바이트 순서·방향·ICC·여러 쪽·순환)·TGA 머리·ICO(PNG 항목)·PCX(RLE·팔레트)·DDS(머리·BC1 단색·BC7 mode 6 단색·BC6H mode 11 단색)·애플 CgBI PNG(순수 deflate·BGRA·미리 곱한 알파·필터 0~4)를 바이트로 조립한다. QOI·HDR·EXR·ICO·TIFF 일부는 `image` 인코더로 만든 뒤 바이트를 고쳐(EXR 창·청크 크기) 적대적 입력으로 쓴다.
 
+## M9b 포맷 시험 입력
+
+타사 이미지 없음. 전부 코드로 만들거나, 코드가 만든 이미지를 도구로 인코딩한 작은 바이트 배열이다(저장소에 파일은 없다).
+- **PSD·PSB**: `crates/core/src/decode/testgen_m9b.rs`가 머리·구역·RLE(PackBits)·ZIP·예측기·리소스(ICC)를 바이트로 직접 조립한다(Adobe 공개 명세 기준). 시험 이미지는 수식(`val(c, x, y)`)으로 만든다.
+- **JPEG 2000·JPEG XL**: `crates/core/src/decode/testvec.rs`의 바이트 배열(각 1 KB 이내). 수식으로 만든 8x4·40x24 이미지를 **무손실**로 인코딩한 결과다(픽셀 값이 배열 위 주석의 식 그대로). 도구: JPEG 2000 = Pillow 13.0.0(OpenJPEG 2.5.4, `irreversible=False`, 타일은 `tile_size=(16,16)`), JPEG XL = `imagecodecs` 2026.11.11(libjxl, `lossless=True`, 컨테이너·16비트·float32 포함). 2026-11-29, 임시 가상환경(`target/eval-tmp/`)에서 만들고 지웠다. 라이선스: 이미지 내용이 수식이라 저작권 대상이 아니다.
+- **JPEG XR**: 시험이 `jxr` 크레이트의 인코더(`jxr::encode`, 무손실)로 만든다. 바이트 배열 없음.
+- **JXL 머리 변조**(`jxl_head`·`jxl_head_with_icc`·`jxl_head_xyb_space`·`jxl_with_orientation`: 원본 머리 비트에 방향 칸을 끼워 다시 조립)와 **J2K SIZ 변조**(`j2k_siz`)·**JP2 박스 조립**(`jp2_wrap`)은 시험 코드가 비트·바이트 단위로 쓴다.
+- 퍼징 중 찾은 회귀 입력 1개(`JXL_FEED_LOOP_REGRESSION`, 267바이트)는 위 JXL 벡터를 변이시킨 것이다.
+- 측정용 큰 파일(4096x3072 등)은 같은 도구로 `target/eval-tmp/`에 만들어 계수 할당기로 잰 뒤 지웠다(커밋 안 함).
+- **2회차 수정 시험**(`tests_m9b3.rs`, 파일·바이트 배열 추가 없음): JXL 프레임 머리·TOC를 비트로 직접 쓰고(`jxl_frame`: 실제 프레임 129바이트와 **바이트 단위로 같은 출력**을 먼저 확인), 원본 프레임의 자료 123바이트를 재사용해 참조 사슬 파일을 만든다. 3 GiB를 푸는 brotli 폭탄(`brotli_zero_bomb`: 기호 하나짜리 접두 부호, 메타블록 하나가 16 MiB)·내장 ICC 엔트로피 스트림(`jxl_icc_stream`)·J2K COD·COC·SOT(`j2k_cod`·`j2k_coc`·`j2k_stream`)·JXR 머리 플래그 변조는 전부 시험 코드가 비트·바이트로 쓴다. 측정용 4096×3072 회색·노이즈 RGBA 파일은 imagecodecs·Pillow로 `target/eval-tmp/samples2/`에 만들어 잰 뒤 남겨 두었다(커밋 안 함, 삭제 훅 방침상 지우지 않음).

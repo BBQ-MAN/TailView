@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 /// 코어가 읽는 이미지 확장자(소문자). 폴더 스캔·압축 목록·파일 선택창 필터·이름 바꾸기가 모두 이 한 곳을 쓴다(M9a: TIFF·TGA·PNM
-/// 계열·QOI·ICO·Radiance HDR·OpenEXR·DDS·PCX 추가). 형식은 확장자가 아니라 내용으로 판별한다: 내용 검사는 디코드 때 한다.
-pub const IMAGE_EXTENSIONS: [&str; 20] = [
+/// 계열·QOI·ICO·Radiance HDR·OpenEXR·DDS·PCX, M9b: PSD·PSB·JPEG 2000(`jpx`는 지원 범위 밖이라 뺀다)·JPEG XL·JPEG XR 추가). 형식은 확장자가 아니라 내용으로 판별한다: 내용 검사는 디코드 때 한다.
+pub const IMAGE_EXTENSIONS: [&str; 30] = [
     "jpg", "jpeg", "png", "bmp", "webp", "gif", "tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm",
-    "pam", "qoi", "ico", "hdr", "exr", "dds", "pcx",
+    "pam", "qoi", "ico", "hdr", "exr", "dds", "pcx", "psd", "psb", "jp2", "j2k", "j2c", "jpf",
+    "jxl", "jxr", "wdp", "hdp",
 ];
 
 /// 목록 하나가 담는 항목 수의 상한(S4 순회 상한과 같다). 놓기·병합도 이를 넘지 못한다.

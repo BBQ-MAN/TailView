@@ -11,6 +11,15 @@ publish.workspace = true
 image = { workspace = true }
 image_dds = { workspace = true }
 fast_image_resize = { workspace = true }
+# M9b(D-118): JPEG 2000·JPEG XL(항상), JPEG XR(`jxr` 기능, 우리 퍼징 통과 뒤 기본: D-141).
+hayro-jpeg2000 = { workspace = true }
+jxl-oxide = { workspace = true }
+jxl-bitstream = { workspace = true }
+jxl-oxide-common = { workspace = true }
+jxl-color = { workspace = true }
+jxl-grid = { workspace = true }
+jxr = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
 unicode-normalization = { workspace = true }
 # M4a 압축 읽기(D-46). 목차만 `Read+Seek`로 읽고 항목은 메모리로 푼다(디스크에 풀지 않는다).
 zip = { workspace = true }
@@ -26,6 +35,10 @@ quick-xml = { workspace = true }
 # S3: Unix에서 `O_NONBLOCK` 상수만 쓴다(unsafe 호출 없음). 이미 전이 의존성이던 것을 직접 의존으로 올림.
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[features]
+default = ["jxr"]
+jxr = ["dep:jxr", "dep:rayon"]
 
 [lints]
 workspace = true

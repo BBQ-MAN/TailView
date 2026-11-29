@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.99"
 # 앱 코드 라이선스는 결정 대기(docs/decisions.md D-07). 정해질 때까지 배포하지 않는다.
 publish = false
 
@@ -17,6 +17,18 @@ eframe = "0.37"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "tga", "pnm", "hdr", "qoi", "ico", "exr"] }
 # M9a(D-117): DDS(BC1~7·BC6H). 인코더(`encode`=C++ intel_tex_2)는 끈다.
 image_dds = { version = "=0.7.2", default-features = false, features = ["ddsfile"] }
+# M9b(D-118·D-138~D-141): JPEG 2000, JPEG XL, JPEG XR(조건부: core 기능 `jxr`). 전부 `=` 고정. PSD·PSB는 자체 리더(zune-psd 미채택, D-138).
+# jxl-oxide는 rayon 기본 기능을 끈다(디코드는 우리 작업 스레드 안에서, D-139). rayon은 jxr 전용 2스레드 풀 때문에 직접 의존한다(이미 jxr 전이 의존).
+hayro-jpeg2000 = "=0.5.0"
+jxl-oxide = { version = "=0.12.6", default-features = false, features = ["moxcms"] }
+# 같은 저장소의 하위 크레이트 둘(이미 jxl-oxide 전이 의존, Cargo.lock 그대로): 디코더에 입력을 먹이기 전에 `ImageHeader`를 읽어 크기·ICC 상한을 검사한다.
+jxl-bitstream = "=1.1.0"
+jxl-oxide-common = "=1.0.0"
+# 같은 방식(D-145): ICC 복원 크기 선검사(`jxl-color`)·메모리 한도 오류 종류 분류(`jxl-grid`). 둘 다 jxl-oxide의 전이 의존(기능 없음, Cargo.lock 패키지 그대로).
+jxl-color = "=0.11.0"
+jxl-grid = "=0.6.2"
+jxr = "=0.5.2"
+rayon = "=1.12.0"
 fast_image_resize = "6"
 # M1b(D-32): 파일 대화상자(UI 전용), 제어 채널(`control` 기능, UI 전용).
 rfd = "0.18"

@@ -16,7 +16,7 @@ Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더�
 
 | 항목 | 요구 사항 |
 |------|-----------|
-| Rust | rustup. `rust-toolchain.toml`이 stable + rustfmt + clippy를 고정한다. 이 Mac은 Homebrew rustup(`/opt/homebrew/opt/rustup/bin`) |
+| Rust | rustup. `rust-toolchain.toml`이 stable + rustfmt + clippy를 고정한다. **최소 1.99**(워크스페이스 `rust-version`, JPEG XR 크레이트 `jxr`의 MSRV, D-116). 이 Mac은 Homebrew rustup(`/opt/homebrew/opt/rustup/bin`) |
 | macOS | Apple Silicon 또는 Intel. 추가 의존성 없음 |
 | Windows | MSVC 빌드 도구. 이 Mac에서는 `cargo check --target x86_64-pc-windows-msvc`까지만 확인 |
 
