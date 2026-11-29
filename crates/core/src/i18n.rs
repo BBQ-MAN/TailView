@@ -297,6 +297,7 @@ msg_keys! {
     MetaFile => ("파일", "File"),
     MetaFileSize => ("파일 크기", "File size"),
     MetaDimensions => ("크기", "Size"),
+    MetaFormat => ("형식", "Format"),
     MetaDate => ("촬영 일시", "Taken"),
     MetaCamera => ("카메라", "Camera"),
     MetaLens => ("렌즈", "Lens"),

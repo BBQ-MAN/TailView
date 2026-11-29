@@ -103,11 +103,13 @@ pub struct ExifInfo {
 struct Tiff<'a> {
     d: &'a [u8],
     le: bool,
+    /// `d[0]`의 파일 오프셋. 큰 TIFF에서 IFD 구역만 받았을 때 0이 아니다(TIFF 안의 오프셋은 파일 기준).
+    base: usize,
 }
 
 impl<'a> Tiff<'a> {
     fn u16(&self, o: usize) -> Option<u16> {
-        let a: [u8; 2] = self.d.get(o..o.checked_add(2)?)?.try_into().ok()?;
+        let a: [u8; 2] = self.slice(o, 2)?.try_into().ok()?;
         Some(if self.le {
             u16::from_le_bytes(a)
         } else {
@@ -115,7 +117,7 @@ impl<'a> Tiff<'a> {
         })
     }
     fn u32(&self, o: usize) -> Option<u32> {
-        let a: [u8; 4] = self.d.get(o..o.checked_add(4)?)?.try_into().ok()?;
+        let a: [u8; 4] = self.slice(o, 4)?.try_into().ok()?;
         Some(if self.le {
             u32::from_le_bytes(a)
         } else {
@@ -123,6 +125,7 @@ impl<'a> Tiff<'a> {
         })
     }
     fn slice(&self, o: usize, n: usize) -> Option<&'a [u8]> {
+        let o = o.checked_sub(self.base)?;
         self.d.get(o..o.checked_add(n)?)
     }
 }
@@ -160,13 +163,61 @@ pub fn exif_parse_with(bytes: &[u8], lim: &MetaLimits) -> Result<ExifInfo, MetaE
     if data.len() > lim.max_exif_block {
         return Err(MetaError::TooLarge);
     }
-    let le = match data.get(..4) {
-        Some(b"II*\0") => true,
-        Some(b"MM\0*") => false,
-        _ => return Err(MetaError::Corrupt),
+    let le = byte_order(data)?;
+    let t = Tiff {
+        d: data,
+        le,
+        base: 0,
     };
-    let t = Tiff { d: data, le };
     let first = t.u32(4).ok_or(MetaError::Corrupt)?;
+    Ok(walk(t, first, lim))
+}
+
+fn byte_order(data: &[u8]) -> Result<bool, MetaError> {
+    match data.get(..4) {
+        Some(b"II*\0") => Ok(true),
+        Some(b"MM\0*") => Ok(false),
+        _ => Err(MetaError::Corrupt),
+    }
+}
+
+/// TIFF 머리(`head`, 앞 8바이트 이상)의 IFD0 오프셋. TIFF가 아니면 `None`.
+pub(crate) fn tiff_ifd_offset(head: &[u8]) -> Option<u32> {
+    let le = byte_order(head).ok()?;
+    Tiff {
+        d: head,
+        le,
+        base: 0,
+    }
+    .u32(4)
+}
+
+/// 큰 TIFF: IFD가 앞 구역 밖일 때 머리 `head`와 파일 오프셋 `base`부터의 구역 `window`만으로 읽는다.
+/// 구역 밖을 가리키는 값·하위 IFD는 건너뛴 것으로 센다.
+pub(crate) fn exif_parse_window(
+    head: &[u8],
+    base: usize,
+    window: &[u8],
+    lim: &MetaLimits,
+) -> Result<ExifInfo, MetaError> {
+    if window.len() > lim.max_exif_block {
+        return Err(MetaError::TooLarge);
+    }
+    let le = byte_order(head)?;
+    let first = tiff_ifd_offset(head).ok_or(MetaError::Corrupt)?;
+    Ok(walk(
+        Tiff {
+            d: window,
+            le,
+            base,
+        },
+        first,
+        lim,
+    ))
+}
+
+fn walk(t: Tiff<'_>, first: u32, lim: &MetaLimits) -> ExifInfo {
+    let le = t.le;
     let mut w = Walk {
         t,
         lim,
@@ -182,7 +233,7 @@ pub fn exif_parse_with(bytes: &[u8], lim: &MetaLimits) -> Result<ExifInfo, MetaE
         stop: false,
     };
     w.chain(usize::try_from(first).unwrap_or(usize::MAX), 0);
-    Ok(w.finish())
+    w.finish()
 }
 
 impl Walk<'_, '_> {
@@ -218,7 +269,7 @@ impl Walk<'_, '_> {
             self.stop = true;
             return None;
         }
-        if off >= self.t.d.len() || !self.visited.insert(off) {
+        if self.t.slice(off, 1).is_none() || !self.visited.insert(off) {
             // 범위 밖이거나 이미 방문함(순환).
             self.corrupt();
             return None;
@@ -243,7 +294,7 @@ impl Walk<'_, '_> {
                 return None;
             }
             let e = off.checked_add(2)?.checked_add(i.checked_mul(12)?)?;
-            if self.t.d.get(e..e.checked_add(12)?).is_none() {
+            if self.t.slice(e, 12).is_none() {
                 self.corrupt();
                 break;
             }

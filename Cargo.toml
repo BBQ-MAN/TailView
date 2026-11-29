@@ -13,7 +13,10 @@ publish = false
 tailview-core = { path = "crates/core" }
 # 기본 기능 = wgpu 렌더러(glow 없음), accesskit, default_fonts, system_fonts.
 eframe = "0.37"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+# M9a(D-117): 포맷을 더 켠다. 버전은 `=`로 고정한다(새 전이 의존성은 tech-candidates "M9 구현 직전 판정").
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "tga", "pnm", "hdr", "qoi", "ico", "exr"] }
+# M9a(D-117): DDS(BC1~7·BC6H). 인코더(`encode`=C++ intel_tex_2)는 끈다.
+image_dds = { version = "=0.7.2", default-features = false, features = ["ddsfile"] }
 fast_image_resize = "6"
 # M1b(D-32): 파일 대화상자(UI 전용), 제어 채널(`control` 기능, UI 전용).
 rfd = "0.18"

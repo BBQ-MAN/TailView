@@ -3,7 +3,9 @@
 //! `read_meta`의 `match`에 칸을 더해 연결한다(D-77).
 
 use super::container::{Blocks, jpeg_blocks, webp_blocks};
-use super::exif::{ExifInfo, ThumbPreview, Thumbnail, exif_parse_with};
+use super::exif::{
+    ExifInfo, Ifd, ThumbPreview, Thumbnail, exif_parse_window, exif_parse_with, tiff_ifd_offset,
+};
 use super::png::{PngText, TextChunk, png_text_walk};
 use super::prompt::{AiPrompt, ai_prompt_with};
 use super::text::truncate_bytes;
@@ -26,23 +28,65 @@ pub enum MetaFormat {
     WebP,
     Gif,
     Bmp,
+    /// TIFF의 IFD는 EXIF 파서가 읽는다. IFD가 앞 구역(`max_exif_block`) 밖이면 그 구역만 받는다(M9a).
+    Tiff,
+    Tga,
+    Pnm,
+    Hdr,
+    Qoi,
+    Ico,
+    Exr,
+    Dds,
+    Pcx,
     Unknown,
 }
 
 impl MetaFormat {
+    /// 정보 창에 보일 형식 이름(고유 명칭이라 두 언어가 같다). 모르는 형식은 `None`.
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Jpeg => "JPEG",
+            Self::Png => "PNG",
+            Self::WebP => "WebP",
+            Self::Gif => "GIF",
+            Self::Bmp => "BMP",
+            Self::Tiff => "TIFF",
+            Self::Tga => "TGA",
+            Self::Pnm => "PNM",
+            Self::Hdr => "Radiance HDR",
+            Self::Qoi => "QOI",
+            Self::Ico => "ICO",
+            Self::Exr => "OpenEXR",
+            Self::Dds => "DDS",
+            Self::Pcx => "PCX",
+            Self::Unknown => return None,
+        })
+    }
+
+    /// 디코더와 같은 판별(내용)을 쓴다. 한 곳에서 판별하므로 형식이 늘면 `From<Format>`이 컴파일 오류로 알려 준다.
     fn sniff(head: &[u8]) -> Self {
-        if head.starts_with(&[0xFF, 0xD8]) {
-            Self::Jpeg
-        } else if head.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Self::Png
-        } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
-            Self::WebP
-        } else if head.starts_with(b"GIF8") {
-            Self::Gif
-        } else if head.starts_with(b"BM") {
-            Self::Bmp
-        } else {
-            Self::Unknown
+        crate::decode::guess_format(head).map_or(Self::Unknown, Self::from)
+    }
+}
+
+impl From<crate::decode::Format> for MetaFormat {
+    fn from(f: crate::decode::Format) -> Self {
+        use crate::decode::Format as F;
+        match f {
+            F::Jpeg => Self::Jpeg,
+            F::Png => Self::Png,
+            F::WebP => Self::WebP,
+            F::Gif => Self::Gif,
+            F::Bmp => Self::Bmp,
+            F::Tiff => Self::Tiff,
+            F::Tga => Self::Tga,
+            F::Pnm => Self::Pnm,
+            F::Hdr => Self::Hdr,
+            F::Qoi => Self::Qoi,
+            F::Ico => Self::Ico,
+            F::Exr => Self::Exr,
+            F::Dds => Self::Dds,
+            F::Pcx => Self::Pcx,
         }
     }
 }
@@ -121,7 +165,8 @@ pub fn read_meta_with(
     lim: &MetaLimits,
     stop: &dyn Fn() -> bool,
 ) -> MetaReport {
-    let head = src.read_at(0, 16).unwrap_or_default();
+    // PCX 머리가 128바이트라 그만큼 읽어 판별한다.
+    let head = src.read_at(0, 128).unwrap_or_default();
     let format = MetaFormat::sniff(&head);
     let mut report = MetaReport {
         format,
@@ -134,6 +179,7 @@ pub fn read_meta_with(
         notes: Vec::new(),
     };
     let mut cut = stop(); // 중단 조건이 참이 되면 이후 단계를 건너뛴다
+    let mut tiff_window: Option<(usize, Vec<u8>)> = None; // IFD가 파일 끝에 있는 큰 TIFF의 IFD 구역
     let (blocks, png) = match format {
         _ if cut => (Blocks::default(), PngText::default()),
         MetaFormat::Jpeg => (jpeg_blocks(src, lim), PngText::default()),
@@ -149,10 +195,39 @@ pub fn read_meta_with(
                 p,
             )
         }
-        // GIF·BMP는 EXIF·XMP를 싣지 않는 것이 보통이다(M7은 기본 정보만).
-        MetaFormat::Gif | MetaFormat::Bmp | MetaFormat::Unknown => {
-            (Blocks::default(), PngText::default())
+        // TIFF 파일은 그 자체가 TIFF 구조라 앞부분(EXIF 상한까지)을 EXIF 파서에 그대로 준다.
+        // IFD0가 그 밖(그림 데이터 뒤, 흔한 배치)이면 IFD0부터의 구역을 따로 받는다.
+        MetaFormat::Tiff => {
+            let off = tiff_ifd_offset(&head)
+                .filter(|&o| usize::try_from(o).is_ok_and(|o| o >= lim.max_exif_block));
+            let exif = match off.and_then(|o| Some((o, usize::try_from(o).ok()?))) {
+                Some((o, base)) => {
+                    let w = src.read_at(u64::from(o), lim.max_exif_block);
+                    tiff_window = Some((base, w.unwrap_or_default()));
+                    None
+                }
+                None => src.read_at(0, lim.max_exif_block),
+            };
+            (
+                Blocks {
+                    exif,
+                    ..Blocks::default()
+                },
+                PngText::default(),
+            )
         }
+        // 그 밖의 형식은 EXIF·XMP를 읽지 않는다(크기·파일 크기만).
+        MetaFormat::Gif
+        | MetaFormat::Bmp
+        | MetaFormat::Tga
+        | MetaFormat::Pnm
+        | MetaFormat::Hdr
+        | MetaFormat::Qoi
+        | MetaFormat::Ico
+        | MetaFormat::Exr
+        | MetaFormat::Dds
+        | MetaFormat::Pcx
+        | MetaFormat::Unknown => (Blocks::default(), PngText::default()),
     };
     if blocks.truncated {
         report.notes.push(MetaNote::Truncated);
@@ -161,8 +236,14 @@ pub fn read_meta_with(
         report.notes.push(MetaNote::BadChecksum);
     }
     cut = cut || stop();
-    if !cut && let Some(raw) = &blocks.exif {
-        match exif_parse_with(raw, lim) {
+    let exif_result = match (&tiff_window, &blocks.exif) {
+        _ if cut => None,
+        (Some((base, w)), _) => Some(exif_parse_window(&head, *base, w, lim)),
+        (None, Some(raw)) => Some(exif_parse_with(raw, lim)),
+        (None, None) => None,
+    };
+    if let Some(parsed) = exif_result {
+        match parsed {
             // 머리는 맞지만 읽을 수 있는 IFD가 하나도 없다(오프셋이 모두 범위 밖): 읽을 수 없는 EXIF로 본다.
             Ok(info) if info.tags.is_empty() && info.skipped > 0 && !info.limits_hit => {
                 report.notes.push(MetaNote::ExifUnreadable);
@@ -174,6 +255,10 @@ pub fn read_meta_with(
                 }
                 if info.limits_hit {
                     report.notes.push(MetaNote::ExifLimits);
+                }
+                // IFD가 DIM_PEEK 밖인 큰 TIFF는 머리만으로 크기를 못 알아내므로 IFD의 폭·높이 태그로 채운다.
+                if report.dimensions.is_none() && format == MetaFormat::Tiff {
+                    report.dimensions = tiff_dimensions(&info);
                 }
                 report.exif = Some(info);
             }
@@ -213,6 +298,16 @@ pub fn read_meta_with(
     }
     report.notes.dedup();
     report
+}
+
+fn tiff_dimensions(info: &ExifInfo) -> Option<(u32, u32)> {
+    let side = |tag| {
+        info.get(Ifd::Primary, tag)?
+            .parse::<u32>()
+            .ok()
+            .filter(|&v| v > 0)
+    };
+    Some((side(0x0100)?, side(0x0101)?))
 }
 
 /// 선언 크기를 믿지 않고(불명이거나 2048 초과면 풀지 않는다) 화면 수준으로 줄여 푼다. 실패는 `None`.

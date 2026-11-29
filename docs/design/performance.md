@@ -107,6 +107,7 @@
 | 2026-11-18 | Apple M4, 16 GB | release(코어 example `bench_list`, M3 2차) | P5 상한 규모: 20만 개 파일(이미지 18만) 순회 + 이름 정렬 | 441.6 ms | 780.2 ms | n=5(첫 1회 버림). 순회 349.6 ms(p95 689 ms: 5회 중 1회 느림) + 정렬 91.2 ms. 목표 대상 아님(M2 기록 540 ms) |
 | 2026-11-18 | Apple M4, 16 GB | release+control(M3 2차) | 애니메이션 재생 중 프레임 전환 간격 (800×600 GIF 60프레임, 선언 40 ms, 12 s 재생) | 간격 중앙값 40.1 ms | 선언과의 오차 p95 13.5 ms | `scripts/bench-anim.sh 12`: 제어 채널 `state`를 2 ms마다 읽어 프레임 번호가 바뀐 시각의 간격. 표본 300, 간격 최소 22.9·최대 57.4 ms, 오차 중앙값 6.0 ms, **60 ms(1.5배) 넘게 늦은 프레임 0**, 앱 CPU 33%(수명 평균), 끝 RSS 652 MiB. 오차에는 폴링 간격(2 ms)과 `state` 왕복이 들어 있어 화면 제시 시각이 아니다. 부하 6.06 4.00 3.23 → 4.93 3.85 3.19 |
 | 2026-11-18 | Apple M4, 16 GB | release(`control` 없음, `scripts/package-macos.sh`) | 바이너리 크기 `tailview` | 19,061,280 B (18.2 MiB) | - | `target/release/tailview` `ls -l`. 번들 안(ad-hoc 서명 후) 18,950,592 B, `tailview.app` 전체 20 MB. `file`: Mach-O 64-bit executable arm64(Apple Silicon 네이티브) |
+| 2026-11-29 | Apple M4, 16 GB | release(`control` 없음, `cargo build --release -p tailview-ui`, 스트립만 기본) | 바이너리 크기 `tailview` (M9a 포맷 10종 추가 전후) | 21,663,056 B → 22,910,240 B (+1,247,184 B, +5.8%, 약 +1.2 MiB) | - | 기준은 M9a 직전 HEAD(별도 작업 트리), 둘 다 같은 명령. 늘어난 것: image의 tiff·exr·qoi·ico·tga·pnm·hdr 기능, `image_dds`·`bcdec_rs`·`ddsfile`, 자체 PCX·CgBI·톤 매핑. 1회 측정 |
 
 ### M1b 측정 해석 (2026-11-18, `scripts/bench-open.sh 10`, 첫 1회 버림, n=10)
 

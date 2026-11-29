@@ -436,6 +436,8 @@ fn plan_computes_levels_and_reservations_with_checked_math() {
         rgba8: false,
         heavy: false,
         animated: false,
+        float: false,
+        scratch_bytes: 0,
     };
     // 100 MP: Full은 400 MB. 한 장 상한(256 MiB)과 별개인 Full 상한(512 MiB, 앱은 캐시의 3/4)이면 그대로 열고,
     // 8비트 RGB라 제자리로 늘려 진행 중 예약이 결과 크기(400 MB)뿐이다(원본 300 MB를 따로 두지 않는다).
@@ -686,6 +688,8 @@ fn heavy_formats_reserve_a_quarter_more_for_internal_buffers() {
         rgba8: false,
         heavy: false,
         animated: false,
+        float: false,
+        scratch_bytes: 0,
     };
     let light = plan(&info, &opts()).unwrap().transient_bytes;
     let heavy = plan(
@@ -865,6 +869,8 @@ fn an_animated_plan_reserves_the_decoder_canvases_on_top_of_the_source_bytes() {
         rgba8: true,
         heavy: false,
         animated: true,
+        float: false,
+        scratch_bytes: 0,
     };
     let still = ImageInfo {
         animated: false,

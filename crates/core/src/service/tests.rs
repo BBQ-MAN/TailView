@@ -55,6 +55,8 @@ impl Decoder for FnDecoder {
             rgba8: true,
             heavy: false,
             animated: false,
+            float: false,
+            scratch_bytes: 0,
         })
     }
     fn decode(&self, bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
@@ -942,5 +944,102 @@ fn an_archive_entry_that_cannot_be_opened_ends_as_an_error_not_a_hang() {
     assert_eq!(
         got[0].result.as_ref().unwrap_err().kind,
         ErrorKind::EncryptedArchive
+    );
+}
+
+#[test]
+fn m9a_formats_decode_through_the_service_and_a_tiff_with_its_ifd_past_the_header_peek_opens() {
+    use crate::decode::testgen::*;
+    use crate::testutil::{encode, gradient};
+    use image::{DynamicImage, ImageFormat};
+    let budget = MemoryBudget::new(64 * 1024 * 1024, 64 * 1024 * 1024);
+    let r = rig_with(cfg(2), Arc::new(crate::decode::ImageDecoder), budget);
+    // image 인코더의 TIFF는 그림 데이터 뒤에 IFD를 둔다: 300x300 RGB는 머리 64 KiB 안에 IFD가 없다.
+    let big_tiff = encode(
+        &DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(gradient(300, 300, 255)).to_rgb8()),
+        ImageFormat::Tiff,
+    );
+    assert!(big_tiff.len() > HEADER_PEEK);
+    let exr = encode(
+        &DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(16, 8, image::Rgb([1.0; 3]))),
+        ImageFormat::OpenExr,
+    );
+    let hdr = encode(
+        &DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(16, 8, image::Rgb([1.0; 3]))),
+        ImageFormat::Hdr,
+    );
+    let mut tga = tga_header(2, 3, 2, 24, 0x20);
+    tga.extend_from_slice(&[9; 18]);
+    tga.extend_from_slice(TGA_FOOTER);
+    let mut dds = dds_header(&DdsHdr {
+        w: 8,
+        h: 8,
+        fourcc: Some(b"DXT1"),
+        ..DdsHdr::default()
+    });
+    dds.extend(std::iter::repeat_n(bc1_solid(0xF800), 4).flatten());
+    let pcx = pcx_bytes(&PcxSpec {
+        w: 4,
+        h: 2,
+        bpp: 8,
+        planes: 3,
+        bytes_per_line: 4,
+        version: 5,
+        header_palette: [0; 48],
+        data: pcx_rle(&[7; 24]),
+        palette256: None,
+    });
+    let files: Vec<(&str, Vec<u8>, (u32, u32))> = vec![
+        ("a.tif", big_tiff, (300, 300)),
+        ("b.exr", exr, (16, 8)),
+        ("c.hdr", hdr, (16, 8)),
+        ("d.tga", tga, (3, 2)),
+        ("e.dds", dds, (8, 8)),
+        ("f.pcx", pcx, (4, 2)),
+        (
+            "g.qoi",
+            encode(
+                &DynamicImage::ImageRgba8(gradient(5, 4, 255)),
+                ImageFormat::Qoi,
+            ),
+            (5, 4),
+        ),
+        (
+            "h.ico",
+            encode(
+                &DynamicImage::ImageRgba8(gradient(32, 32, 255)),
+                ImageFormat::Ico,
+            ),
+            (32, 32),
+        ),
+        ("i.png", cgbi_png(2, 2, 6, &[[1, 2, 3, 255]; 4]), (2, 2)),
+    ];
+    let dir = crate::testutil::TempDir::new();
+    let ids: Vec<SourceId> = files
+        .iter()
+        .map(|(n, b, _)| SourceId::File {
+            path: dir.write(n, b),
+        })
+        .collect();
+    let items: Vec<(&SourceId, Priority)> = ids.iter().map(|i| (i, Priority::Visible)).collect();
+    r.demand(&items);
+    let out = r.collect(files.len(), 20);
+    assert_eq!(out.len(), files.len());
+    for o in &out {
+        let name = name_of(o);
+        let (_, _, want) = files.iter().find(|(n, _, _)| *n == name).unwrap();
+        let img = o.result.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((img.width, img.height), *want, "{name}");
+        if name.ends_with(".exr") || name.ends_with(".hdr") {
+            // 장면값 1.0이 어두운 얼룩이나 탄 흰색이 아니라 밝은 회백색으로 나온다.
+            let p = img.still().and_then(|p| p.rgba8_at(3, 3)).unwrap();
+            assert!((235..=250).contains(&p[0]), "{name}: {p:?}");
+            // 썸네일도 같은 8비트 결과에서 만들어진다.
+            assert!(crate::thumb::make_thumb(img, 8).is_ok(), "{name}");
+        }
+    }
+    assert!(
+        wait_until(2, || r.budget.used(Kind::Inflight) == 0),
+        "디코드가 끝나면 진행 중 예약이 0"
     );
 }

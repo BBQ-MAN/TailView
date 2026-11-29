@@ -147,4 +147,6 @@ mod tests_fix2;
 #[cfg(test)]
 mod tests_hostile;
 #[cfg(test)]
+mod tests_m9;
+#[cfg(test)]
 mod tests_service;

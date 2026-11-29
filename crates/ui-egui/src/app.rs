@@ -31,14 +31,12 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tailview_core::{
-    ArchiveCollection, CancelToken, ClipKind, Command, DecodeService, Demand, ErrorKind, Keymap,
-    Lang, MemoryBudget, MetaService, MsgKey, NameEncoding, Notice, ServiceConfig, Settings,
-    SizeProbe, SourceId, Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image,
-    is_image_path, is_rejected_path, text, tr,
+    ArchiveCollection, CancelToken, ClipKind, Command, DecodeService, Demand, ErrorKind,
+    IMAGE_EXTENSIONS, Keymap, Lang, MemoryBudget, MetaService, MsgKey, NameEncoding, Notice,
+    ServiceConfig, Settings, SizeProbe, SourceId, Trasher, Viewer, ViewerError, Waker,
+    archive_hint, find_first_image, is_image_path, is_rejected_path, text, tr,
 };
 
-/// 대화상자가 보여 줄 확장자(코어 디코더가 읽는 형식).
-const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp", "gif"];
 /// 대화상자가 보여 줄 압축 확장자(M4: 열면 안의 첫 이미지가 뜬다). `gz`·`xz`는 `.tar.gz`·`.tar.xz`용.
 const ARCHIVE_EXTENSIONS: &[&str] = &[
     "zip", "cbz", "7z", "cb7", "tar", "tgz", "txz", "tzst", "zst", "gz", "xz",
@@ -708,7 +706,7 @@ impl ViewerApp {
 
     fn pick_file(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .add_filter(text(self.lang, MsgKey::FilterImages), IMAGE_EXTENSIONS)
+            .add_filter(text(self.lang, MsgKey::FilterImages), &IMAGE_EXTENSIONS)
             .add_filter(text(self.lang, MsgKey::FilterArchives), ARCHIVE_EXTENSIONS)
             .pick_file()
     }

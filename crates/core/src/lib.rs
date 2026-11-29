@@ -30,6 +30,7 @@ pub mod service;
 pub mod settings;
 pub mod source;
 pub mod thumb;
+pub mod tonemap;
 pub mod view;
 pub mod watch;
 

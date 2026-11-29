@@ -442,3 +442,34 @@ fn a_start_tab_request_selects_that_tab_in_a_bounded_number_of_steps() {
     assert_eq!(h.app.viewer().meta_tab(), tailview_core::MetaTab::Prompt);
     assert!(h.app.meta.pending_tab.is_none());
 }
+
+#[test]
+fn the_info_window_names_the_format_of_a_tiff_and_a_png() {
+    let dir = Dir::new("meta-format");
+    // image 인코더로 만든 TIFF(IFD가 그림 뒤에 있다)를 연다: "형식: TIFF"가 크기 줄과 함께 보인다.
+    let tiff = {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            40,
+            30,
+            image::Rgb([9, 9, 9]),
+        ));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Tiff).unwrap();
+        out.into_inner()
+    };
+    let mut h = open(&dir, "a.tif", &tiff);
+    h.frame_events(tap(egui::Key::X, SHIFT));
+    until_text(&mut h, "정보 창", "형식: TIFF");
+    assert!(h.has_text("크기: 40×30"), "{:?}", h.texts);
+    let dir = Dir::new("meta-format-png");
+    let mut h = open(&dir, "b.png", &ai_png());
+    h.frame_events(tap(egui::Key::X, SHIFT));
+    until_text(&mut h, "정보 창", "형식: PNG");
+}
+
+#[test]
+fn the_open_dialog_filter_lists_every_core_extension() {
+    // 대화상자 필터는 코어의 확장자 목록을 그대로 쓴다(한 곳에서만 정의).
+    assert!(tailview_core::IMAGE_EXTENSIONS.contains(&"tif"));
+    assert!(tailview_core::IMAGE_EXTENSIONS.contains(&"exr"));
+}

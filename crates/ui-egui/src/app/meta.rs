@@ -349,6 +349,9 @@ impl ViewerApp {
             text(lang, MsgKey::MetaFileSize),
             dialog::format_size(r.file_len)
         ));
+        if let Some(name) = r.format.name() {
+            ui.label(format!("{}: {name}", text(lang, MsgKey::MetaFormat)));
+        }
         if let Some((w, h)) = r.dimensions {
             ui.label(format!("{}: {w}×{h}", text(lang, MsgKey::MetaDimensions)));
         }

@@ -7,8 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# 허용 목록: spec M1 의존성. jpeg·png·gif·webp·bmp만(기본 기능은 인코더 등을 끌어옴).
+# 허용 목록: 새 의존성은 tech-candidates.md 판정이 있어야 한다. image 기능 목록은 루트 Cargo.toml(D-117·M9a)에서 고른다(기본 기능은 인코더 등을 끌어옴).
 image = { workspace = true }
+image_dds = { workspace = true }
 fast_image_resize = { workspace = true }
 unicode-normalization = { workspace = true }
 # M4a 압축 읽기(D-46). 목차만 `Read+Seek`로 읽고 항목은 메모리로 푼다(디스크에 풀지 않는다).

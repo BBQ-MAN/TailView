@@ -38,6 +38,8 @@ impl Decoder for Fake {
             rgba8: true,
             heavy: false,
             animated: false,
+            float: false,
+            scratch_bytes: 0,
         })
     }
     fn decode(&self, bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {

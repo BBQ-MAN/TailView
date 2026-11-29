@@ -1,4 +1,5 @@
-//! 디코더. 입력은 경로가 아니라 `&[u8]`과 상한(`Limits`)이다. JPG·PNG·BMP·WebP·GIF 첫 프레임.
+//! 디코더. 입력은 경로가 아니라 `&[u8]`과 상한(`Limits`)이다. JPG·PNG·BMP·WebP·GIF 첫 프레임, M9a에서 TIFF(첫 쪽)·TGA·PNM·
+//! QOI·ICO·Radiance HDR·OpenEXR·DDS·PCX·애플 CgBI PNG. HDR 소스(HDR·EXR·BC6H·부동소수점 TIFF)는 `tonemap`으로 SDR이 된다.
 //! 흐름: 머리만 읽어 `probe` → `plan`(상한·예약량 계산) → 원본 버퍼 디코드 → (축소) → RGBA8.
 
 use crate::animation::{DECODER_CANVASES, decode_animated, may_animate, scan};
@@ -7,6 +8,7 @@ use crate::error::{ErrorKind, ViewerError};
 use crate::limits::Limits;
 use crate::orientation::Orientation;
 use crate::pixels::{ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat, Transfer};
+use crate::tonemap;
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use guard::{Spliced, iccp_skip_range, is_progressive_jpeg};
@@ -16,7 +18,21 @@ use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+/// 자체 디코더(`ImageDecoder` 구현)의 `read_image_boxed`: 값 하나로 `read_image`를 부른다.
+macro_rules! boxed_read_image {
+    () => {
+        fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> image::ImageResult<()> {
+            (*self).read_image(buf)
+        }
+    };
+}
+
+mod cgbi;
+mod dds;
 pub(crate) mod guard;
+mod pcx;
+mod precheck;
+mod sniff;
 
 /// 지원하는 파일 형식(내용으로 판별, 확장자는 보지 않는다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,17 +42,38 @@ pub enum Format {
     Bmp,
     WebP,
     Gif,
+    /// 첫 쪽만(D-125).
+    Tiff,
+    Tga,
+    Pnm,
+    /// Radiance HDR.
+    Hdr,
+    Qoi,
+    Ico,
+    /// OpenEXR(첫 부분·첫 RGB(A) 레이어).
+    Exr,
+    Dds,
+    Pcx,
 }
 
 impl Format {
-    fn to_image(self) -> image::ImageFormat {
-        match self {
+    /// `image` 크레이트가 푸는 형식이면 그 이름. 자체 디코더(DDS·PCX)는 `None`.
+    fn to_image(self) -> Option<image::ImageFormat> {
+        Some(match self {
             Self::Jpeg => image::ImageFormat::Jpeg,
             Self::Png => image::ImageFormat::Png,
             Self::Bmp => image::ImageFormat::Bmp,
             Self::WebP => image::ImageFormat::WebP,
             Self::Gif => image::ImageFormat::Gif,
-        }
+            Self::Tiff => image::ImageFormat::Tiff,
+            Self::Tga => image::ImageFormat::Tga,
+            Self::Pnm => image::ImageFormat::Pnm,
+            Self::Hdr => image::ImageFormat::Hdr,
+            Self::Qoi => image::ImageFormat::Qoi,
+            Self::Ico => image::ImageFormat::Ico,
+            Self::Exr => image::ImageFormat::OpenExr,
+            Self::Dds | Self::Pcx => return None,
+        })
     }
 }
 
@@ -56,6 +93,10 @@ pub struct ImageInfo {
     pub heavy: bool,
     /// 애니메이션일 수 있는가(GIF는 늘, PNG·WebP는 머리의 표지). 예약에 캔버스 몇 장을 더 잡는다.
     pub animated: bool,
+    /// 원본 샘플이 f32인가(HDR·EXR·BC6H). 톤 매핑한 8비트 중간 버퍼(원본 크기 × 4 B)가 원본 버퍼와 겹쳐 있다(D-128).
+    pub float: bool,
+    /// 디코더가 내부에 따로 잡는 임시 버퍼(원본 버퍼 밖): EXR의 f32 사본, TIFF 전체 읽기 버퍼, DDS 표면 사본. 예약에 더한다.
+    pub scratch_bytes: u64,
 }
 
 /// 디코드 옵션.
@@ -164,11 +205,17 @@ pub fn plan(info: &ImageInfo, opts: &DecodeOptions) -> Result<Plan, ViewerError>
             .checked_add(info.native_bytes / 2)
             .ok_or_else(oom)?;
     }
-    if rgb_in_place(info, (ow, oh)) {
+    if info.float {
+        // f32 원본에서 톤 매핑한 8비트 버퍼는 줄이기 전이라 원본 크기다(줄인 결과는 그 뒤에 따로).
+        transient = transient.checked_add(full).ok_or_else(oom)?;
+    } else if rgb_in_place(info, (ow, oh)) {
         // 큰 8비트 RGB를 줄이지 않고 열면 RGBA 버퍼 안에서 제자리로 늘린다: 원본과 결과가 따로 있지 않다.
         transient = transient.max(retained);
     } else if (ow, oh) != (w, h) || !info.rgba8 {
         transient = transient.checked_add(retained).ok_or_else(oom)?;
+    }
+    if info.scratch_bytes > 0 {
+        transient = transient.checked_add(info.scratch_bytes).ok_or_else(oom)?;
     }
     if info.animated {
         // 스트리밍 디코더의 합성 캔버스·직전 캔버스·돌려주는 프레임(애니메이션이 아니면 쓰이지 않는 여유).
@@ -230,18 +277,39 @@ pub(crate) fn map_image_err(e: ImageError) -> ViewerError {
     }
 }
 
+/// 머리(앞부분)만으로 형식을 알아낸다(메타 보고용). 푸터가 필요한 TGA는 머리 값이 엄격히 유효할 때만 잡힌다.
+pub(crate) fn guess_format(bytes: &[u8]) -> Option<Format> {
+    guess(bytes).ok()
+}
+
 fn guess(bytes: &[u8]) -> Result<Format, ViewerError> {
-    match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Jpeg) => Ok(Format::Jpeg),
-        Ok(image::ImageFormat::Png) => Ok(Format::Png),
-        Ok(image::ImageFormat::Bmp) => Ok(Format::Bmp),
-        Ok(image::ImageFormat::WebP) => Ok(Format::WebP),
-        Ok(image::ImageFormat::Gif) => Ok(Format::Gif),
-        _ => Err(err(
-            ErrorKind::UnsupportedFormat,
-            "unknown or unsupported signature",
-        )),
-    }
+    use image::ImageFormat as I;
+    let magic = match image::guess_format(bytes) {
+        Ok(I::Jpeg) => Some(Format::Jpeg),
+        Ok(I::Png) => Some(Format::Png),
+        Ok(I::Bmp) => Some(Format::Bmp),
+        Ok(I::WebP) => Some(Format::WebP),
+        Ok(I::Gif) => Some(Format::Gif),
+        Ok(I::Tiff) => Some(Format::Tiff),
+        Ok(I::Ico) => Some(Format::Ico),
+        Ok(I::Hdr) => Some(Format::Hdr),
+        Ok(I::OpenExr) => Some(Format::Exr),
+        Ok(I::Qoi) => Some(Format::Qoi),
+        Ok(I::Dds) => Some(Format::Dds),
+        // `image`는 "P1"로 시작하기만 해도 PNM이라 한다: 뒤에 공백이 있어야 받는다.
+        Ok(I::Pnm) if sniff::is_pnm(bytes) => Some(Format::Pnm),
+        _ => None,
+    };
+    // 표지가 약한 형식은 마지막에, 엄격한 검사를 통과할 때만(D-124).
+    magic
+        .or_else(|| sniff::is_pcx(bytes).then_some(Format::Pcx))
+        .or_else(|| sniff::is_tga(bytes).then_some(Format::Tga))
+        .ok_or_else(|| {
+            err(
+                ErrorKind::UnsupportedFormat,
+                "unknown or unsupported signature",
+            )
+        })
 }
 
 /// 디코더에 줄 입력. PNG iCCP 폭탄은 청크째 건너뛴 것처럼 읽힌다(ICC 무시, sRGB).
@@ -258,19 +326,143 @@ pub(crate) fn decoder_input<'a>(
     Ok(Spliced::new(bytes, skip))
 }
 
+/// ICO 디렉터리 항목 수 상한(규격 한도는 65,535지만 실제 아이콘은 수십 장 이하다).
+const ICO_MAX_ENTRIES: u16 = 256;
+
+/// ICO 검사: 항목 수 상한, 그리고 항목 안의 PNG에도 iCCP 폭탄 방어를 건다(`image`의 ICO 디코더는 항목 PNG를 자체
+/// 디코더로 열어 `decoder_input`을 거치지 않는다, D-133). 폭탄이면 건너뛰지 않고 거부한다(건너뛰면 항목 오프셋을 고쳐야 한다).
+fn check_ico(bytes: &[u8], limits: &Limits) -> Result<(), ViewerError> {
+    let Some(n) = sniff::ico_entry_count(bytes) else {
+        return Ok(());
+    };
+    if n > ICO_MAX_ENTRIES {
+        return Err(err(ErrorKind::Corrupt, "too many ICO entries"));
+    }
+    let mut seen: Vec<(usize, Option<usize>)> = Vec::new(); // 같은 (오프셋, 길이)는 한 번만 본다
+    for i in 0..usize::from(n) {
+        let entry = i
+            .checked_mul(16)
+            .and_then(|o| o.checked_add(6))
+            .and_then(|o| bytes.get(o..o.checked_add(16)?));
+        let field = |at: usize| {
+            let v = entry?.get(at..at.checked_add(4)?)?;
+            usize::try_from(u32::from_le_bytes(v.try_into().ok()?)).ok()
+        };
+        // 항목이 파일 밖이거나 잘렸으면 디코더가 알아서 실패한다. 길이는 파일 끝까지로 줄여 본다.
+        let (off, len) = (field(12), field(8));
+        if seen.contains(&(off.unwrap_or(usize::MAX), len)) {
+            continue;
+        }
+        seen.push((off.unwrap_or(usize::MAX), len));
+        let Some(data) = off.and_then(|off| bytes.get(off..)) else {
+            continue;
+        };
+        let data = len.and_then(|len| data.get(..len)).unwrap_or(data);
+        match iccp_skip_range(data, limits) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Err(err(ErrorKind::Corrupt, "ICO: oversized iCCP")),
+            Err(e) => return Err(err(e.kind, format!("ICO: {}", e.detail))),
+        }
+    }
+    Ok(())
+}
+
+/// `whole`이면 `bytes`가 파일 전체다(디코드): 자체 디코더는 선언 크기에 비해 입력이 모자라면 버퍼를 잡기 전에 거부한다.
+/// 머리만 읽은 `probe`는 `false`.
 fn open<'a>(
     bytes: &'a [u8],
     format: Format,
     limits: &Limits,
-) -> Result<impl image::ImageDecoder + 'a, ViewerError> {
-    let mut reader =
-        ImageReader::with_format(decoder_input(bytes, format, limits)?, format.to_image());
+    whole: bool,
+) -> Result<Box<dyn image::ImageDecoder + 'a>, ViewerError> {
+    match format {
+        Format::Dds => return Ok(Box::new(dds::DdsDecoder::new(bytes, whole)?)),
+        Format::Pcx => return Ok(Box::new(pcx::PcxDecoder::new(bytes, whole)?)),
+        Format::Png if cgbi::is_cgbi(bytes) => {
+            return Ok(Box::new(cgbi::CgbiDecoder::new(bytes, whole)?));
+        }
+        Format::Ico => check_ico(bytes, limits)?,
+        // 외부 크레이트가 머리를 읽기 전에 머리 상한을 건다(D-133).
+        Format::Hdr => precheck::hdr_header_ok(bytes)?,
+        Format::Exr => precheck::exr_headers_ok(bytes, limits.max_side())?,
+        _ => {}
+    }
+    if whole && !precheck::data_len_ok(format, bytes) {
+        return Err(err(
+            ErrorKind::Corrupt,
+            "data shorter than the declared size",
+        ));
+    }
+    let Some(image_format) = format.to_image() else {
+        return Err(err(ErrorKind::Internal, "no decoder for format"));
+    };
+    let il = image_limits(limits);
+    if format == Format::Tiff {
+        // image 0.25.10의 TIFF 디코더는 `set_limits` 뒤에는 ICC 태그를 읽지 못한다: 먼저 읽어 두고 한도를 건다.
+        let mut d = image::codecs::tiff::TiffDecoder::new(decoder_input(bytes, format, limits)?)
+            .map_err(map_image_err)?;
+        let icc = d.icc_profile().ok().flatten();
+        d.set_limits(il).map_err(map_image_err)?;
+        return Ok(Box::new(Prefetched {
+            inner: Box::new(d),
+            icc,
+        }));
+    }
+    let mut reader = ImageReader::with_format(decoder_input(bytes, format, limits)?, image_format);
+    reader.limits(il);
+    let dec = reader.into_decoder().map_err(map_image_err)?;
+    Ok(Box::new(dec))
+}
+
+/// `image::Limits`: 가로·세로 상한은 모든 형식에 걸리지만 `max_alloc`은 TIFF에서만 효과가 있다(image 0.25.10에서 `set_limits`가
+/// 읽는 곳이 TIFF뿐). 나머지 형식의 할당 상한은 전적으로 `plan`(머리의 선언 크기)과 `open`의 머리·길이 검사에 기댄다.
+fn image_limits(limits: &Limits) -> image::Limits {
     let mut il = image::Limits::default();
     il.max_image_width = Some(limits.max_side());
     il.max_image_height = Some(limits.max_side());
     il.max_alloc = Some(limits.max_inflight_bytes());
-    reader.limits(il);
-    reader.into_decoder().map_err(map_image_err)
+    il
+}
+
+/// 미리 읽어 둔 ICC를 돌려주는 디코더 껍데기.
+struct Prefetched<'a> {
+    inner: Box<dyn image::ImageDecoder + 'a>,
+    icc: Option<Vec<u8>>,
+}
+
+impl image::ImageDecoder for Prefetched<'_> {
+    fn dimensions(&self) -> (u32, u32) {
+        self.inner.dimensions()
+    }
+    fn color_type(&self) -> ColorType {
+        self.inner.color_type()
+    }
+    fn original_color_type(&self) -> image::ExtendedColorType {
+        self.inner.original_color_type()
+    }
+    fn icc_profile(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+        Ok(self.icc.take())
+    }
+    fn orientation(&mut self) -> image::ImageResult<image::metadata::Orientation> {
+        self.inner.orientation()
+    }
+    fn read_image(self, buf: &mut [u8]) -> image::ImageResult<()> {
+        self.inner.read_image(buf)
+    }
+    boxed_read_image!();
+}
+
+/// 자체 디코더의 손상 오류(`map_image_err`가 `Corrupt`로 옮긴다). `format`은 오류 문구에 나오는 형식 이름.
+fn decode_err(format: &'static str, why: &str) -> ImageError {
+    ImageError::Decoding(image::error::DecodingError::new(
+        image::error::ImageFormatHint::Name(format.into()),
+        why.to_owned(),
+    ))
+}
+
+/// 길이를 `u64`로(`usize`가 더 넓은 플랫폼이 없어 실패하지 않지만 `as`를 쓰지 않는다).
+fn len64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 fn is_wide(ct: ColorType) -> bool {
@@ -280,22 +472,58 @@ fn is_wide(ct: ColorType) -> bool {
     )
 }
 
-fn info_of(format: Format, d: &impl image::ImageDecoder, bytes: &[u8]) -> ImageInfo {
+fn is_float(ct: ColorType) -> bool {
+    matches!(ct, ColorType::Rgb32F | ColorType::Rgba32F)
+}
+
+fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]) -> ImageInfo {
     let (width, height) = d.dimensions();
     let ct = d.color_type();
+    let native = d.total_bytes();
     ImageInfo {
         format,
         width,
         height,
-        native_bytes: d.total_bytes(),
+        native_bytes: native,
         wide: is_wide(ct),
         rgba8: ct == ColorType::Rgba8,
         heavy: match format {
             Format::Jpeg => is_progressive_jpeg(bytes),
             Format::WebP => true,
-            _ => false,
+            Format::Png
+            | Format::Bmp
+            | Format::Gif
+            | Format::Tiff
+            | Format::Tga
+            | Format::Pnm
+            | Format::Hdr
+            | Format::Qoi
+            | Format::Ico
+            | Format::Exr
+            | Format::Dds
+            | Format::Pcx => false,
         },
         animated: may_animate(bytes),
+        float: is_float(ct),
+        scratch_bytes: match format {
+            // EXR 디코더는 f32 사본을 따로 만든 뒤 우리 버퍼로 복사한다.
+            Format::Exr => native,
+            // TIFF는 전체를 자기 버퍼(CMYK는 4채널)에 읽은 뒤 복사한다.
+            Format::Tiff => native.saturating_add(native / 3),
+            // image_dds는 표면을 디코드 벡터와 합친 벡터로 두 번 들고 있다.
+            Format::Dds => native.saturating_mul(2),
+            Format::Jpeg
+            | Format::Png
+            | Format::Bmp
+            | Format::WebP
+            | Format::Gif
+            | Format::Tga
+            | Format::Pnm
+            | Format::Hdr
+            | Format::Qoi
+            | Format::Ico
+            | Format::Pcx => 0,
+        },
     }
 }
 
@@ -315,6 +543,26 @@ fn narrow(buf: Vec<u8>) -> Result<Vec<u8>, ViewerError> {
     Ok(out)
 }
 
+/// 선형 f32 채널(네이티브 바이트 순서)을 sRGB 8비트로 톤 매핑한다. 알파(4채널의 넷째)는 선형 그대로 8비트로.
+fn tone_map_f32(buf: &[u8], channels: usize) -> Result<Vec<u8>, ViewerError> {
+    let mut out = alloc(buf.len() / 4)?;
+    let samples = buf
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| f32::from_ne_bytes(c));
+    let mut c = 0usize;
+    for v in samples {
+        out.push(if channels == 4 && c == 3 {
+            tonemap::alpha8(v)
+        } else {
+            tonemap::to_srgb8(v, tonemap::DEFAULT_EXPOSURE)
+        });
+        c = if c + 1 == channels { 0 } else { c + 1 };
+    }
+    Ok(out)
+}
+
 /// 원본 버퍼를 8비트 채널 배열과 채널 수(1~4)로.
 fn to_8bit(ct: ColorType, buf: Vec<u8>) -> Result<(Vec<u8>, usize), ViewerError> {
     Ok(match ct {
@@ -326,6 +574,8 @@ fn to_8bit(ct: ColorType, buf: Vec<u8>) -> Result<(Vec<u8>, usize), ViewerError>
         ColorType::La16 => (narrow(buf)?, 2),
         ColorType::Rgb16 => (narrow(buf)?, 3),
         ColorType::Rgba16 => (narrow(buf)?, 4),
+        ColorType::Rgb32F => (tone_map_f32(&buf, 3)?, 3),
+        ColorType::Rgba32F => (tone_map_f32(&buf, 4)?, 4),
         _ => {
             return Err(err(
                 ErrorKind::UnsupportedFormat,
@@ -361,7 +611,7 @@ fn to_rgba(mut buf: Vec<u8>, channels: usize) -> Result<Vec<u8>, ViewerError> {
     if channels == 4 {
         return Ok(buf);
     }
-    if channels == 3 && buf.len() as u64 / 3 >= IN_PLACE_RGBA_MIN_PIXELS {
+    if channels == 3 && len64(buf.len()) / 3 >= IN_PLACE_RGBA_MIN_PIXELS {
         // 제자리: 용량이 이미 RGBA 크기면 새 버퍼 없이 뒤에서부터 펼친다(앞쪽 3바이트가 뒤쪽 4바이트로 옮겨진다).
         let n = buf.len() / 3;
         buf.try_reserve_exact(n)
@@ -410,7 +660,7 @@ impl ImageDecoder {
     fn decode_inner(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
         opts.cancel.check()?;
         let format = guess(bytes)?;
-        let mut dec = open(bytes, format, &opts.limits)?;
+        let mut dec = open(bytes, format, &opts.limits, true)?;
         let info = info_of(format, &dec, bytes);
         let plan = plan(&info, opts)?;
         let ct = dec.color_type();
@@ -422,7 +672,7 @@ impl ImageDecoder {
             .icc_profile()
             .ok()
             .flatten()
-            .filter(|p| !p.is_empty() && p.len() as u64 <= opts.limits.max_icc_bytes())
+            .filter(|p| !p.is_empty() && len64(p.len()) <= opts.limits.max_icc_bytes())
             .map(Arc::<[u8]>::from);
         opts.cancel.check()?;
         let n = usize::try_from(info.native_bytes)
@@ -471,9 +721,13 @@ impl ImageDecoder {
 
 impl Decoder for ImageDecoder {
     fn probe(&self, bytes: &[u8], limits: &Limits) -> Result<ImageInfo, ViewerError> {
-        let format = guess(bytes)?;
-        let dec = open(bytes, format, limits)?;
-        Ok(info_of(format, &dec, bytes))
+        // 머리 분석도 의존 크레이트(tiff·exr·ddsfile 등)를 부른다: 패닉은 이 파일만의 실패로 끝낸다(안전망).
+        catch_unwind(AssertUnwindSafe(|| {
+            let format = guess(bytes)?;
+            let dec = open(bytes, format, limits, false)?;
+            Ok(info_of(format, &dec, bytes))
+        }))
+        .unwrap_or_else(|_| Err(err(ErrorKind::Internal, "decoder panicked")))
     }
 
     fn decode(&self, bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
@@ -497,4 +751,12 @@ impl Decoder for ImageDecoder {
 }
 
 #[cfg(test)]
+pub(crate) mod testgen;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_formats;
+#[cfg(test)]
+mod tests_formats2;
+#[cfg(test)]
+mod tests_hardening;
