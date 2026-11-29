@@ -35,34 +35,36 @@
 
 ### 2.3 포맷 확장 (M9)
 
-| 포맷 | 후보 | 최신 | 라이선스(원 출처) | 순수 Rust | unsafe/FFI·적대적 입력 | 메모 | 판정 | 근거 |
+2026-11-29 구현 직전 재확인(crates.io API, GitHub LICENSE 원문, 임시 크레이트에서 `cargo metadata`·`cargo deny check`·빌드). 자세한 판정은 끝의 "M9 구현 직전 판정(2026-11-29)" 절.
+
+| 포맷 | 후보 | 최신(2026-11-29, yank 없음) | 라이선스(원 출처) | 순수 Rust | unsafe/FFI·적대적 입력 | 메모 | 판정 | 근거 |
 |---|---|---|---|---|---|---|---|---|
-| AVIF | avif-decode + rav1d | 3.0.0 / 1.1.0 | BSD-3 (확인) / BSD-2 (확인) | 예(rav1d는 dav1d의 Rust 포트) | rav1d 내부 unsafe 많음. dav1d급 퍼징 이력 | rav1d 기본 `asm` 켜짐 → x86 nasm 필요 여부 첫 빌드로 확인 | 추천(M9) | https://github.com/kornelski/avif-decode |
+| AVIF | avif-decode + rav1d | 3.0.0 (MSRV **1.98**) / 1.1.0 (2025-05) | BSD-3 (LICENSE 확인) / BSD-2 (COPYING 확인). 전이 **avif-parse 2.1.0 MPL-2.0**(LICENSE 확인), rav1d 전이 **to_method CC0-1.0**, **paste**(RUSTSEC-2024-0436 unmaintained) | C 소스 없음. **x86_64는 nasm ≥ 2.14로 어셈블리 빌드**(avif-decode가 x86에서 rav1d 기본 `asm`을 켬, 끌 수 없음). arm64는 asm 꺼짐(순수 Rust) | avif-decode가 rav1d의 dav1d C-ABI를 내부 unsafe로 감쌈(우리 쪽 unsafe 없음). 스레드 상한만 있고 프레임 크기 상한 설정 없음 → 헤더로 선검사 | **애니메이션(avis)·grid AVIF 거부**(avif-parse 소스 확인). nasm 없이 x86_64-apple-darwin·x86_64-pc-windows-msvc `cargo check` 실패 확인 | 조건부 추천(M9c, D-116·D-119) | https://github.com/kornelski/avif-decode |
 | AVIF | image `avif-native` | 0.25.10 | dav1d BSD-2, mp4parse MPL-2.0 | 아니오 | FFI(시스템 libdav1d) | 사용자 PC에 dav1d 배포 필요 | 보류 | https://github.com/videolan/dav1d |
 | AVIF | zenavif, rav1d-safe | 0.1.x | AGPL-3.0 OR 상용 | — | — | AGPL | 제외 | crates.io |
-| JXL | jxl-oxide | 0.12.6 | MIT OR Apache-2.0 (확인) | 예 | 내부. 컬러 관리는 `moxcms` 기능 | 유일한 실용 순수 Rust JXL. DNG 1.7 JXL 미리보기에도 사용 | 추천(M9) | https://github.com/tirr-c/jxl-oxide |
+| JXL | jxl-oxide (`moxcms` 기능) | 0.12.6 (2026-05-29) | MIT OR Apache-2.0 (LICENSE 확인). 전이 brotli-decompressor BSD-3/MIT, alloc-no-stdlib BSD-3, tracing MIT | 예, build.rs 없음 | 내부 unsafe 2줄. 기본 `rayon` | moxcms ^0.8.1 = image와 같은 판(중복 없음). 유일한 실용 순수 Rust JXL | 추천(M9b, #G2) | https://github.com/tirr-c/jxl-oxide |
 | JXL | jpegxl-rs | 0.16.0 | GPL-3.0-or-later | 아니오 | FFI | GPL | 제외 | crates.io |
-| TIFF | tiff (image `tiff`) | 0.11.3 | MIT (확인) | 예 | 내부 | 여러 쪽은 tiff 크레이트 직접 호출 | 추천(M1 기본, 여러 쪽 M9) | https://github.com/image-rs/image-tiff |
-| PSD | zune-psd | 0.5.1 | MIT OR Apache-2.0 OR Zlib (확인) | 예, `forbid(unsafe_code)` | 없음 | 병합 이미지만. **버전 1(PSD)·8/16비트만**(소스 확인). PSB·32비트 미지원 | 추천(M9, PSD 8/16) | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-psd |
-| PSB·32비트 PSD | 자체 병합 이미지 리더 | — | 자체 코드(Adobe 공개 명세 기반) | 예 | 없음. 길이 필드 checked 연산 | PSB는 길이 8바이트·RLE 4바이트 차이뿐. 수백 줄 | 추천(M9) | Adobe Photoshop File Formats Specification |
+| TIFF | tiff (image `tiff`) | 0.11.3 | MIT (확인) | 예 | 내부 | 여러 쪽은 tiff 크레이트 직접 호출 | 추천(M9a) | https://github.com/image-rs/image-tiff |
+| PSD | zune-psd | 0.5.1 (2026-01) | MIT OR Apache-2.0 OR Zlib (확인) | 예, `forbid(unsafe_code)`, 의존 zune-core뿐 | 없음 | 병합 이미지만. **버전 1(PSD)·8/16비트만**. PSB·32비트 미지원 | 추천(M9b, PSD 8/16) | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-psd |
+| PSB·32비트 PSD | 자체 병합 이미지 리더 | — | 자체 코드(Adobe 공개 명세 기반) | 예 | 없음. 길이 필드 checked 연산 | PSB는 길이 8바이트·RLE 4바이트 차이뿐 | 추천(M9b) | Adobe Photoshop File Formats Specification |
 | PSD | psd | 0.3.5 (2024-01) | MIT/Apache-2.0 (확인) | 예 | 내부 | 2년 가까이 릴리스 없음 | 보류 | https://github.com/chinedufn/psd |
-| SVG | resvg | 0.50.0 | Apache-2.0 OR MIT (확인) | 예, `forbid(unsafe_code)` | 없음(우리 쪽) | 표준. 텍스트는 fontdb 시스템 글꼴 | 추천(M9) | https://github.com/linebender/resvg |
-| EXR | exr (image `exr`) | 1.74.3 | BSD-3 (LICENSE.md 확인) | 예, `forbid(unsafe_code)` | 없음 | 멀티파트·멀티뷰는 exr 직접 호출 | 추천(M9) | https://github.com/johannesvollmer/exrs |
+| SVG | resvg (`default-features = false`, `text`·`system-fonts`·`svgz`·`raster-images`) | 0.50.0 (2026-11-11) | Apache-2.0 OR MIT (확인). 전이 tiny-skia BSD-3, harfrust·fontdb MIT, yoke·zerofrom Unicode-3.0 | 예, resvg·usvg `forbid(unsafe_code)` | 없음(우리 쪽). `memmap-fonts`는 끔(잘린 글꼴 파일 mmap = SIGBUS, catch_unwind로 못 잡음) | 우리 lock의 tiny-skia 0.11.4와 별도로 0.12.0이 들어옴(빌드 시간). 외부 파일 참조 차단 설정 필요 | 추천(M9c, #G2, D-120) | https://github.com/linebender/resvg |
+| EXR | exr (image `exr`) | 1.74.3 | BSD-3 (LICENSE.md 확인: OpenEXR BSD-3 문구) | 예, `forbid(unsafe_code)` | 없음 | 멀티파트·멀티뷰는 exr 직접 호출 | 추천(M9a) | https://github.com/johannesvollmer/exrs |
 | DDS | image `dds` | 0.25.10 | MIT OR Apache-2.0 | 예 | — | DXT1/3/5만 | 보류(보조) | image `src/codecs/dds.rs` |
-| DDS | image_dds (`default-features = false`, `ddsfile`,`image`) | 0.7.2 | MIT (확인). bcdec_rs MIT, ddsfile MIT (확인) | 예(기본 `encode`는 intel_tex_2 C++ → 끔) | 내부 | BC1~7, BC6H(HDR) | 추천(M9) | https://github.com/ScanMountGoat/image_dds |
+| DDS | image_dds (`default-features = false`, `ddsfile`,`image`) | 0.7.2 (2025-03, 최신) | MIT (저장소 LICENSE 확인. **crates.io 배포본에는 LICENSE 파일 없음**). bcdec_rs 0.2.1 MIT(같은 저장소), ddsfile **0.5.2** MIT (LICENSE-MIT 확인) | 예(기본 `encode`의 intel_tex_2 C++는 끔) | 내부 | BC1~7, BC6H(HDR). 전이 half·thiserror 1·enum-primitive-derive(syn 1) | 추천(M9a) | https://github.com/ScanMountGoat/image_dds |
 | DDS | texture2ddecoder | 0.1.2 | MIT OR Apache-2.0 (확인) | 예 | 내부 | BCn·ASTC·ETC 디코드만 | 보류(대안) | https://github.com/UniversalGameExtraction/texture2ddecoder |
-| JP2/J2K | hayro-jpeg2000 | 0.5.0 | Apache-2.0 OR MIT (확인) | 예, `forbid(unsafe_code)` | 없음 | PDF 렌더러 hayro의 일부. 다운로드 700만 | 추천(M9) | https://github.com/LaurenzV/hayro |
-| JP2 | openjp2 | 0.7.2 | BSD-2 (OpenJPEG 원문 확인) | 예(C→Rust 기계 변환) | unsafe 많음 | jpeg2k가 사용 | 보류 | https://github.com/Neopallium/openjp2 |
-| JXR | jxr | 0.5.1 (2026-09 생성) | MIT OR Apache-2.0 (LICENSE 확인) | 예. 공개 API `forbid(unsafe)`, 퍼징 대상 있음(README) | 내부 미확인 | Main 프로필만. 별 1개, 신생 | 보류→잠정 추천(M9, 자체 퍼징 통과 조건, D-24) | https://github.com/frames-sg/jxr |
+| JP2/J2K | hayro-jpeg2000 | 0.5.0 (2026-11-02, MSRV 1.92) | Apache-2.0 OR MIT (확인, NOTICE는 PDFBox·pdf.js·png Apache 출처) | 예, `forbid(unsafe_code)`. 기본 `simd`(fearless_simd)·`image` | 없음(우리 쪽) | **출력은 8비트로 줄임**(README). OpenJPEG보다 느림(README, 수치 없음) | 추천(M9b) | https://github.com/LaurenzV/hayro |
+| JP2 | openjp2 | 0.7.2 | BSD-2 (OpenJPEG 원문 확인) | 예(C→Rust 기계 변환) | unsafe 많음 | — | 보류 | https://github.com/Neopallium/openjp2 |
+| JXR | jxr | **0.5.2** (2026-11-19, MSRV **1.99**) | MIT OR Apache-2.0 (LICENSE·LICENSE-MIT·LICENSE-APACHE 확인, THIRD_PARTY_NOTICES: 표는 ITU-T T.832에서 옮김, jxrlib 코드 없음). 전이 jxr-core·jxr-native(`=` 고정)·jxr-math·**j2k-core 0.14.0**(MIT OR Apache-2.0, LICENSE 확인) | 예. jxr·jxr-core·jxr-native·jxr-math `forbid(unsafe_code)`. j2k-core만 unsafe(libc `sysctlbyname`·`sysconf`, windows-sys `GlobalMemoryStatusEx` = 메모리 조회) | jxr-math build.rs는 표 생성만(C 없음). `DecodeLimits` 있음, 퍼징 대상 있음(README) | Main 프로필만. 별 1개, 3주에 4판. 필수 rayon | 조건부(M9b, D-118: 우리 퍼징 통과 + `=0.5.2`) | https://github.com/frames-sg/jxr |
 | JXR | jpegxr | 0.3.1 (2024) | BSD-3 (필드) | 아니오 | FFI(jxrlib C 빌드) | C 빌드 | 보류 | https://github.com/brion/jpegxr |
-| JXR | openreadout-jpegxr | 0.4.0 | 필드 BSD-2, 저장소 루트는 MIT/Apache → 불일치 | 예 | — | 실험 기기 판독 도구의 일부 | 미확인→미채택 | https://github.com/openreadout/openreadout |
-| QOI | qoi (image `qoi`) | 0.4.1 | MIT/Apache-2.0 (확인) | 예 | 내부 | — | 추천(M9) | https://github.com/aldanor/qoi-rust |
-| ICO | image `ico` | 0.25.10 | MIT OR Apache-2.0 | 예 | — | ico 크레이트(MIT, 확인)는 쓰기 필요 시 | 추천(M9) | image |
-| TGA·PNM·Radiance HDR | image `tga`/`pnm`/`hdr` | 0.25.10 | MIT OR Apache-2.0 | 예 | — | 별도 의존성 없음 | 추천(M9) | image Cargo.toml |
-| PCX | pcx | 0.2.5 | MIT OR Apache-2.0 OR WTFPL (필드만) | 예 | — | image에서 PCX 빠짐 | 미확인→미채택. 자체 디코더(RLE, 수십 줄) 추천(M9) | https://github.com/kryptan/pcx |
-| BPG | libbpg | — | 라이브러리 LGPL·BSD 혼합, 인코더 x265 GPL | 아니오 | FFI | HEVC 특허(2.4) | 제외. HEVC 경로(D-08) 확정 뒤 재평가 | https://bellard.org/bpg/ |
-| Apple CgBI PNG | 자체 코드 | — | 자체 | 예 | 없음 | 청크 제거·raw deflate·BGRA 교환. 수십 줄 | 추천(M9) | — |
-| UGOIRA | 자체 코드 | — | 자체 | 예 | 없음 | ZIP(이미 있음) + 프레임 시간 JSON | 추천(M9) | — |
+| JXR | openreadout-jpegxr | 0.4.0 | 필드 BSD-2, 저장소 루트는 MIT/Apache → 불일치 | 예 | — | — | 미확인→미채택 | https://github.com/openreadout/openreadout |
+| QOI | qoi (image `qoi`) | 0.4.1 | MIT/Apache-2.0 (확인) | 예 | 내부 | — | 추천(M9a) | https://github.com/aldanor/qoi-rust |
+| ICO | image `ico` | 0.25.10 | MIT OR Apache-2.0 | 예 | — | `bmp`·`png`를 켬(이미 켜짐) | 추천(M9a) | image |
+| TGA·PNM·Radiance HDR | image `tga`/`pnm`/`hdr` | 0.25.10 | MIT OR Apache-2.0 | 예 | — | 별도 의존성 없음 | 추천(M9a) | image Cargo.toml |
+| PCX | pcx | 0.2.5 (2026-02) | MIT OR Apache-2.0 OR WTFPL (필드만) | 예 | — | image에서 PCX 빠짐 | 미채택 유지. 자체 디코더(RLE) 추천(M9a) | https://github.com/kryptan/pcx |
+| BPG | libbpg | — | 라이브러리 LGPL·BSD 혼합, 인코더 x265 GPL | 아니오 | FFI | HEVC 특허(2.4) | 제외(BPG 애니 포함). D-08이 바뀌면 재평가 | https://bellard.org/bpg/ |
+| Apple CgBI PNG | 자체 코드 | — | 자체 | 예 | 없음 | 청크 제거·raw deflate·BGRA 교환 | 추천(M9a) | — |
+| UGOIRA | 자체 코드 | — | 자체 | 예 | 없음 | ZIP(이미 있음) + 프레임 시간 JSON | 추천(M9c) | — |
 
 ### 2.4 HEIC/HEIF (M10, D-08)
 
@@ -154,7 +156,7 @@ wgpu 30.0(2026-07-01)부터 `SurfaceConfiguration.color_space`와 `Surface::disp
 | 후보 | 최신 | 라이선스(원 출처) | 순수 Rust | 메모 | 판정 | 근거 |
 |---|---|---|---|---|---|---|
 | 자체 WGSL 톤 매핑 셰이더 | — | 자체 | 예 | BT.2408 EETF 또는 확장 Reinhard. `tone_map_headroom()`을 유니폼으로. SDR 표면에서도 같은 셰이더로 톤 매핑 | 추천(M9 SDR 톤 매핑, M12 HDR) | wgpu CHANGELOG |
-| gainforge | 0.5.1 | BSD-3 OR Apache-2.0 (LICENSE.md 확인) | 예 | CPU 톤 매핑(Rec.2408 등), `uhdr` 기능으로 게인맵 XMP. moxcms 저자. 변환·내보내기용 | 추천(M9, CPU 경로) | https://github.com/awxkee/gainforge |
+| gainforge | 0.5.2 (2026-11-22) | BSD-3 OR Apache-2.0 (LICENSE.md 확인) | 예(내부 SIMD unsafe 42줄, 약 7,500줄) | CPU 톤 매핑(Rec.2408·AgX 등), `uhdr` 기능으로 게인맵 XMP. **0.5.1부터 moxcms ^0.9 → image의 0.8과 두 벌**. 0.5.0은 moxcms ^0.8(MSRV 1.89). 다운로드 0.5.2 65회 | **M9 보류(D-122)**: #H3는 자체 CPU 연산자 한 개로 충분. M12 게인맵 때 재평가(`=0.5.0` 또는 image가 moxcms 0.9로 올린 뒤) | https://github.com/awxkee/gainforge |
 | ultrahdr-rs / ultrahdr-core | 0.3.5 / 0.6.0 | Apache-2.0 (LICENSE 확인) | 예 | Ultra HDR JPEG 게인맵. **ultrahdr-core 0.5+ 기본 기능 `tonemap`이 zentone(AGPL)을 끌어옴**. ultrahdr-rs 0.3.5는 core ^0.4(안전) | 보류(쓰면 `default-features = false`) | https://github.com/imazen/ultrahdr |
 | zentone, zenjpeg, zenresize, zenwebp | — | AGPL-3.0 OR 상용 | 예 | AGPL | 제외 | crates.io |
 | ultrahdr (libultrahdr 바인딩) | 0.1.5 | — | 아니오 | C++ FFI | 제외 | crates.io |
@@ -243,13 +245,13 @@ egui 0.37 기본 글꼴에는 한글이 없다.
 |---|---|---|---|---|
 | UI | eframe 0.37 + wgpu | M0 | D-02 | 높음 |
 | 기본 디코딩 | image 0.25.10, 필요한 포맷만 | M1 | — | 중간 |
-| 포맷 확장 | image(tga·pnm·hdr·qoi·ico·exr·tiff) + jxl-oxide + avif-decode + hayro-jpeg2000 + image_dds + resvg + zune-psd + 자체(PSB·32비트 PSD·PCX·CgBI·UGOIRA) + jxr(조건부). BPG 제외 | M9 | D-10, D-24 | 낮음 |
+| 포맷 확장 | M9a: image(tiff·tga·pnm·hdr·qoi·ico·exr) + image_dds 0.7.2 + 자체 PCX·CgBI. M9b: zune-psd + 자체 PSB·32비트 + hayro-jpeg2000 + jxl-oxide(+moxcms) + jxr(조건부: 퍼징·`=0.5.2`). M9c: avif-decode 3.0.0(정지 AVIF만, x86_64 nasm 필요) + resvg(memmap 끔) + UGOIRA. 애니메이션·grid AVIF 미지원, BPG(애니 포함) 제외. MSRV 1.95→1.99 | M9 | D-10, D-24, D-116~D-121, D-123 | 낮음 |
 | HEIC | OS 디코더(ImageIO·WIC) 격리 크레이트. 순수 Rust HEVC는 기본 꺼짐 시제품 | M10 | D-08 | 중간 |
 | CLIP | 내장 미리보기만, 자체 파서 | M10 | D-21 | 낮음 |
 | RAW | 내장 JPEG 미리보기. OS 디코더는 선택 | M9 | D-11 | 낮음 |
 | 압축 | M4: ZIP·7Z·TAR·ZSTD. M16: ZIPX·LZH·CAB(+ALZ·ISO·UDF 보류). EGG·ZPAQ 안내만. RAR 결정 대기 | M4, M16 | D-09, D-19, D-20 | 중간 |
 | HDR 출력 | R1에서 egui-wgpu 최소 패치 시제품(scRGB) → 업스트림 PR. 톤 매핑은 자체 WGSL | R1, M12 | D-22 | 중간~높음 |
-| HDR 소스·게인맵 | gainforge(CPU) + 자체 셰이더 | M9, M12 | D-23 | 낮음 |
+| HDR 소스·게인맵 | M9: 자체 CPU 톤 매핑(셰이더와 같은 식). gainforge는 M12 게인맵 때 재평가 | M9, M12 | D-23, D-122 | 낮음 |
 | 색 관리 | moxcms 0.8(image와 같은 판). 디스플레이 프로파일은 platform | M11 | D-12 | 중간 |
 | 메타데이터 | kamadak-exif + quick-xml + png 텍스트 청크 | M7 | — | 낮음 |
 | 파일 관리 | trash, arboard, rfd | M2, M8 | — | 낮음 |
@@ -272,7 +274,7 @@ egui 0.37 기본 글꼴에는 한글이 없다.
 - 무보증. OSI 승인 아님. GPL 비호환으로 알려짐(우리 앱엔 직접 영향 없음).
 
 ### 4.3 AVIF
-- avif-decode + rav1d. x86에서 rav1d 기본 `asm`이 nasm을 요구하는지 첫 빌드로 확인. 필요하면 CI에 nasm 또는 asm 끄기(속도 손해).
+- avif-decode + rav1d. **확인됨(2026-11-29)**: x86_64 타깃은 nasm ≥ 2.14가 있어야 빌드된다(avif-decode가 x86에서 rav1d 기본 `asm`을 켜서 우리가 끌 수 없다). arm64는 asm 없이 순수 Rust. 애니메이션·grid AVIF는 avif-parse가 거부한다. 끝 절 참조.
 
 ### 4.4 글꼴
 - MVP는 OS 글꼴 폴백. 섞여 보이면 Pretendard 서브셋 번들(OFL 고지, RFN 검토).
@@ -370,3 +372,64 @@ C/C++를 빌드하는 크레이트는 없다. `build.rs`가 있는 새 크레이
 |----------|------|-------------------|-----------|------------------------|---------|------|
 | arboard | 3.7.0(이미 `Cargo.lock`에 egui-winit 경유로 있음) | `license = "MIT OR Apache-2.0"`, `repository = https://github.com/1Password/arboard`, `LICENSE-MIT.txt`("Copyright (c) 2022 The Arboard contributors")·`LICENSE-APACHE.txt` (로컬 레지스트리 소스 `Cargo.toml` 직접 확인 2026-11-29) | 예(OS API 호출: macOS objc2 계열, Windows `clipboard-win`·`windows-sys`, Linux `x11rb`; C 컴파일 없음) | **`build = false`, build.rs 없음**. 기본 기능 `image-data`(= `image` png·bmp·tiff 디코드/인코드만, 이미 그래프에 있는 `image` 0.25). 전이: macOS `objc2`·`objc2-app-kit`·`objc2-core-graphics`·`objc2-core-foundation`·`objc2-foundation`(레지스트리 소스 확인: `Zlib OR Apache-2.0 OR MIT`, 평가 LOW-9 정정), Windows `clipboard-win` 5.4.3·`error-code` 3.4.0(BSL-1.0, deny 예외 이미 있음: D-31), Linux `log`·`parking_lot`·`percent-encoding`·`x11rb`(선택 `wayland-data-control`은 켜지 않는다) — 전부 현재 lock에 있고 `./verify.sh`의 deny가 통과 중 | ui(`arboard::Clipboard`): 이미지·텍스트·**`Set::file_list`(OS 파일 목록 복사: macOS·Windows·Linux 구현 확인)**·`Get::image`(A4) | 채택(M8b에서 직접 의존 추가 완료: 워크스페이스 `arboard = "=3.7.0"`·`tailview-ui`만, `Cargo.lock`의 arboard 항목은 그대로이고 ui 의존 목록에만 추가, deny 통과 D-111). 2.11의 "파일 목록 복사 미지원"은 낡은 기록이다 |
 
+
+## M9 구현 직전 판정(2026-11-29)
+
+방법: crates.io API(최신판·yank·`rust_version`·기능·의존성), GitHub에서 LICENSE/COPYING/NOTICE 원문을 읽음, `target/eval-tmp/` 임시 크레이트 3개(묶음별)에서 `cargo metadata`(전이 라이선스·build.rs·`links`), 우리 `deny.toml` 그대로 `cargo deny check`, 호스트(aarch64-apple-darwin) `cargo build`, x86_64-apple-darwin·x86_64-pc-windows-msvc `cargo check`. 임시 크레이트는 끝나고 지웠다. 워크스페이스 `Cargo.toml`·`Cargo.lock`은 건드리지 않았다.
+
+공통 사실:
+- `image` 0.25.10이 최신이다(회수 없음, MSRV 1.88). 새 기능을 켜도 버전 충돌이 없다. image_dds·hayro-jpeg2000·jxl-oxide 모두 `image ^0.25`, moxcms는 전부 0.8.1 한 벌(gainforge 0.5.1+만 0.9).
+- **MSRV 충돌**: avif-decode 3.0.0은 1.98, jxr 0.5.2·jxr-core·jxr-native·j2k-core 0.14.0은 1.99, jxr-math 1.96. 워크스페이스 `rust-version = "1.95"`와 어긋난다. 로컬 stable은 1.99.1이라 빌드는 된다. resolver 3은 이 경우에도 새 판을 고른다(대안 판이 없음). → D-116.
+- C/C++ 소스를 컴파일하는 크레이트는 세 묶음 모두 없다. 예외는 rav1d의 x86_64 nasm 어셈블리 하나다.
+- 우리 크레이트는 unsafe가 필요 없다(모든 후보가 안전한 API를 준다).
+
+### 묶음별 판정
+
+| 묶음 | 포맷 | 크레이트·버전 고정 | 켤 기능 | 전이 라이선스(`cargo deny`) | C/FFI·build.rs | 판정 |
+|---|---|---|---|---|---|---|
+| M9a | TIFF·TGA·PNM·Radiance HDR·QOI·ICO·EXR | `image = "=0.25.10"`(기존) | 기존 + `tiff`,`tga`,`pnm`,`hdr`,`qoi`,`ico`,`exr` | 통과(새 전이: tiff 0.11.3 MIT, exr 1.74.3·lebe BSD-3, qoi, half, fax MIT, weezl, zune-inflate) | 없음. build.rs는 cfg·코드 생성만(crc32fast·crunchy·num-traits 등) | 채택 |
+| M9a | DDS(BC1~7·BC6H) | `image_dds = { version = "=0.7.2", default-features = false, features = ["ddsfile", "image"] }` | 위 | 통과(bcdec_rs 0.2.1·ddsfile 0.5.2·enum-primitive-derive MIT, thiserror 1) | 없음(`encode`=intel_tex_2 C++ 끔) | 채택 |
+| M9a | PCX | 자체 디코더 | — | — | — | 채택(pcx 크레이트 미채택 유지) |
+| M9a | CgBI PNG | 자체(기존 flate2) | — | — | — | 채택 |
+| M9b | PSD 8/16 | `zune-psd = "=0.5.1"` | 기본 | 통과(zune-core만) | 없음, `forbid(unsafe)` | 채택 |
+| M9b | PSB·32비트 PSD | 자체 | — | — | — | 채택 |
+| M9b | J2K/JP2 | `hayro-jpeg2000 = "=0.5.0"` | 기본(`std`,`simd`,`image`) | 통과(fearless_simd Apache/MIT) | 없음, `forbid(unsafe)`. simd는 fearless_simd 내부 unsafe | 채택. 출력 8비트, OpenJPEG보다 느림(README) |
+| M9b | JXL | `jxl-oxide = { version = "=0.12.6", features = ["moxcms"] }` | 기본(`rayon`) + `moxcms` | 통과(brotli-decompressor BSD-3/MIT, alloc-no-stdlib BSD-3, tracing MIT, rayon) | 없음 | 채택(#G2, DNG JXL 미리보기에도) |
+| M9b | JXR | `jxr = "=0.5.2"`(전이 `=` 고정) | 기본(`cuda`·`metal` 끔) | 통과(j2k-core MIT/Apache, libc, windows-sys) | 없음. jxr-math build.rs = 표 생성. j2k-core만 OS 메모리 조회 unsafe | **조건부**: MSRV 1.99(D-116), 우리 퍼징 목록 통과 뒤 기본 켬. 실패 시 미지원(D-24 대안 유지) |
+| M9c | AVIF(정지) | `avif-decode = { version = "=3.0.0", default-features = false }`(`binary`=lodepng 끔), rav1d 1.1.0 | — | **실패 3건 → deny 예외 필요**: avif-parse 2.1.0 MPL-2.0, to_method 1.1.0 CC0-1.0, paste 1.0.15 RUSTSEC-2024-0436(unmaintained, proc-macro) | rav1d build.rs: x86_64는 nasm-rs로 `.asm` 조립(nasm ≥ 2.14), arm은 cc로 `.S`이지만 avif-decode가 arm에서 asm을 끈다. C 소스 없음 | **조건부**: D-116(MSRV)·D-119(nasm·deny 예외) |
+| M9c | 애니메이션 AVIF, grid AVIF | — | — | — | avif-parse가 `avis` 주 브랜드·`grid` 항목을 `Unsupported`로 거부(소스 확인) | **보류(D-121)**: M9는 "지원 안 함" 안내 |
+| M9c | SVG | `resvg = { version = "=0.50.0", default-features = false, features = ["text", "system-fonts", "svgz", "raster-images"] }` | 위(`memmap-fonts` 끔) | 통과(tiny-skia BSD-3, harfrust·fontdb MIT, Unicode-3.0) | 없음, resvg·usvg `forbid(unsafe)` | 채택(D-120) |
+| M9c | UGOIRA | 자체(기존 zip) | — | — | — | 채택 |
+| M9c | HDR→SDR(#H3) | 자체 CPU 연산자. gainforge 미추가 | — | — | — | D-122 |
+| — | BPG·BPG 애니 | — | — | — | — | 제외 유지 |
+
+### 빌드 확인
+
+| 대상 | M9a | M9b | M9c |
+|---|---|---|---|
+| aarch64-apple-darwin (`cargo build`) | 성공 | 성공 | 성공(rav1d asm 꺼짐) |
+| x86_64-apple-darwin (`cargo check`) | 확인 안 함(C·asm 없음) | 확인 안 함(같음) | **nasm 없어 실패**("NASM build failed") |
+| x86_64-pc-windows-msvc (`cargo check`) | 확인 안 함 | 확인 안 함 | **nasm 없어 실패** |
+| aarch64-pc-windows-msvc | 미확인(타깃 미설치) | 미확인 | 미확인. 코드상 asm 꺼짐 → 순수 Rust 예상 |
+
+### 특허 공개 상태 요약(법률 판단 아님)
+
+| 포맷 | 공개 자료 | 요약 | 출처 |
+|---|---|---|---|
+| AVIF(AV1) | AOMedia Patent License 1.0 | 참여사가 "Encoder 또는 Decoder인 모든 구현"에 무상·로열티 없음 특허 허락. 상대가 AV1 구현을 특허로 공격하면 그 상대의 허락이 끝남 | https://aomedia.org/license/patent-license/ |
+| AVIF(AV1) | Sisvel AV1 풀, Access Advance, 소송 | Sisvel은 2019년부터 AV1 풀(특허 1,941건, 권리자 21곳 주장)을 운영하고 기기 단위 요율을 공개. Access Advance도 비슷한 풀. InterDigital이 Amazon을 AV1으로 제소(계류). 소프트웨어 단독 배포에 요율이 붙는지는 **미확인** | https://www.sisvel.com/insights/sisvel-has-licensed-half-the-av1-market-while-bringing-much-needed/ , https://sisvel.com/licensing-programmes/audio-and-video-coding-decoding/video-coding-platform-av1 , https://www.iam-media.com/article/how-strategically-navigate-the-video-coding-space-minimise-licensing-and-litigation-expense-best-ip-management-practices-av2 |
+| JPEG 2000 | jpeg.org, 미국 의회도서관 | Part 1은 "로열티 없음 목표"이나 공식 보증은 아님. 명세 Annex L에 특허권자 17곳, 이를 묶는 풀은 확인되지 않음 | https://jpeg.org/jpeg2000/ , https://www.loc.gov/preservation/digital/formats/fdd/fdd000138.shtml |
+| JPEG XR | Microsoft Community Promise(2010-08-15부터) | T.832·T.834·T.835(ISO/IEC 29199-2/-4/-5)가 대상. 제3자 특허 비침해는 보증하지 않음 | https://learn.microsoft.com/en-us/openspecs/dev_center/ms-devcentlp/8b8d1b7a-a10a-4667-9558-6d9c43adf60d , https://news.microsoft.com/source/2007/07/31/microsofts-hd-photo-technology-is-considered-for-standardization-by-jpeg/ |
+| JPEG XL | libjxl PATENTS, Microsoft rANS 특허 | Google의 특허 허락은 **libjxl 구현에만** 적용(jxl-oxide는 대상 아님). Microsoft가 2022년 rANS 변형 특허를 받았고 로열티 의사는 밝히지 않음. JPEG XL 명세 편집자는 "JPEG XL에 해당하지 않는다고 안다"고 말함 | https://github.com/libjxl/libjxl/blob/main/PATENTS , https://www.theregister.com/2022/02/17/microsoft_ans_patent/ , https://jpeg.org/jpegxl |
+| DDS(S3TC=BC1~3) | 특허 만료 | US 5,956,431은 2017-10-02 만료, 연장된 후속 US 6,775,417은 2018-03-16 만료. BC4~BC7(BC6H 포함)의 특허 주장은 **미확인** | https://en.wikipedia.org/wiki/S3_Texture_Compression |
+
+### 위험
+
+1. **MSRV 상승**(1.95→1.99): eframe·로컬 stable과는 문제없다. 오래된 rustc로 빌드하는 사람은 막힌다.
+2. **x86_64 빌드에 nasm 필요**: Windows x64 개발기·CI·macOS x64(유니버설) 빌드. 없으면 빌드가 실패한다(조용히 느려지지 않음).
+3. **MPL-2.0(avif-parse)**: 의존성으로만 쓴다. 바이너리 배포 시 MPL 파일의 소스 입수 방법을 고지해야 하고, 그 파일을 고치면 고친 파일을 공개해야 한다. 고치지 않는다.
+4. **rav1d**: 마지막 릴리스 2025-05(저장소는 2026-10까지 활동). 내부 unsafe 481줄. AV1 디코드는 우리 프로세스 안이라 catch_unwind만으로는 메모리 오류를 못 막는다 → 퍼징 목록 필수, 입력 크기는 avif-parse 메타데이터로 먼저 거른다. arm64는 asm이 없어 느릴 수 있다(측정 전).
+5. **jxr 신생**: 별 1개, 3주에 4판, `=` 고정과 올릴 때 변경점 검토. rayon 전역 풀을 끌어온다(jxl-oxide도 기본 rayon) → 디코드 스레드 상한 설계에 반영.
+6. **resvg**: SVG 안의 외부 파일 참조(`<image href>`)를 막아야 한다(`resources_dir` 없음 + 자체 href 해석기). 출력 크기 상한은 우리 `Limits`로. 시스템 글꼴 목록 로드는 첫 텍스트 SVG 때 한 번(지연).
+7. **hayro-jpeg2000**: 16비트 JP2도 8비트로 나온다. HDR/의료 영상 정밀도는 포기.
+8. **애니메이션·grid AVIF**: 실제 파일(일부 카메라·변환기 출력)이 열리지 않는다 → 안내 문구.

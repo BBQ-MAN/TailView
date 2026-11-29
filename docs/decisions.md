@@ -86,6 +86,14 @@
 | D-108 | 클립보드(K7)·클립보드 이미지 열기(A4) | 잠정 채택 | 코어는 `ClipImage`(RGBA8)·`from_clipboard`(0 크기·stride·모자란 데이터·`Limits` 할당 전 거부)·`render_visible`(보이는 영역만 잘라 방향 적용·화면 픽셀 크기)만. 실제 클립보드는 UI(`arboard` 3.7.0, 소스 확인: `Set::file_list` 있음 → 파일 복사 가능, 후보표의 "미지원"은 낡음). 클립보드 비트맵은 **PNG 임시 파일(`TempArea`)로 열어** 일반 디코드·상한 경로를 그대로 쓴다(`SourceId::Memory`는 열 수 없음) | 낮음 |
 | D-109 | 보이는 그대로 저장(K8) | 잠정 채택 | `save_image`(PNG·JPEG 92, 확장자가 형식, 메타데이터 없음, 투명은 흰색 합성, 원자적 쓰기, 덮어쓰기는 `replace`로 UI 확인 뒤만, 원본 경로 거부). 한 장 보기에서만(두 쪽·웹툰 제외) | 낮음 |
 | D-110 | M8a 키·명령·한계·이월 | 잠정 채택 | 새 명령 30행(전부 원격 불가), 키는 빈 키만(`F2`·`Shift+Delete`·`Ctrl+Shift+1~4`·`Alt+Shift+G`·`Ctrl+D`·`Ctrl+Shift+B`·`Alt+Shift+1~5`·`Ctrl+C` 등). 미완·이월은 D-110 절 | 낮음 |
+| D-116 | M9 MSRV 상승 | 잠정 채택 | 워크스페이스 `rust-version` 1.95 → **1.99**(M9b에 jxr, M9c에 avif-decode를 넣는 커밋에서). jxr·j2k-core 1.99, avif-decode 1.98 | 낮음 |
+| D-117 | M9a 포맷 의존성 | 잠정 채택 | image `=0.25.10`에 `tiff`·`tga`·`pnm`·`hdr`·`qoi`·`ico`·`exr`, `image_dds =0.7.2`(`default-features = false`, `ddsfile`·`image`), PCX·CgBI 자체 | 낮음 |
+| D-118 | M9b 포맷 의존성 | 잠정 채택 | `zune-psd =0.5.1`, `hayro-jpeg2000 =0.5.0`, `jxl-oxide =0.12.6`(+`moxcms`), PSB·32비트 자체. JXR은 `jxr =0.5.2` **조건부**(우리 퍼징 통과 뒤 기본 켬) | 낮음 |
+| D-119 | M9c 정지 AVIF | 잠정 채택 | `avif-decode =3.0.0`(`default-features = false`) + rav1d 1.1.0. x86_64 빌드에 nasm ≥ 2.14 필수. deny 예외 3건(avif-parse MPL-2.0, to_method CC0-1.0, paste 경고 무시) | 낮음 |
+| D-120 | M9c SVG | 잠정 채택 | `resvg =0.50.0`, `default-features = false` + `text`·`system-fonts`·`svgz`·`raster-images`(`memmap-fonts` 끔), 외부 파일 참조 차단, 크기 상한 | 낮음 |
+| D-121 | 애니메이션·grid AVIF, BPG 애니 | 잠정 채택 | M9는 미지원 안내만. BPG(애니 포함) 제외 유지 | 낮음 |
+| D-122 | M9 HDR→SDR 톤 매핑(#H3) CPU 경로 | 잠정 채택 | gainforge 추가 안 함. 자체 CPU 연산자 하나(M12 셰이더와 같은 식). D-23의 M9 부분을 대체 | 낮음 |
+| D-123 | M9 코덱 특허 위험 | 잠정 채택(사용자 확인 대상) | AVIF·J2K·JXR·JXL·DDS 모두 넣는다. AV1은 무상 허락(AOMedia)과 유료 풀 주장(Sisvel 등)이 공존함을 기록 | 낮음 |
 
 ## D-01 앱 이름 — 확정(사용자, 2026-11-18)
 
@@ -826,3 +834,67 @@ Rust 리뷰(HIGH 1·MED 9)와 4b 평가 2회차(MED)의 반드시 항목. 항목
 - **M-4** 종료 때 작업 스레드 join: `FileOpTask`는 버리면 취소하고 파일 쓰기는 임시 파일 → 원자적 확정이라 중간 종료가 원본을 해치지 않는다(남는 것은 `.tailview-tmp-*` 임시 파일뿐). join은 종료를 늦출 수 있어 시작 때 임시 정리(D-113)와 함께 다음에.
 - **M-6** 북마크 창의 `items().to_vec()` 복제·행 가상화: 상한 1,000개라 프레임당 복제가 작고, 가상화는 측정(성능 목표) 없이 넣지 않는다.
 - 나머지 LOW 전부: 데이터 안전·보안에 영향이 없는 정리·문구·구조 항목이라 다음 정리 회차에.
+
+## D-116 M9 MSRV 상승(잠정 채택)
+
+- 사실(crates.io `rust_version`, 2026-11-29): avif-decode 3.0.0 = 1.98(2.0.0도 1.98, 1.0.2는 libaom C 바인딩 aom-decode라 불가), jxr 0.5.2·jxr-core 0.5.1·jxr-native 0.5.2·j2k-core 0.14.0 = 1.99, jxr-math 0.2.1 = 1.96. 우리 `rust-version = "1.95"`. 로컬 stable 1.99.1, `rust-toolchain.toml`은 `stable`.
+- 선택지: (a) `rust-version`을 1.99로 올린다 (b) 1.95를 지키고 jxr·AVIF를 뺀다 (c) 그대로 두고 선언만 틀리게 둔다.
+- 채택: (a). jxr·avif-decode를 넣는 커밋에서 같이 올린다(M9a는 1.95로 충분). (c)는 선언이 거짓이 된다.
+- 되돌리는 비용: 낮음(한 줄). 단 두 크레이트를 빼야 내릴 수 있다.
+
+## D-117 M9a 포맷 의존성(잠정 채택)
+
+- 채택: `image = "=0.25.10"`(최신, 회수 없음)에 `tiff`·`tga`·`pnm`·`hdr`·`qoi`·`ico`·`exr` 추가. `image_dds = { version = "=0.7.2", default-features = false, features = ["ddsfile", "image"] }`(최신 0.7.2, 2025-03). PCX(pcx 크레이트는 라이선스 필드만 확인돼 미채택 유지)·CgBI는 자체.
+- 근거: 임시 크레이트에서 우리 `deny.toml`로 `cargo deny check` 통과, 호스트 빌드 성공. 새 전이 의존성은 모두 MIT/Apache/BSD-3/Zlib 계열이고 C 빌드 없음. image_dds의 crates.io 배포본에는 LICENSE 파일이 없지만 저장소 LICENSE(MIT, "Copyright (c) 2023 SMG")를 읽었다. ddsfile은 0.5.2(0.6.0이 최신이지만 image_dds가 ^0.5).
+- 선택지: DDS를 image `dds`(DXT1/3/5만) 또는 texture2ddecoder로. BC6H·BC7이 필요해 image_dds.
+- 되돌리는 비용: 낮음(기능 플래그·포맷 모듈).
+
+## D-118 M9b 포맷 의존성(잠정 채택)
+
+- 채택: `zune-psd = "=0.5.1"`(PSD 8/16비트), PSB·32비트 자체, `hayro-jpeg2000 = "=0.5.0"`(기본 기능), `jxl-oxide = { version = "=0.12.6", features = ["moxcms"] }`(moxcms 0.8.1 = image와 같은 판).
+- JXR: `jxr = "=0.5.2"`. MIT OR Apache-2.0(LICENSE 원문, THIRD_PARTY_NOTICES: ITU-T T.832 표 전사, jxrlib 코드 없음). 공개 크레이트 전부 `forbid(unsafe_code)`, 전이 j2k-core만 OS 메모리 조회 unsafe. 별 1개·3주에 4판·MSRV 1.99라 **조건부**: fuzzing-plan의 JXR 목록을 통과해야 기본으로 켠다. 실패하면 미지원 안내(Windows WIC 대체는 D-26 이후).
+- 위험: hayro-jpeg2000은 출력을 8비트로 줄인다. jxr·jxl-oxide가 rayon을 끌어온다(새 전이 의존성, 전역 풀).
+- 되돌리는 비용: 낮음.
+
+## D-119 M9c 정지 AVIF(잠정 채택)
+
+- 채택: `avif-decode = { version = "=3.0.0", default-features = false }`(기본 `binary`는 lodepng 실행 파일용이라 끔) + rav1d 1.1.0(BSD-2, COPYING 확인).
+- 사실: avif-decode는 x86/x86_64에서 rav1d를 **기본 기능(asm 포함)**으로, 그 밖에서는 `default-features = false`(`bitdepth_8`·`bitdepth_16`)로 의존한다. 그래서 x86_64 빌드는 nasm ≥ 2.14가 필수다(x86_64-apple-darwin·x86_64-pc-windows-msvc `cargo check`가 "NASM build failed"로 실패 확인). arm64는 순수 Rust. C 소스 컴파일은 없다. rav1d 공개 API는 dav1d C-ABI(unsafe fn)라 우리가 직접 부르면 unsafe가 필요하다 → avif-decode를 쓴다.
+- deny 예외(크레이트 단위, D-31 방식): `avif-parse` MPL-2.0(의존성으로만, 고치지 않음, 배포 고지에 소스 위치), `to_method` CC0-1.0(rav1d 전이), 권고 `RUSTSEC-2024-0436`(paste unmaintained, 빌드 시간 proc-macro, 취약점 아님) 무시.
+- 선택지: (a) 위 + 개발기·CI에 nasm (b) avif-decode 대신 격리 크레이트(D-26 방식)에서 rav1d를 `default-features = false`로 직접 호출(unsafe 수백 줄) (c) OS 디코더(ImageIO·WIC AV1 확장) (d) AVIF 미지원.
+- 채택: (a). nasm은 빌드 도구라 배포물에 들어가지 않는다.
+- 되돌리는 비용: 낮음(포맷 모듈 하나). nasm 설치 안내는 README·CI에 남는다.
+
+## D-120 M9c SVG(잠정 채택)
+
+- 채택: `resvg = { version = "=0.50.0", default-features = false, features = ["text", "system-fonts", "svgz", "raster-images"] }`. #G2 범위(bandiview.md G2).
+- `memmap-fonts`를 끈다: 글꼴 파일을 mmap한 채 파일이 잘리면 SIGBUS로 프로세스가 죽고 catch_unwind로 못 잡는다(Never crash).
+- 구현 조건: SVG 안 외부 파일 참조 차단(리소스 폴더 없음, href 해석기는 data URL만), 렌더 크기는 `Limits` 안으로, 시스템 글꼴 목록은 텍스트가 있는 첫 SVG에서 한 번 로드.
+- 근거: deny 통과, resvg·usvg `forbid(unsafe_code)`, C 없음. 우리 lock의 tiny-skia 0.11.4(eframe 경유)와 별도로 0.12.0이 들어온다(빌드 시간만).
+- 되돌리는 비용: 낮음.
+
+## D-121 애니메이션·grid AVIF, BPG 애니(잠정 채택)
+
+- 사실: avif-parse 2.1.0이 `ftyp` 주 브랜드 `avis`와 `grid` 항목을 `Unsupported`로 거부한다(소스 확인). avif-decode에는 프레임 단위 공개 API가 없다.
+- 선택지: (a) M9는 미지원 안내 (b) 자체 ISOBMFF 표본 표 파서 + 격리 크레이트에서 rav1d 직접 호출(unsafe) (c) OS 디코더(macOS ImageIO·Windows WIC, D-26) — OS별 애니메이션 AVIF 지원 여부 미확인.
+- 채택: (a). (b)·(c)는 M10 이후 `tailview-platform`이 생길 때 다시 본다. BPG는 애니 포함 제외 유지(D-24).
+- 되돌리는 비용: 낮음.
+
+## D-122 M9 HDR→SDR 톤 매핑 CPU 경로(잠정 채택, D-23 일부 대체)
+
+- 사실: gainforge 최신 0.5.2(2026-11-22, 다운로드 65)부터 moxcms ^0.9 → image의 0.8과 두 벌. 0.5.0은 0.8. 약 7,500줄, 내부 SIMD unsafe. 우리 M9 필요(#H3)는 HDR 소스(EXR·Radiance HDR·JXL·AVIF PQ/HLG·BC6H)를 SDR로 보이는 연산자 하나다. 게인맵(Ultra HDR)은 M12.
+- 선택지: (a) 자체 CPU 연산자(확장 Reinhard 또는 BT.2408 EETF 하나, f32 버퍼에서 노출 조절 시 다시 적용) (b) gainforge `=0.5.0` (c) gainforge 0.5.2(moxcms 두 벌).
+- 채택: (a). M12 WGSL 셰이더와 같은 식이라 썸네일(CPU)과 화면(GPU) 결과가 같다. gainforge는 M12 게인맵 때 (b) 또는 image가 moxcms 0.9로 올린 뒤 다시 본다.
+- 되돌리는 비용: 낮음(연산자 함수 하나).
+
+## D-123 M9 코덱 특허 위험(잠정 채택, 사용자 확인 대상)
+
+- 공개 자료 요약(법률 판단 아님, 출처는 tech-candidates 끝 절):
+  - AV1: AOMedia Patent License 1.0은 모든 AV1 구현에 무상 허락. 그러나 Sisvel AV1 풀·Access Advance 풀이 따로 있고 소송도 있다. 소프트웨어 단독 배포 요율 여부는 미확인.
+  - JPEG 2000: 로열티 없음 목표, 공식 보증 아님(특허권자 17곳, 풀 없음).
+  - JPEG XR: Microsoft Community Promise(2010~). 제3자 특허는 보증 안 함.
+  - JPEG XL: Google 허락은 libjxl에만. Microsoft rANS 특허(2022) 존재, 해당 여부는 다툼.
+  - DDS: S3TC(BC1~3) 특허 2017·2018 만료. BC4~7 특허 주장은 미확인.
+- 선택지: (a) 다섯 포맷 모두 넣는다 (b) AVIF만 기능 플래그로 끌 수 있게 (c) AVIF 제외.
+- 채택: (a) + 포맷별 기능 플래그 구조는 유지(되돌리기 쉽게). HEVC(D-08)와 달리 무상 허락 문서가 있고 주요 브라우저·OS가 AV1 디코더를 배포 중이다. 배포 전 법률 검토 항목에 AV1 풀을 적는다.
+- 되돌리는 비용: 낮음(포맷 모듈·기능 플래그).
