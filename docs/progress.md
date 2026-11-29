@@ -35,5 +35,7 @@
 | 14a | M8a 코어(fileops 원자적 쓰기·이름 검증·복사/이동·북마크·편집기·클립보드 모델·묶기) | tdd-guide(sonnet) | done | 코어 +143 시험. D-100~D-110. 새 의존성 없음(arboard는 UI 전용) |
 | 14b | M8b UI(이름 바꾸기·완전 삭제·보관함·북마크·편집기·클립보드·저장) | tdd-guide(sonnet) | done | 스크린샷 5장. D-111~D-113. arboard =3.7.0 |
 | 14c | M8 평가·보안 리뷰·수정 | sonnet | done | 평가 1회차 PASS 8.0, 보안 리뷰 HIGH 1(완전 삭제 Shift+Enter 우회)·MED 5 수정 2회차 반영, verify 통과(직접 확인). D-114(이월). 수정 뒤 재평가는 하지 않음. M8 상태 awaiting-device(실기기 M8-01~17) |
+| 14d | FIX-1 M8 Rust 리뷰 반영 | tdd-guide(sonnet) | done | MED 6건(이동 썸네일 키·이름 창 닫힘·편집기 락·클립보드 락/패닉·저장 선검사). D-115. 커밋 63ebf51 |
+| 15 | 3회차 보고서 | 직접 | done | docs/review/tailview-review-20261129.html. M9 이후는 예산 판단으로 시작하지 않음(라이선스 검토부터 포맷 10여 종). 다음: 실기기 확인 → M9, 사용자 판단 D-114·D-95·D-84 |
 
 ## 메모

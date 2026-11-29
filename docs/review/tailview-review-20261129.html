@@ -1,0 +1,62 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리뷰(tailview) 검토 보고서 2026-11-29</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.55}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}h3{margin-top:24px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리뷰(tailview) — 사용자 검토 보고서 (2026-11-29, 3회차)</h1>
+<p>대상: 황일현 님. 범위: M6 썸네일·파일 선택창·폴더 감시·탐색 확장 → M8 파일 관리. 평가·리뷰·수정을 거친 마일스톤마다 로컬 커밋을 쌓았다(<b>push는 하지 않았다</b>, 방침). M9 이후는 예산 판단으로 시작하지 않았다(1절).</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 다음 단계</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">M6·M8을 만들어 각각 평가·리뷰·수정을 거쳐 커밋했다. 마지막 <span class="ok">./verify.sh --windows 통과</span>(자동 테스트 1448개 통과·0 실패·3 무시; 지난 보고서는 1298개). 두 마일스톤 모두 <code>awaiting-device</code>다. 시작 때 트리는 이미 통과 상태였다(기준선 복구 불필요).</p>
+<ul>
+<li><b>평가:</b> M6 1회차 <span class="warn">FAIL</span>(verify의 시험 하나가 시간 초과 — 원인은 썸네일 서비스의 제곱 시간) → 수정 후 재평가 PASS 8.2. M8 1회차 PASS 8.0. 평가자는 매번 뮤테이션(코드를 일부러 망가뜨려 시험이 잡는지 확인)을 20~67건 돌리고 부하 상태 verify를 따로 돌렸다.</li>
+<li><b>리뷰가 잡은 실제 결함(전부 수정):</b> 같은 길이로 바뀐 목록에서 썸네일 칸이 영구히 "만드는 중"(M6 Rust 리뷰 HIGH) / 하위 폴더를 잠깐 못 읽으면 그 아래 파일이 "사라진 것"으로 병합됨 / 썸네일 앞단 스레드 패닉 방어 없음 / <b>완전 삭제 확인이 Shift+Enter로 확인 창을 보기도 전에 통과(M8 보안 HIGH)</b> / 덮어쓰기 금지의 하드 링크 폴백 틈 / 설정 파일에서 읽은 편집기가 셸을 실행할 수 있음 / 묶음 삭제가 확인 창에 이름 없이 다른 확장자 파일까지 지울 수 있음 / 이동 뒤 썸네일 디스크 캐시 키 오류 / 이름 바꾸기 창이 낡은 채 조용히 닫힘.</li>
+<li><b>이월 처리(2회차에서 넘어온 것):</b> D-82 "압축 항목 4 MiB 밖 메타" → <code>Truncated</code> 알림으로 해소. D-72 비현재 웹툰 장 실패 → 상태 줄에 개수 표시. 프로브 L-1·L-2(5초 마감·waker 패닉·큐 비우기·reset 세대) 해소. <b>D-52 7z 파일 수 선언은 여전히 근본 해결 못 함:</b> <code>sevenz-rust2</code> 0.25.0 소스를 직접 확인했는데 파일 수 상한 훅이 없다(<code>memory_limit_kb</code>뿐). 최소 헤더 파서(약 200줄, 새 공격 면)는 이번에도 넣지 않았고 업스트림 요청을 권고한다(D-87).</li>
+<li><b>폴더 감시는 <code>notify</code> 대신 폴링:</b> notify 8.2.0이 CC0-1.0(허용 목록 밖)·FFI(fsevent-sys)·네트워크 폴더에서 이벤트가 안 옴. 1초 폴링+디바운스 300 ms+30초 강제 훑기(D-84). 반응은 1.3초 안팎.</li>
+<li><b>이번에 안 한 것:</b> M9(포맷 확장) 이후. 남은 예산으로 라이선스 검토부터 포맷 10여 종 구현·평가·리뷰까지 끝낼 수 없다고 판단해 시작하지 않았다(반쯤 하다 멈추지 않는 방침). RAR(D-09)·bz2(D-20)는 결정 대기라 넣지 않았다. 사용자 판단 대기 항목(D-60·D-82 GPS·D-09·D-39·D-40·D-31·D-07)은 건드리지 않았다.</li>
+<li><b>M8은 수정 뒤 전체 재평가를 하지 않았다.</b> 평가 PASS 8.0 → 보안 HIGH·MED와 평가 MED를 고친 뒤 verify만 확인했고, Rust 리뷰 FIX는 별도 커밋이다. 수정이 큰 완전 삭제 게이트는 시험(한 프레임 안 Shift+Delete+Shift+Enter → 지워지지 않음)으로 덮었지만 실기기에서 눈으로 봐야 한다.</li>
+<li>남긴 임시 파일: 평가자 복사본 <code>/tmp/evalm6*</code>·<code>/tmp/evalm8*</code>(+ target, 합계 수 GB)와 로그. 훅이 <code>rm -rf</code>를 막아 지우지 못했다. 저장소와 무관하니 지워도 된다.</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함, 전부 <code>docs/decisions.md</code>)</h2>
+<table><tr><th>ID</th><th>항목</th><th>채택안 / 추천</th><th>되돌리는 비용</th></tr>
+<tr><td>D-103·D-114</td><td>완전 삭제 키</td><td>Shift+Delete → 확인 창에서 Enter=취소, 확정은 <b>Shift+Enter</b> 또는 버튼, 창이 20프레임(약 0.3초) 그려지기 전의 확정은 무시. Tab→Enter로는 확정되지 않는다(안전 쪽). 추천: 이대로 두고 실기기에서 어색하면 키만 바꾼다.</td><td>낮음</td></tr>
+<tr><td>D-114</td><td>링크로 걸린 사진 복사·이동(<code>O_NOFOLLOW</code>)</td><td>적용하면 심볼릭 링크로 걸린 사진을 보관함으로 복사·이동하지 못한다(실행 직전 바꿔치기 방어와 맞바꿈). 채택안: <b>적용하지 않음</b>(이월). 사용자 판단 필요.</td><td>낮음</td></tr>
+<tr><td>D-95</td><td>썸네일 디스크 캐시 위치·기본값</td><td>macOS <code>~/Library/Caches/tailview/thumbs</code>, Windows <code>%LOCALAPPDATA%</code>(백업·로밍 밖), 기본 켬·256 MiB. 사진 축소본이 이 컴퓨터에 저장된다는 안내를 명령 문구에 넣음. 이동식·네트워크 볼륨 제외 옵션은 이월. 추천: 기본값을 끄고 첫 사용 때 한 번 묻는 안도 가능(D-82 GPS 안내와 같은 유형).</td><td>낮음</td></tr>
+<tr><td>D-84·D-98</td><td>감시 방식과 비용</td><td>폴링(위). 압축 파일은 30초마다 다시 열어 지문을 본다(큰 ZIP·7Z를 네트워크에서 볼 때 비쌈). 추천: 압축은 길이·mtime 서명만으로 충분하니 다음 회차에 강제 훑기를 뺀다.</td><td>낮음</td></tr>
+<tr><td>D-107</td><td>OS 드래그로 다른 앱에 파일 넘기기(#K6 둘째 행)</td><td>egui·winit에 드래그 소스 API가 없어 <b>하지 않음</b>. 대안: "파일 복사"·"경로 복사"·"위치 열기". 추천: 이대로.</td><td>높음(자체 OS 코드 필요)</td></tr>
+<tr><td>D-111·D-113</td><td>클립보드 크레이트 <code>arboard</code> =3.7.0 (신규 의존성, UI 전용)</td><td>소스 직접 확인: MIT OR Apache-2.0, build.rs 없음, 새 전이 의존성 없음. 한계: <b>Windows는 arboard가 클립보드 PNG/DIB를 상한 없이 디코드한 뒤에야 우리 검사가 돈다</b>(읽기는 작업 스레드+<code>catch_unwind</code>라 UI는 안 죽지만 메모리를 쓴다). 추천: 수용하고 Windows 실기기에서 확인, 문제면 <code>clipboard-win</code>으로 헤더 선검사.</td><td>중간</td></tr>
+<tr><td>D-105</td><td>RAW+JPG 묶기</td><td>기본 꺼짐, 대표 1장만 목록에 보이고 삭제·이동 때 짝을 함께 처리(확인 창에 짝 이름 최대 5개). RAW 디코드는 M9 뒤라 지금은 JPG+PNG 짝에서만 보임. 이름 바꾸기에서 짝 처리는 이월.</td><td>낮음</td></tr>
+<tr><td>D-86</td><td>새 키</td><td>다음/이전 폴더 <code>Cmd/Ctrl+↓↑</code>, 무작위 <code>N</code>·<code>Shift+N</code>, 파일 관리자 정렬 <code>Alt+4</code>, 띠 <code>L</code>·선택창 <code>Cmd/Ctrl+L</code>, 이름 바꾸기 <code>F2</code> 등(전부 빈 키, 도움말 자동 반영). macOS <code>Alt+F</code>·<code>Alt+T</code>는 Option 글자로 입력될 수 있어 실기기 확인(M6-15).</td><td>낮음(키 표 한 줄)</td></tr>
+<tr><td>D-86</td><td>"파일 관리자 순서" 정렬</td><td>OS API를 부르지 않고 순수 Rust로 근사(Finder·탐색기와 다를 수 있음, M6-09에서 비교). 추천: 차이가 크면 Windows <code>StrCmpLogicalW</code>를 UI 쪽에서만 연결.</td><td>중간</td></tr>
+<tr><td>D-52·D-87</td><td>7z 파일 수 선언</td><td>헤더 상한 16 MiB(최악 할당 ≈1.5 GiB, 실패 처리). 근본 해결은 업스트림 훅 요청 또는 M16에서 최소 파서.</td><td>중간</td></tr>
+<tr><td>이전 보고서에서 이어짐</td><td>D-60(RTL 방향키)·D-82(GPS 안내)·D-09(RAR)·D-20(bz2)·D-39(P6 24 MP)·D-40·D-31·D-07·D-42·D-43·D-44·D-48·D-65</td><td>그대로 대기(잠정안 유지)</td><td>-</td></tr></table>
+
+<h2 id="s3">3. 만든 것 (커밋 3개 + 이 보고서)</h2>
+<table><tr><th>커밋</th><th>내용</th></tr>
+<tr><td>cecd3bb</td><td><b>M6</b> (D-83~D-99): 썸네일 서비스(메모리 64 MiB LRU, 디스크 256 MiB 캐시, 압축 안 항목은 디스크에 저장 안 함), 썸네일 띠(<code>L</code>)·격자 파일 선택창(<code>Cmd/Ctrl+L</code>, 가상화·텍스처 ≤ 64·키보드·접근성), 폴링 감시와 증분 병합(보던 파일 유지, 지워지면 이웃으로), 느린 폴더 비동기 스캔(첫 200개 먼저, 취소), 다음/이전 폴더·압축, 무작위 이동(가방 셔플·되짚기), 파일 관리자 순서 정렬, 제어 채널 <code>state.thumbs</code>, <code>--bench-thumbs</code>.</td></tr>
+<tr><td>3ce78c9</td><td><b>M8</b> (D-100~D-114): 원자적 쓰기(임시 파일→동기화→하드 링크로 확정, 덮어쓰기 금지), 이름 검증, 이름 바꾸기(<code>F2</code>), 완전 삭제(확인 필수), 사진 보관함 4곳 복사·이동, RAW+JPG 묶기, 북마크, 외부 편집기 5개(셸·인터프리터 거부, 압축 항목은 0700 임시 폴더), 클립보드(이미지·보이는 그대로·파일·경로, 클립보드 이미지 열기), 보이는 그대로 PNG/JPEG 저장, 진행·취소 표시, 파일 관리 설정 창.</td></tr>
+<tr><td>63ebf51</td><td>FIX-1 (D-115): M8 Rust 리뷰 MED 반영 — 이동 뒤 썸네일 캐시 키, 이름 바꾸기 창 닫힘, 편집기 준비 락, 클립보드 쓰기 패닉·락, 저장 전 이름 충돌 검사.</td></tr></table>
+<p>새 명령은 전부 원격 제어 불가(파일을 바꾸는 명령은 제어 채널에서 거부). 새 키는 이 앱 키 표의 빈 키이고 도움말에 자동 반영된다(경쟁 앱 단축키 복제 없음). 새 의존성은 <code>arboard</code> 하나(UI 전용, 위 표).</p>
+
+<h2 id="s4">4. 검증</h2>
+<table><tr><th>항목</th><th>결과</th></tr>
+<tr><td>./verify.sh --windows</td><td>fmt·clippy·test·gpu·control·deny·policy·layers·nocontrol·build·windows·winctl 모두 ok, 종료 코드 0(이 세션에서 직접 3회: M6 커밋 전, M8 커밋 전, FIX-1 뒤). 테스트는 마지막 수정 에이전트 집계로 1448 통과·0 실패·3 무시(M6 마감 때 보고된 1515는 합산 방식이 달라 직접 비교할 수 없다). GPU 시험 건너뜀 0.</td></tr>
+<tr><td>성능 (Apple M4, release)</td><td>P8 썸네일: 코어 콜드 30칸 255~286 ms, 앱 벤치 콜드 보이는 18칸 <b>159 ms</b>(목표 ≤ 1 s), 디스크 캐시 적중 재열기 <b>10 ms</b>, 최대 RSS 378 MiB, 텍스처 18/64. 썸네일 요구 처리는 선형(2048건 실패 처리 2.6 s → 0.2 s). 렌더 패스 간격 p95 19.8 ms는 캡처 렌더 오염(창이 제시되지 않음)이라 <b>프레임 시간은 미판정</b>(M6-12). M8 규모: 묶기 10만 항목 24.7 ms, 북마크 1000개 추가 186 ms, 모두 선형.</td></tr>
+<tr><td>적대 입력 시험</td><td>썸네일 대상(손상·거대 선언·압축 폭탄·디코더 패닉), 디스크 캐시(잘림·바이트 뒤집기·거대 헤더·링크·FIFO·이름 바꿔 복사한 항목), 읽을 수 없는 하위 폴더, 파일 이름·북마크 파일·클립보드 비트맵(0 크기·거대 stride·65535²)·편집기 설정(셸 주입·<code>-</code> 시작·금지 확장자). 퍼저 본체(<code>fuzz/</code>)는 여전히 없다.</td></tr>
+<tr><td>리뷰</td><td>보안 리뷰 2회(M6 MED 5·LOW 14, M8 HIGH 1·MED 5·LOW 11), Rust 리뷰 2회(M6 HIGH 1·MED 7, M8 MED 8). CRITICAL 0. HIGH 2건과 데이터·보안 관련 MED는 전부 수정, 나머지는 D-98·D-99·D-114·D-115에 근거와 함께 이월.</td></tr>
+<tr><td>생성자 주의 사항</td><td>평가자 뮤테이션: M6 67건 중 49건, 재평가 20건 중 17건, M8 48건 중 41건 검출. 생존 뮤턴트 일부(교차 볼륨 검증 끄기, UI의 <code>delete_epoch</code> 전달 한 줄 등)는 시험할 이음새가 없어 이월했다. 흔들리던 시간 의존 시험 3개는 상태 단언·<code>#[ignore]</code> 벤치로 바꿨다.</td></tr></table>
+
+<h2 id="s5">5. 실기기 확인 (개발 끝난 뒤 한 번에, <code>docs/checklists/device-checklist.md</code>)</h2>
+<p><b>M6-01~16:</b> SMB·NAS 폴더 열기 중 UI 멈춤 여부, 실제 파일 관리자에서 파일 추가·삭제 감시(1.3초 안팎), 파일 관리자 정렬과 Finder·탐색기 순서 비교(M6-09), 고해상도 모니터 썸네일 선명도, 대용량 사진 폴더와 디스크 캐시, 실창 프레임 시간 p95·120초 RSS(M6-12), 낭독기로 띠·선택창(M6-14), macOS <code>Alt+F·Alt+T</code> 입력(M6-15), 캐시 폴더 위치·삭제 후 <code>.tvt</code> 제거(M6-16).<br>
+<b>M8-01~17:</b> 실제 클립보드 왕복과 다른 앱에서 복사한 이미지 열기(Windows 대형 비트맵 포함, M8-15), 휴지통·완전 삭제와 "휴지통 없음" 위치(M8-14), 외장·네트워크 디스크 이동과 하드 링크 폴백(M8-04), Windows 긴 경로(M8-05), 외부 편집기 실행, 대소문자만 바꾸는 이름 바꾸기, 이름 바꾸기 창의 몸통 선택 표시(M8-11), 완전 삭제 확인 창의 0.3초 게이트·키 감각, 큰 복사의 진행 줄(M8-13).<br>
+M1~M5·M7의 기존 실기기 항목과 Windows 실행 확인 전부는 여전히 남아 있다.</p>
+
+<h2 id="s6">6. 다음 단계 (추천 순서)</h2>
+<ol>
+<li>2절에서 D-114(링크 사진 복사)·D-95(캐시 기본값)·D-84(압축 강제 훑기)에 답을 주면 바로 반영할 수 있다. 이전 보고서의 D-60·D-82·D-09·D-20도 그대로 대기 중.</li>
+<li>다음 마일스톤은 <b>M9 포맷 확장</b>(PSD·DDS·JXR·J2K·TGA·TIFF 등, 크레이트 라이선스 판정부터 — <code>codec-license-analyst</code>(opus)로 시작) → M10 HEIC·CLIP → M11 색 관리. M11·M13·M14는 M9와 독립이라 순서를 바꿔도 된다(M13은 M8의 쓰기 안전 기반을 재사용).</li>
+<li>실기기 확인을 한 번 돌리고(M1~M8 항목) 실패를 FIX 마일스톤으로. 이 단계가 오래 미뤄졌으므로 M9에 들어가기 전에 하는 것을 권한다.</li>
+<li>push 여부: 이번 회차 커밋 3개(+지난 회차 6개)가 로컬에만 있다. 요청하면 push한다.</li>
+</ol>
+</body></html>
