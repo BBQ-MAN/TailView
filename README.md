@@ -19,7 +19,7 @@ Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더�
 | Rust | rustup. `rust-toolchain.toml`이 stable + rustfmt + clippy를 고정한다. **최소 1.99**(워크스페이스 `rust-version`, JPEG XR 크레이트 `jxr`의 MSRV, D-116). 이 Mac은 Homebrew rustup(`/opt/homebrew/opt/rustup/bin`) |
 | macOS | Apple Silicon 또는 Intel. 추가 의존성 없음 |
 | Windows | MSVC 빌드 도구. 이 Mac에서는 `cargo check --target x86_64-pc-windows-msvc`까지만 확인 |
-| (선택 기능) `svg` | SVG(`--features svg`, 기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). 켜는 조건은 사용자 판단 대기 |
+| (선택 기능) `svg` | SVG(`--features svg`, 기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). **켠 빌드는 선검사를 모두 통과해도 시간·메모리 폭탄이 남을 수 있고, 프로세스 abort가 가능한 입력이 알려져 있었으며 같은 부류의 미지의 입력이 남아 있을 수 있다**(작은 파일 하나로 abort한 사례: 기울인 변환 + 큰 필터 영역, 문자 참조로 쓴 각도, `use` 누적 기울임, 큰 `<pattern>` 타일. D-177의 선검사가 이 부류와 알려진 변형을 렌더 전에 거부하지만 모든 입력을 열거하지 못한다). **안전한 부분집합만 받는다**: 필터 레이어가 캔버스의 64배를 넘는 문서, 필터 거는 요소 512개 초과·프리미티브 64개 초과·흐림 반경 256 초과, 한 변이 캔버스의 2배를 넘는 `<pattern>` 타일, 규칙 하나에 선언 256개 초과, DOCTYPE 사용자 정의 엔티티를 속성 값·`<style>`에서 쓰는 문서는 `TooLarge`/`Corrupt`로 거부한다(실제 SVG 일부가 거부될 수 있다. 범주 전체는 D-177). 못 막는 것: 상한 안에서도 렌더가 30초 이상 걸리는 문서(취소 불가), 시스템 글꼴 로딩(183 MiB·1.7 s), 의존 크레이트의 알려지지 않은 패닉·abort. 켜는 조건 = 하위 프로세스 격리(사용자 판단 대기): 켠 빌드를 내보내지 않는다 |
 | nasm (선택) | **정지 AVIF 기능(`--features avif`, 기본 꺼짐: rav1d가 깨진 AV1 입력에서 프로세스를 abort한다, D-152)을 x86_64에서 켤 때만** nasm ≥ 2.14가 필요하다(`brew install nasm`·`choco install nasm`). 없으면 "NASM build failed"로 빌드가 멈춘다(x86_64-apple-darwin·x86_64-pc-windows-msvc `cargo check`로 확인). arm64 빌드는 순수 Rust라 필요 없다. 기본 빌드는 nasm을 쓰지 않는다 |
 
 ## 빌드와 검증

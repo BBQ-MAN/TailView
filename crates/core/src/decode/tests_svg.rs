@@ -26,6 +26,7 @@ fn px(img: &DecodedImage, x: u32, y: u32) -> [u8; 4] {
     img.still().and_then(|p| p.rgba8_at(x, y)).unwrap()
 }
 
+#[track_caller]
 fn kind_of(svg: &str) -> ErrorKind {
     decode(svg.as_bytes(), &opts_screen(64))
         .expect_err("거부돼야 한다")
@@ -530,10 +531,7 @@ fn flat_reference_chains_on_elements_with_their_own_id_are_rejected() {
     }
     for kind in ["mask", "clip", "pattern", "filter", "use"] {
         let d = flat_chain_doc(kind, 4);
-        assert!(
-            limited(move || super::svg_scan::scan(&d, true).is_ok()),
-            "{kind}"
-        );
+        assert!(limited(move || super::svg::precheck(&d).is_ok()), "{kind}");
     }
 }
 
@@ -546,10 +544,7 @@ fn a_style_attribute_of_nested_style_keys_does_not_recurse() {
             "style:".repeat(n)
         );
         // 크래시·멈춤 없이 끝나면 된다(문서 자체는 올바른 SVG라 통과한다).
-        assert!(
-            limited(move || super::svg_scan::scan(&d, true).is_ok()),
-            "{n}"
-        );
+        assert!(limited(move || super::svg::precheck(&d).is_ok()), "{n}");
     }
 }
 
@@ -619,13 +614,13 @@ fn style_attribute_layers_and_scratch_reserve_the_layer_canvases() {
         "<g style=\"mix-blend-mode:multiply;fill-opacity:0.5\">".repeat(3),
         "</g>".repeat(3)
     ));
-    let scan = super::svg_scan::scan(&s, true).unwrap();
+    let scan = super::svg::precheck(&s).unwrap().0;
     assert_eq!(scan.layers, 3, "fill-opacity는 레이어가 아니다");
-    let flat = super::svg_scan::scan(
-        &doc("<rect width=\"9\" height=\"9\" fill-opacity=\"0.5\"/>"),
-        true,
-    )
-    .unwrap();
+    let flat = super::svg::precheck(&doc(
+        "<rect width=\"9\" height=\"9\" fill-opacity=\"0.5\"/>",
+    ))
+    .unwrap()
+    .0;
     assert_eq!(flat.layers, 0);
 }
 
@@ -638,7 +633,8 @@ fn filter_and_css_time_bombs_are_rejected_by_the_prescan() {
     };
     assert_eq!(kind_of(&blur("100000")), ErrorKind::TooLarge);
     assert_eq!(kind_of(&blur("1e9 5")), ErrorKind::TooLarge);
-    assert_eq!(kind_of(&blur("NaN")), ErrorKind::TooLarge);
+    // 파서가 숫자로 읽지 못하는 값은 비용이 없다(검사는 파서가 푼 값을 본다, D-177).
+    assert!(decode(blur("NaN").as_bytes(), &opts_screen(32)).is_ok());
     assert!(decode(blur("5").as_bytes(), &opts_screen(32)).is_ok());
     let morph = doc(
         "<filter id=\"f\"><feMorphology radius=\"100000\"/></filter><rect width=\"9\" height=\"9\" filter=\"url(#f)\"/>",
@@ -653,7 +649,7 @@ fn filter_and_css_time_bombs_are_rejected_by_the_prescan() {
     assert!(decode(turb(4).as_bytes(), &opts_screen(32)).is_ok());
     // 프리미티브 총수·필터를 거는 요소 수.
     let prims = doc(&format!(
-        "<filter id=\"f\">{}</filter>",
+        "<filter id=\"f\">{}</filter><rect width=\"9\" height=\"9\" filter=\"url(#f)\"/>",
         "<feOffset/>".repeat(600)
     ));
     assert_eq!(kind_of(&prims), ErrorKind::TooLarge);

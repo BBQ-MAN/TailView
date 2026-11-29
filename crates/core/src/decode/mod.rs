@@ -52,6 +52,8 @@ mod svg;
 #[cfg(feature = "svg")]
 mod svg_scan;
 mod svg_sniff;
+#[cfg(feature = "svg")]
+mod svg_tree;
 
 /// 지원하는 파일 형식(내용으로 판별, 확장자는 보지 않는다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1052,6 +1054,15 @@ mod tests_raw;
 #[cfg(test)]
 #[cfg(feature = "svg")]
 mod tests_svg;
+#[cfg(test)]
+#[cfg(feature = "svg")]
+mod tests_svg2;
+#[cfg(test)]
+#[cfg(feature = "svg")]
+mod tests_svg3;
+#[cfg(test)]
+#[cfg(feature = "svg")]
+mod tests_svg_fuzz;
 #[cfg(test)]
 pub(crate) mod testvec;
 #[cfg(test)]

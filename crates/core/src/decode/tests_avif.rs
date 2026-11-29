@@ -140,15 +140,15 @@ fn irot_and_imir_become_the_exif_orientation_in_property_order() {
     assert_eq!(o(vec![irot(1)]), Orientation::Rotate270);
     assert_eq!(o(vec![irot(2)]), Orientation::Rotate180);
     assert_eq!(o(vec![irot(3)]), Orientation::Rotate90);
-    assert_eq!(o(vec![imir(0)]), Orientation::FlipH);
-    assert_eq!(o(vec![imir(1)]), Orientation::FlipV);
-    assert_eq!(
-        o(vec![irot(1), imir(0)]),
-        Orientation::FlipH.compose(Orientation::Rotate270)
-    );
+    // `imir`의 `mode` 0은 상하 뒤집기(D-175: libavif 1.4.2·ffmpeg 대조).
+    assert_eq!(o(vec![imir(0)]), Orientation::FlipV);
+    assert_eq!(o(vec![imir(1)]), Orientation::FlipH);
+    // 기준 값(libavif): irot 1 + imir 0 = EXIF 5, irot 1 + imir 1 = EXIF 7.
+    assert_eq!(o(vec![irot(1), imir(0)]), Orientation::Transpose);
+    assert_eq!(o(vec![irot(1), imir(1)]), Orientation::Transverse);
     assert_eq!(
         o(vec![imir(0), irot(1)]),
-        Orientation::Rotate270.compose(Orientation::FlipH)
+        Orientation::Rotate270.compose(Orientation::FlipV)
     );
 }
 

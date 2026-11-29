@@ -45,7 +45,7 @@ libc = { workspace = true }
 default = ["jxr"]
 jxr = ["dep:jxr", "dep:rayon"]
 avif = ["dep:avif-decode", "dep:avif-parse"]
-# SVG(기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). 선검사 방어는 모두 구현돼 있다.
+# SVG(기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). 선검사(글자 1단계 + 파서가 푼 트리 2단계, D-177)는 알려진 부류만 막는다: 켜는 조건은 하위 프로세스 격리.
 svg = ["dep:resvg"]
 
 [lints]

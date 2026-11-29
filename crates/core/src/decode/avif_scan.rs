@@ -455,12 +455,12 @@ fn rot(angle: u8) -> Orientation {
     }
 }
 
-/// `imir`: 0 = 세로축 기준(좌우), 1 = 가로축 기준(상하).
-fn mirror(axis: u8) -> Orientation {
-    if axis & 1 == 0 {
-        Orientation::FlipH
-    } else {
+/// `imir`의 `mode`: 0 = 상하 뒤집기, 1 = 좌우 뒤집기(HEIF 개정판·libavif·ffmpeg의 해석, D-175).
+fn mirror(mode: u8) -> Orientation {
+    if mode & 1 == 0 {
         Orientation::FlipV
+    } else {
+        Orientation::FlipH
     }
 }
 

@@ -1,6 +1,7 @@
 //! SVG 연결(M9c·D-120). 렌더는 `resvg`(usvg 파싱 + tiny-skia). 래스터는 배경 투명 RGBA8이다(체크무늬·배경색은 보기 쪽 몫).
 //! 안전 규칙:
-//! - 문서는 먼저 `svg_scan.rs`가 훑어 요소 수·깊이·크기 선언·엔티티·`use` 팽창에 상한을 건다. 입력은 ≤ 20 MiB(`svgz`는 푼 크기).
+//! - 문서는 먼저 `svg_scan.rs`가 훑어 요소 수·깊이·크기 선언·엔티티·`use` 팽창·파싱 비용에 상한을 걸고, 파서(usvg)가 푼 트리를 `svg_tree.rs`가 한 번 더 재서
+//!   필터·패턴·레이어의 렌더 비용에 상한을 건다(D-177). 입력은 ≤ 20 MiB(`svgz`는 푼 크기).
 //! - **외부 참조 차단**: usvg `Options.resources_dir`는 없고, `<image href>`의 해석기는 문자열(파일·`file://`·`http://`·상대 경로)도 데이터 URL도 항상 `None`이다.
 //!   resvg의 `raster-images` 기능도 끈다(D-158): `<image>`는 그려지지 않고 나머지 문서만 그려진다(PNG·JPEG 데이터 URL 폭탄·중첩 SVG 이미지 재귀가 없다).
 //! - 레이어 메모리(D-158): resvg는 불투명도·마스크·필터·클립 레이어마다 캔버스 크기 픽스맵을 만든다. (레이어 수 + 1) × 캔버스 바이트가 `LAYER_BYTES_MAX` 안에 들도록
@@ -12,6 +13,7 @@
 
 use super::svg_scan::{DEPTH_MAX, SvgScan, scan};
 use super::svg_sniff::{inflate, is_gzip};
+use super::svg_tree;
 use super::{DecodeOptions, Plan};
 use super::{ErrorKind, Format, ImageInfo, ViewerError, err, plan};
 use crate::limits::Limits;
@@ -29,6 +31,8 @@ const FIT_SIDE: f64 = 2048.0;
 const RASTER_SIDE_MAX: f64 = 8192.0;
 /// (레이어 수 + 1) × 캔버스 바이트의 상한. 넘으면 래스터를 줄인다.
 const LAYER_BYTES_MAX: u64 = 256 << 20;
+/// 일감(캔버스 한 장 크기 픽셀 처리 횟수, 1회 = 10 ns/픽셀) × 픽셀의 상한 = 약 2.7초(10초 시한에 느린 기계·여유를 둔다). 넘으면 래스터를 줄인다(D-177).
+const WORK_PIXELS_MAX: u64 = 1 << 28;
 /// usvg·roxmltree 트리가 입력의 몇 배인지 어림(실측 D-153).
 const TREE_FACTOR: u64 = 16;
 const SCRATCH_FIXED: u64 = 4 << 20;
@@ -70,14 +74,32 @@ fn native_size(s: &SvgScan, limits: &Limits) -> (u32, u32) {
     }
     let dim = |v: f64, k: f64| ((v * k).round().clamp(1.0, side)) as u32;
     let (w, h) = (dim(s.width, k), dim(s.height, k));
-    let bytes = (u64::from(w) * u64::from(h) * 4).saturating_mul(u64::from(s.layers) + 1);
-    if bytes <= LAYER_BYTES_MAX {
+    // 메모리((레이어 + 1) × 캔버스 바이트)와 시간(일감 × 픽셀) 중 더 빡빡한 상한에 맞춰 줄인다. 일감의 `k²` 몫은 변 길이의 네제곱으로 줄므로 이분 탐색한다.
+    let (w0, h0) = (f64::from(w), f64::from(h));
+    let size = |t: f64| ((w0 * t).floor().max(1.0), (h0 * t).floor().max(1.0));
+    let over = |t: f64| {
+        let (w, h) = size(t);
+        let px = w * h;
+        let k = w / s.width;
+        let mem = px * 4.0 * (f64::from(s.layers) + 1.0);
+        let time = px * (s.work.max(1.0) + s.work_k2 * k * k);
+        (mem / LAYER_BYTES_MAX as f64).max(time / WORK_PIXELS_MAX as f64)
+    };
+    if over(1.0) <= 1.0 {
         return (w, h);
     }
-    let shrink = (LAYER_BYTES_MAX as f64 / bytes as f64).sqrt();
-    // 내림: 반올림하면 상한을 조금 넘을 수 있다.
-    let down = |v: f64| ((v * k * shrink).floor().clamp(1.0, side)) as u32;
-    (down(s.width), down(s.height))
+    // 내림: 반올림하면 상한을 조금 넘을 수 있다(`lo`는 늘 상한 안인 쪽).
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0;
+        if over(mid) <= 1.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let (w, h) = size(lo);
+    (w as u32, h as u32)
 }
 
 /// 머리 또는 전체로 알아낸 정보(형식·원본 크기·예약). 머리만 본 `probe`는 요소·레이어 수를 몰라 예약은 읽은 입력 길이 기준이다.
@@ -85,6 +107,17 @@ pub(super) fn probe(bytes: &[u8], limits: &Limits, whole: bool) -> Result<ImageI
     let text = text_of(bytes, whole)?;
     let s = scan(&text, whole)?;
     probe_of(&s, &text, limits)
+}
+
+/// 시험용: 두 단계 선검사를 거친 뒤 렌더하지 않고 래스터 크기(레이어·일감 예산으로 줄인)만 돌려준다.
+#[cfg(test)]
+pub(super) fn planned_size(
+    text: &str,
+    limits: &Limits,
+) -> Result<(u32, u32, SvgScan), ViewerError> {
+    let (s, _tree) = precheck(text)?;
+    let info = probe_of(&s, text, limits)?;
+    Ok((info.width, info.height, s))
 }
 
 fn probe_of(s: &SvgScan, text: &str, limits: &Limits) -> Result<ImageInfo, ViewerError> {
@@ -109,11 +142,10 @@ fn probe_of(s: &SvgScan, text: &str, limits: &Limits) -> Result<ImageInfo, Viewe
 /// 래스터 한 장. `plan`이 화면 크기·버퍼 상한으로 줄인 크기로 직접 그린다.
 pub(super) fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
     let text = text_of(bytes, true)?;
-    let s = scan(&text, true)?;
+    let (s, tree) = precheck(&text)?;
+    opts.cancel.check()?;
     let info = probe_of(&s, &text, &opts.limits)?;
     let p = plan(&info, opts)?;
-    opts.cancel.check()?;
-    let tree = parse(&text, s.has_text)?;
     opts.cancel.check()?;
     let bytes = render(&tree, &p)?;
     opts.cancel.check()?;
@@ -136,6 +168,15 @@ pub(super) fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage,
         orientation: crate::orientation::Orientation::Normal,
         level: p.level,
     })
+}
+
+/// 선검사 두 단계(D-177): 글자를 훑어 파싱 비용을 막고(`svg_scan`), 파서가 푼 트리로 렌더 비용을 잰다(`svg_tree`). 렌더 전에 거부해야 하는 입력은 여기서 `Err`다.
+pub(super) fn precheck(text: &str) -> Result<(SvgScan, usvg::Tree), ViewerError> {
+    let mut s = scan(text, true)?;
+    let tree = parse(text, s.has_text)?;
+    let cost = svg_tree::cost(&tree)?;
+    (s.layers, s.work, s.work_k2) = (cost.layers, cost.work, cost.work_k2);
+    Ok((s, tree))
 }
 
 fn parse(text: &str, has_text: bool) -> Result<usvg::Tree, ViewerError> {

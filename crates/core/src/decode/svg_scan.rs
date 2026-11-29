@@ -1,25 +1,23 @@
-//! SVG 선검사(M9c·D-120). `usvg`(roxmltree)가 문서를 읽기 **전에** `quick-xml`로 한 번 훑어 상한을 건다. 훑기는 사건 단위라 메모리가 입력 크기를
-//! 넘지 않고 문서 트리를 만들지 않는다:
+//! SVG 선검사 1단계(M9c·D-120·D-177). `usvg`(roxmltree)가 문서를 읽기 **전에** `quick-xml`로 한 번 훑어 **파싱 비용**에 상한을 건다. 훑기는 사건 단위라 메모리가
+//! 입력 크기를 넘지 않고 문서 트리를 만들지 않는다. **렌더 비용**(필터·패턴·레이어 크기)은 여기서 글자로 짐작하지 않는다: 파서가 푼 트리를 `svg_tree.rs`가 잰다(2단계).
+//! - 이 훑기가 보는 값은 파서(roxmltree)가 보는 값과 같아야 한다(D-177): 속성 값은 `normalized_value`로(미리 정의된 엔티티·문자 참조 `&#56;`·공백 정규화), `<style>` 글은
+//!   `Text`·`CData`·`GeneralRef`를 이어 붙여 푼 뒤에만 본다. DOCTYPE 엔티티는 값이 짧고(≤ `ENTITY_VALUE_MAX`) `&`·`<`를 품지 않아야 하며(재귀 팽창·엔티티가 만드는 요소 불가)
+//!   `SYSTEM`·`PUBLIC`은 거부하고, **`xmlns*` 속성 밖의 속성 값과 `<style>` 안에서는 사용자 정의 엔티티 참조를 거부한다**(`xmlns="&ns_svg;"`만 허용: Illustrator식 문서).
 //! - 요소 수 ≤ `ELEMENTS_MAX`, 중첩 깊이 ≤ `DEPTH_MAX`(usvg의 `max_depth`도 같은 값), 루트는 `svg`.
 //! - 크기 선언(`width`·`height`·`viewBox`)은 유한하고 0보다 크며 `SIZE_DECL_MAX` 이하여야 한다(NaN·음수·0·거대 거부). 계산은 f64.
-//! - DOCTYPE: 엔티티는 값이 짧고(≤ `ENTITY_VALUE_MAX`) `&`를 품지 않아야 하며(중첩·재귀 팽창 불가) `SYSTEM`·`PUBLIC`(외부 엔티티)은 거부한다.
-//!   일반 엔티티 참조(`&이름;`, 미리 정의된 `&amp;` 등과 숫자 참조는 제외)는 문서 전체에서 `ENTITY_REFS_MAX`번까지: 팽창량 ≤ 256 B × 1000.
+//! - 일반 엔티티 참조(`&이름;`, 미리 정의된 `&amp;` 등과 숫자 참조는 제외)는 문서 전체에서 `ENTITY_REFS_MAX`번까지: 팽창량 ≤ 256 B × 1000.
 //! - `<use>` 팽창: 요소의 `id`별 부분 트리 크기를 모아 `use` 연결 그래프로 "펼친 뒤 요소 수"를 계산한다(메모, 순환은 거부). `WEIGHT_MAX` 초과 거부.
-//!   usvg는 `use` 부분 트리를 복사해 펼치므로(깊이만 제한) 열 겹 × 열 개 같은 곱셈 팽창을 여기서 막는다.
-//! - 머리만 읽은 입력(`!whole`)은 루트 시작 태그에서 멈춘다(크기만 필요한 `probe`).
-//!
 //! - 참조 그래프(D-158): 모든 속성·`<style>`의 `url(#id)`와 `href="#id"`를 "가장 가까운 `id` 조상 → 대상" 간선으로 모으고(구조 간선은 무게 0), 반복(비재귀) 깊이 우선으로
 //!   사슬 깊이 ≤ `CHAIN_MAX`(usvg·resvg는 참조마다 재귀해 사슬이 길면 스택이 넘친다)와 펼친 참조 수 ≤ `WEIGHT_MAX`(분기하는 사슬의 지수 시간)를 잰다.
-//! - 레이어(불투명도·마스크·필터·클립·혼합·격리) 중첩 깊이 + 사슬 깊이가 `SvgScan.layers`다(resvg는 레이어마다 캔버스 크기 픽스맵을 만든다: 호출자가 래스터를 줄인다).
-//! - 필터·CSS 선검사: 필터 프리미티브 ≤ `FILTER_PRIMS_MAX`, 필터를 거는 요소 ≤ `FILTERED_MAX`, `stdDeviation` ≤ `BLUR_MAX`, `radius` ≤ `MORPH_MAX`, `numOctaves` ≤ `OCTAVES_MAX`,
-//!   `<style>` ≤ `STYLE_MAX` 바이트·(규칙 수 × 요소 수) ≤ `WEIGHT_MAX`(usvg의 CSS 맞춤은 이차 시간).
-//!
-//! 이것으로도 렌더 시간 폭탄을 다 막지는 못한다(필터 영역 크기·CSS 클래스로 거는 레이어는 안 센다; `CancelToken`을 확인할 곳이 없다). 렌더는 작업 스레드에서만 돌고 바깥의 10초 시한이 버린다(D-153·D-158).
+//! - 파싱 시간·메모리(D-175·D-177): `style` 속성·`<style>` 규칙 하나의 선언 ≤ `STYLE_DECLS_MAX`(usvg 파싱이 이차 시간), 문서 전체 `style` 속성 바이트 ≤
+//!   `STYLE_ATTR_TOTAL_MAX`, `<style>` ≤ `STYLE_MAX` 바이트·(규칙 수 × 요소 수) ≤ `WEIGHT_MAX`(usvg의 CSS 맞춤은 이차 시간), 괄호 `(` 수(속성 값 하나 ≤ `PARENS_VALUE_MAX`,
+//!   문서 ≤ `PARENS_TOTAL_MAX`: `filter` 값의 함수 하나가 파서에서 프리미티브 하나가 되므로 이것이 파싱 메모리의 상한이다).
+//! - 머리만 읽은 입력(`!whole`)은 루트 시작 태그에서 멈춘다(크기만 필요한 `probe`).
 
 use super::err;
 use crate::error::{ErrorKind, ViewerError};
-use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const ELEMENTS_MAX: u64 = 100_000;
@@ -34,12 +32,14 @@ const WEIGHT_MAX: u64 = 1_000_000;
 const CHAIN_MAX: u32 = 32;
 /// 참조 간선(속성·`<style>`에서 나온 것) 총수 상한.
 const REFS_MAX: usize = 200_000;
-const FILTER_PRIMS_MAX: u64 = 512;
-const FILTERED_MAX: u64 = 512;
-const BLUR_MAX: f64 = 256.0;
-const MORPH_MAX: f64 = 64.0;
-const OCTAVES_MAX: f64 = 8.0;
+/// `style` 속성·`<style>` 규칙 하나의 선언 수 상한(usvg 파싱이 선언 수에 이차 시간).
+const STYLE_DECLS_MAX: u64 = 256;
+/// 문서 전체 `style` 속성 바이트 상한(요소당 상한이 있어 선형이다: Inkscape식 요소마다 `style`을 허용하는 넉넉한 값).
+const STYLE_ATTR_TOTAL_MAX: usize = 8 << 20;
 const STYLE_MAX: usize = 256 * 1024;
+/// 속성 값 하나·문서 전체의 `(` 수(함수 호출 하나가 파서에서 필터 프리미티브·변환 하나가 된다).
+const PARENS_VALUE_MAX: usize = 4096;
+const PARENS_TOTAL_MAX: usize = 1 << 20;
 /// 크기를 정하지 못하면 usvg와 같이 100x100.
 const DEFAULT_SIDE: f64 = 100.0;
 
@@ -51,12 +51,18 @@ pub(super) struct SvgScan {
     pub(super) height: f64,
     /// `<text>`가 있다(시스템 글꼴 목록이 필요하다).
     pub(super) has_text: bool,
-    /// 동시에 살 수 있는 캔버스 크기 레이어 수의 어림(레이어 중첩 + 참조 사슬). 머리만 본 훑기는 0.
+    /// 동시에 살 수 있는 캔버스 크기 레이어 수의 어림과 캔버스 한 장 크기 픽셀 처리 횟수의 어림(`svg_tree::Cost`). 1단계는 0이고 2단계가 채운다.
     pub(super) layers: u32,
+    pub(super) work: f64,
+    pub(super) work_k2: f64,
 }
 
 fn corrupt(why: &str) -> ViewerError {
     err(ErrorKind::Corrupt, why.to_owned())
+}
+
+fn too_large(what: &str) -> ViewerError {
+    err(ErrorKind::TooLarge, what.to_owned())
 }
 
 /// 입력 전체(`whole`) 또는 머리를 훑는다. `text`는 UTF-8 문서(BOM 없음).
@@ -75,14 +81,15 @@ pub(super) fn scan(text: &str, whole: bool) -> Result<SvgScan, ViewerError> {
             }
             Ok(Event::Empty(e)) => {
                 root = Some(st.open(&e, root)?);
-                st.close();
+                st.close()?;
                 if !whole {
                     break;
                 }
             }
-            Ok(Event::End(_)) => st.close(),
-            Ok(Event::Text(t)) => st.text(t.as_ref())?,
-            Ok(Event::CData(t)) => st.text(t.as_ref())?,
+            Ok(Event::End(_)) => st.close()?,
+            Ok(Event::Text(t)) => st.text(&String::from_utf8_lossy(t.as_ref()))?,
+            Ok(Event::CData(t)) => st.text(&String::from_utf8_lossy(t.as_ref()))?,
+            Ok(Event::GeneralRef(r)) => st.reference(&r)?,
             Ok(Event::Eof) => break,
             Ok(_) => {}
             Err(_) => return Err(corrupt("SVG XML is not well-formed")),
@@ -93,7 +100,7 @@ pub(super) fn scan(text: &str, whole: bool) -> Result<SvgScan, ViewerError> {
     if whole {
         refs_ok(text.as_bytes())?;
         st.expansion_ok()?;
-        scan.layers = st.limits_ok()?;
+        st.limits_ok()?;
     }
     Ok(scan)
 }
@@ -105,11 +112,10 @@ struct Frame {
     count: u64,
     /// 이 `id`를 처음 연 요소다(usvg의 `id_map`은 문서 순서 첫 요소).
     first: bool,
-    layer: bool,
     style: bool,
 }
 
-/// 훑는 중의 상태: 요소·깊이 수, `id` 부분 트리 크기, `use` 연결, 참조 그래프, 필터·CSS 개수.
+/// 훑는 중의 상태: 요소·깊이 수, `id` 부분 트리 크기, `use` 연결, 참조 그래프, CSS·괄호 개수.
 #[derive(Default)]
 struct State {
     elements: u64,
@@ -123,31 +129,39 @@ struct State {
     /// 같은 키 → (대상 `id`, 무게). 참조(`url(#id)`·`href`)는 무게 1, `id` 요소의 구조상 자식은 무게 0.
     adj: BTreeMap<String, Vec<(String, u32)>>,
     ref_total: usize,
-    layer_depth: u32,
-    layer_max: u32,
-    filter_prims: u64,
-    filtered: u64,
+    /// 지금 읽는 `<style>`의 풀린 글(끝나면 한 번에 본다).
+    css: String,
     style_bytes: usize,
     style_rules: u64,
+    style_attr_bytes: usize,
+    parens: usize,
 }
 
 impl State {
     fn open(&mut self, e: &BytesStart<'_>, root: Option<SvgScan>) -> Result<SvgScan, ViewerError> {
         self.elements += 1;
         if self.elements > ELEMENTS_MAX {
-            return Err(err(ErrorKind::TooLarge, "SVG has too many elements"));
+            return Err(too_large("SVG has too many elements"));
         }
         if self.stack.len() >= usize::try_from(DEPTH_MAX).unwrap_or(usize::MAX) {
-            return Err(err(ErrorKind::TooLarge, "SVG nesting is too deep"));
+            return Err(too_large("SVG nesting is too deep"));
         }
         let name = e.local_name();
         let name = name.as_ref();
-        let attrs = Attrs::of(e);
+        let attrs = Attrs::of(e)?;
         if root.is_none() && name != b"svg" {
             return Err(err(ErrorKind::UnsupportedFormat, "not an SVG document"));
         }
         self.has_text |= name == b"text";
-        self.filter_checks(name, &attrs)?;
+        self.style_attr_bytes = self.style_attr_bytes.saturating_add(attrs.style_bytes);
+        self.parens = self.parens.saturating_add(attrs.parens);
+        if attrs.style_decls > STYLE_DECLS_MAX
+            || self.style_attr_bytes > STYLE_ATTR_TOTAL_MAX
+            || attrs.parens > PARENS_VALUE_MAX
+            || self.parens > PARENS_TOTAL_MAX
+        {
+            return Err(too_large("SVG attribute values are too large"));
+        }
         let ancestor = self.container();
         let first = attrs
             .id
@@ -167,15 +181,10 @@ impl State {
         if let (true, Some(id)) = (first, &attrs.id) {
             self.adj.entry(ancestor).or_default().push((id.clone(), 0));
         }
-        if attrs.layer {
-            self.layer_depth += 1;
-            self.layer_max = self.layer_max.max(self.layer_depth);
-        }
         self.stack.push(Frame {
             id: attrs.id.clone(),
             count: 1,
             first,
-            layer: attrs.layer,
             style: name == b"style",
         });
         match root {
@@ -184,20 +193,21 @@ impl State {
         }
     }
 
-    /// 요소를 닫는다: 부분 트리 크기를 부모에 더하고, `id`가 있으면 기록한다(문서 순서 첫 요소가 이긴다).
-    fn close(&mut self) {
+    /// 요소를 닫는다: 부분 트리 크기를 부모에 더하고, `id`가 있으면 기록한다(문서 순서 첫 요소가 이긴다). `<style>`이면 모은 글을 본다.
+    fn close(&mut self) -> Result<(), ViewerError> {
         let Some(f) = self.stack.pop() else {
-            return;
+            return Ok(());
         };
-        if f.layer {
-            self.layer_depth = self.layer_depth.saturating_sub(1);
-        }
         if let Some(parent) = self.stack.last_mut() {
             parent.count = parent.count.saturating_add(f.count);
+        }
+        if f.style {
+            self.css_done()?;
         }
         if let (true, Some(id)) = (f.first, f.id) {
             self.sizes.insert(id, f.count);
         }
+        Ok(())
     }
 
     /// 가장 가까운 `id` 조상(없으면 빈 문자열).
@@ -212,49 +222,67 @@ impl State {
     fn add_ref(&mut self, from: &str, to: String) -> Result<(), ViewerError> {
         self.ref_total += 1;
         if self.ref_total > REFS_MAX {
-            return Err(err(ErrorKind::TooLarge, "SVG has too many references"));
+            return Err(too_large("SVG has too many references"));
         }
         self.adj.entry(from.to_owned()).or_default().push((to, 1));
         Ok(())
     }
 
-    /// `<style>` 안 글: 바이트·규칙 수를 세고 `url(#id)`를 참조로 모은다.
-    fn text(&mut self, raw: &[u8]) -> Result<(), ViewerError> {
+    /// `<style>` 안 글(풀린 것)을 모은다.
+    fn text(&mut self, s: &str) -> Result<(), ViewerError> {
         if !self.stack.last().is_some_and(|f| f.style) {
             return Ok(());
         }
-        self.style_bytes = self.style_bytes.saturating_add(raw.len());
+        self.style_bytes = self.style_bytes.saturating_add(s.len());
         if self.style_bytes > STYLE_MAX {
-            return Err(err(ErrorKind::TooLarge, "SVG style sheet is too large"));
+            return Err(too_large("SVG style sheet is too large"));
         }
-        self.style_rules += raw.iter().filter(|c| **c == b'{').count() as u64;
-        let container = self.container();
-        for to in url_ids(&String::from_utf8_lossy(raw)) {
-            self.add_ref(&container, to)?;
-        }
+        self.css.push_str(s);
         Ok(())
     }
 
-    /// 필터 프리미티브·필터를 거는 요소 수와 비용 매개변수(`stdDeviation`·`radius`·`numOctaves`) 상한.
-    fn filter_checks(&mut self, name: &[u8], a: &Attrs) -> Result<(), ViewerError> {
-        if name.starts_with(b"fe") {
-            self.filter_prims += 1;
+    /// `<style>` 안의 엔티티·문자 참조: 문자 참조와 미리 정의된 다섯 개는 풀어서 모으고 사용자 정의 엔티티는 거부한다.
+    fn reference(&mut self, r: &BytesRef<'_>) -> Result<(), ViewerError> {
+        if !self.stack.last().is_some_and(|f| f.style) {
+            return Ok(());
         }
-        if a.filtered {
-            self.filtered += 1;
+        let ch = match r.resolve_char_ref() {
+            Ok(Some(c)) => c,
+            Ok(None) => match &**r {
+                b"amp" => '&',
+                b"lt" => '<',
+                b"gt" => '>',
+                b"quot" => '"',
+                b"apos" => '\'',
+                _ => return Err(corrupt("SVG style sheet uses an entity")),
+            },
+            Err(_) => {
+                return Err(corrupt(
+                    "SVG style sheet has an invalid character reference",
+                ));
+            }
+        };
+        self.text(ch.encode_utf8(&mut [0u8; 4]))
+    }
+
+    /// `<style>` 한 개가 끝났다: 규칙 수·규칙마다 선언 수·괄호·`url(#id)` 참조.
+    fn css_done(&mut self) -> Result<(), ViewerError> {
+        let css = std::mem::take(&mut self.css);
+        self.style_rules += css.matches('{').count() as u64;
+        // 규칙 하나의 선언 수: `}`로 끊은 조각마다 `;` 수 + 1(조각 하나가 선언 수의 상한을 넘지 않는다).
+        if css
+            .split('}')
+            .any(|rule| rule.matches(';').count() as u64 + 1 > STYLE_DECLS_MAX)
+        {
+            return Err(too_large("SVG style rule has too many declarations"));
         }
-        let too = |what: &str| err(ErrorKind::TooLarge, format!("SVG {what} is too large"));
-        if self.filter_prims > FILTER_PRIMS_MAX || self.filtered > FILTERED_MAX {
-            return Err(too("filter count"));
+        self.parens = self.parens.saturating_add(css.matches('(').count());
+        if self.parens > PARENS_TOTAL_MAX {
+            return Err(too_large("SVG attribute values are too large"));
         }
-        if a.std_dev > BLUR_MAX {
-            return Err(too("blur radius"));
-        }
-        if a.radius > MORPH_MAX {
-            return Err(too("morphology radius"));
-        }
-        if a.octaves > OCTAVES_MAX {
-            return Err(too("turbulence octaves"));
+        let container = self.container();
+        for to in url_ids(&css) {
+            self.add_ref(&container, to)?;
         }
         Ok(())
     }
@@ -330,25 +358,19 @@ impl State {
         Ok(sum)
     }
 
-    /// 끝 검사: CSS 이차 시간, 참조 사슬 깊이·펼친 참조 수. 돌려주는 값은 레이어 수 어림(중첩 + 사슬).
-    fn limits_ok(&self) -> Result<u32, ViewerError> {
+    /// 끝 검사: CSS 이차 시간, 참조 사슬 깊이·펼친 참조 수.
+    fn limits_ok(&self) -> Result<(), ViewerError> {
         if self.style_rules.saturating_mul(self.elements) > WEIGHT_MAX {
-            return Err(err(
-                ErrorKind::TooLarge,
-                "SVG style rules times elements is too large",
-            ));
+            return Err(too_large("SVG style rules times elements is too large"));
         }
         let (chain, expansions) = self.reference_graph();
         if chain > CHAIN_MAX {
-            return Err(err(ErrorKind::TooLarge, "SVG reference chain is too deep"));
+            return Err(too_large("SVG reference chain is too deep"));
         }
         if expansions > WEIGHT_MAX {
-            return Err(err(
-                ErrorKind::TooLarge,
-                "SVG reference expansion is too large",
-            ));
+            return Err(too_large("SVG reference expansion is too large"));
         }
-        Ok(self.layer_max.saturating_add(chain))
+        Ok(())
     }
 
     /// 참조 그래프의 (최장 사슬 무게, 펼친 참조 수). 반복 깊이 우선·메모. 순환은 되돌아오는 간선을 무시한다(usvg도 순환 참조를 끊는다).
@@ -415,7 +437,7 @@ impl State {
     }
 }
 
-/// 한 요소에서 쓰는 속성만.
+/// 한 요소에서 쓰는 속성만(값은 파서가 보는 것: 엔티티·문자 참조를 푼 뒤).
 #[derive(Default)]
 struct Attrs {
     id: Option<String>,
@@ -427,23 +449,28 @@ struct Attrs {
     view_box: Option<String>,
     /// 모든 속성의 `url(#id)`와 `href="#id"`가 가리키는 `id`.
     refs: Vec<String>,
-    /// 오프스크린 레이어를 만든다(`opacity`≠1·`mask`·`filter`·`clip-path`·`mix-blend-mode`·`isolation`, `style` 속성 안의 같은 속성 포함).
-    layer: bool,
-    /// `filter` 속성이 있다.
-    filtered: bool,
-    std_dev: f64,
-    radius: f64,
-    octaves: f64,
+    /// `style` 속성의 선언 수·바이트, 모든 속성 값의 `(` 수 가운데 가장 큰 값.
+    style_decls: u64,
+    style_bytes: usize,
+    parens: usize,
 }
 
 impl Attrs {
-    fn of(e: &BytesStart<'_>) -> Self {
+    fn of(e: &BytesStart<'_>) -> Result<Self, ViewerError> {
         let mut a = Self::default();
         for attr in e.attributes().flatten() {
-            let Ok(value) = std::str::from_utf8(&attr.value) else {
-                continue;
-            };
             let key = attr.key.as_ref();
+            // 네임스페이스 선언은 쓰지 않는다(`xmlns="&ns_svg;"` 같은 DOCTYPE 엔티티를 허용하는 유일한 자리).
+            if key.starts_with(b"xmlns") {
+                continue;
+            }
+            // 파서와 같은 값: 미리 정의된 엔티티·문자 참조를 풀고 줄바꿈·탭을 공백으로. 사용자 정의 엔티티·잘못된 참조는 거부한다.
+            let Ok(value) = attr.normalized_value(XmlVersion::Implicit1_0) else {
+                return Err(corrupt(
+                    "SVG attribute has an unknown entity or character reference",
+                ));
+            };
+            let value: &str = &value;
             let local = attr.key.local_name();
             // 첫 값이 이긴다.
             let slot = match (local.as_ref(), key) {
@@ -465,39 +492,14 @@ impl Attrs {
             } else {
                 a.refs.extend(url_ids(value));
             }
-            a.note(local.as_ref(), value);
+            a.parens = a.parens.max(value.matches('(').count());
+            if local.as_ref() == b"style" {
+                a.style_bytes = a.style_bytes.saturating_add(value.len());
+                a.style_decls += value.matches(';').count() as u64 + 1;
+            }
         }
         a.id = a.id.take().filter(|s| !s.is_empty());
-        a
-    }
-
-    /// 레이어·필터·비용 속성을 본다.
-    fn note(&mut self, name: &[u8], v: &str) {
-        let v = v.trim();
-        match name {
-            b"opacity" => self.layer |= v.parse::<f64>() != Ok(1.0),
-            b"mask" | b"clip-path" => self.layer |= v != "none",
-            b"filter" => {
-                self.filtered |= v != "none";
-                self.layer |= v != "none";
-            }
-            b"mix-blend-mode" => self.layer |= v != "normal",
-            b"isolation" => self.layer |= v == "isolate",
-            b"stdDeviation" => self.std_dev = self.std_dev.max(max_number(v)),
-            b"radius" => self.radius = self.radius.max(max_number(v)),
-            b"numOctaves" => self.octaves = self.octaves.max(max_number(v)),
-            b"style" => {
-                for decl in v.split(';') {
-                    // `style` 키는 되부르지 않는다: `style:style:…`가 입력 길이만큼 재귀해 스택이 넘친다.
-                    if let Some((k, val)) =
-                        decl.split_once(':').filter(|(k, _)| k.trim() != "style")
-                    {
-                        self.note(k.trim().as_bytes(), val);
-                    }
-                }
-            }
-            _ => {}
-        }
+        Ok(a)
     }
 
     /// `use`가 가리키는 값(앞뒤 공백은 usvg처럼 자른다).
@@ -509,17 +511,11 @@ impl Attrs {
     }
 }
 
-/// 공백·쉼표로 나눈 숫자 중 가장 큰 값(숫자가 아니면 0, 비유한이면 무한대로 보아 상한에 걸린다).
-fn max_number(v: &str) -> f64 {
-    v.split(|c: char| c == ',' || c.is_whitespace())
-        .filter_map(|s| s.parse::<f64>().ok())
-        .map(|n| if n.is_nan() { f64::INFINITY } else { n.abs() })
-        .fold(0.0, f64::max)
-}
-
-/// 글 안의 `url(#id)`들의 `id`.
+/// 글 안의 `url(#id)`들의 `id`(`url(`은 대소문자를 가리지 않고 찾는다: 모자라게 세는 쪽으로 틀리지 않는다).
 fn url_ids(s: &str) -> Vec<String> {
-    s.match_indices("url(")
+    let lower = s.to_ascii_lowercase();
+    lower
+        .match_indices("url(")
         .filter_map(|(i, _)| {
             let rest = s
                 .get(i + 4..)?
@@ -560,6 +556,8 @@ fn root_size(
         height: h,
         has_text: false,
         layers: 0,
+        work: 0.0,
+        work_k2: 0.0,
     })
 }
 
@@ -638,8 +636,11 @@ fn doctype_ok(d: &quick_xml::events::BytesText<'_>) -> Result<(), ViewerError> {
                 rest.find(quote).and_then(|j| rest.get(..j))
             })
             .unwrap_or_default();
-        if value.len() > ENTITY_VALUE_MAX || value.contains('&') {
-            return Err(corrupt("SVG entity value is too long or nested"));
+        // `<`: 엔티티가 요소를 만들면 선검사가 못 본다.
+        if value.len() > ENTITY_VALUE_MAX || value.contains(['&', '<']) {
+            return Err(corrupt(
+                "SVG entity value is too long, nested or has markup",
+            ));
         }
     }
     Ok(())
