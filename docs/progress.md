@@ -42,9 +42,15 @@
 | 16c | M9b PSD·PSB·J2K/JP2·JXL·JXR | tdd-guide(sonnet) | done | 평가 1회차 **FAIL 6.98**(JXL brotli 박스 폭탄 등), 보안 CRITICAL 1(JXL 프레임 사슬 스택 오버플로)·HIGH 2 → 2회차 수정, Rust 리뷰 HIGH 1(구조) → 3회차. 수정 뒤 재평가는 하지 않음. D-138~D-151. rust-version 1.99, 바이너리 +18.6%. 코어 1241. 커밋 385eedb |
 | 16d | M9c AVIF·SVG·UGOIRA·RAW 미리보기 | tdd-guide(sonnet) | done | 평가 1회차 **FAIL 6.85**, 보안 CRITICAL 1(SVG 참조 사슬)·HIGH 3 → 2회차, Rust 리뷰 HIGH 3(style 재귀 abort 등) → 3회차. **AVIF(rav1d abort)·SVG(렌더 취소 불가)는 기본 꺼짐 기능**. 수정 뒤 재평가는 하지 않음. D-152~D-161. 코어 기본 1274·기능 켬 1319. 커밋 8db87d6 |
 | 17 | M10 HEIC·CLIP | - | 미착수 | CLIP은 D-21 사용자 판단 대기, HEIC는 OS 디코더용 unsafe 격리 크레이트(D-26)·실기기 필요. 예산 판단으로 시작하지 않음 |
-| 18 | M11 색 관리·보기 처리 | - | 미착수 | 남은 예산으로 끝낼 수 없다고 판단(반쯤 하다 멈추지 않는 방침) |
+| 18 | M11 색 관리·보기 처리 | - | 5회차에서 완료 | 21행 참조 |
 | 19 | 4회차 보고서 | 직접 | done | docs/review/tailview-review-20261130.html |
+| 20a | M9b 재평가·수정 | viewer-evaluator·tdd-guide(sonnet) | done | 재평가 PASS 7.28(외부 도구 파일로 JXR·JXL 기본 켬 유지 확인) → 수정(애니메이션 JXL 회귀·PSD 투명도·JXR half·노이즈 예약, D-170) 재평가 PASS 7.98. 커밋 ddb1e38 |
+| 20b | M9c 재평가·수정 | viewer-evaluator·tdd-guide(sonnet) | done | 재평가 FAIL 6.80 → 수정 2회차 FAIL 6.93 → 수정 3회차(SVG 검사를 usvg 트리 기준 닫힌 목록으로) PASS 7.60. D-175~D-178. 남은 CRITICAL: 켠 빌드의 필터 안 필터 702 B abort(D-178, 기본 꺼짐이라 영향 없음). 커밋 400f400 |
+| 21 | M11 색 관리·보기 처리 | tdd-guide(sonnet) | done | 평가 PASS 8.1, Rust 리뷰 CRITICAL·HIGH 없음, 평가·리뷰 지적 3건 수정. D-162~D-169. 코어 1334·UI 317. awaiting-device(M11-01~03). 커밋 3d57cde |
+| 22 | AVIF·SVG 격리 설계 문서 | general-purpose(opus) | done | docs/design/subprocess-isolation.md, D-179. 구현은 다음 회차. 커밋 f900f35 |
+| 23 | 5회차 보고서 | 직접 | done | docs/review/tailview-review-20261130-3.html |
 
 ## 메모
 - 4회차: `target/eval-tmp/`(5.7 GB)와 리뷰어가 `/tmp`에 만든 161 MB는 끝에 삭제함. 삭제 훅(Fact-Forcing Gate)은 사실을 적은 뒤 **같은 명령을 한 번 더 보내면** 통과시킨다(첫 시도 직후 사실 제시만으로는 막힘). 하위 에이전트는 이를 우회하지 않고 남겼다.
-- 4회차: M9b·M9c는 수정 뒤 전체 재평가를 하지 않았다. 다음 회차 첫 일로 재평가.
+- 4회차: M9b·M9c는 수정 뒤 전체 재평가를 하지 않았다 → 5회차에서 재평가·수정 완료(20a·20b).
+- 5회차: 평가 PASS 뒤에만 커밋(M9b·M9c 수정, M11). 삭제 훅은 사실(대상·되돌리기·사용자 지시 원문)을 적고 같은 명령을 다시 보내면 통과.
