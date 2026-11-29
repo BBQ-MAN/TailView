@@ -15,6 +15,8 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained: eframe(accesskit/arboard) 경유, Linux 전용 경로" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained: 위와 같음" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: 위와 같음" },
+    # M9c(D-119·D-152): AVIF(기능 `avif`, rav1d 경유).
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained: rav1d 경유 빌드 시간 proc-macro, 취약점 아님(AVIF 기능, D-119)" },
 ]
 
 [licenses]
@@ -27,6 +29,10 @@ exceptions = [
     # Windows 클립보드(arboard 경유)와 그 의존. Boost 라이선스는 허용형.
     { crate = "clipboard-win", allow = ["BSL-1.0"] },
     { crate = "error-code", allow = ["BSL-1.0"] },
+    # M9c(D-119·D-152): AVIF(기능 `avif`). 의존성으로만 쓰고 고치지 않는다. 배포 고지에 소스 위치를 적는다.
+    { crate = "avif-parse", allow = ["MPL-2.0"] },
+    # rav1d 경유. 퍼블릭 도메인 헌정이라 제약 없음.
+    { crate = "to_method", allow = ["CC0-1.0"] },
 ]
 
 [licenses.private]

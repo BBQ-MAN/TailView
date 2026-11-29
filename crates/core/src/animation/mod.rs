@@ -8,10 +8,12 @@
 mod playback;
 mod scan;
 mod stream;
+pub(crate) mod ugoira;
 
 pub use playback::Playback;
 pub use scan::{may_animate, scan};
 pub use stream::{FrameSource, Ring, Step, Streamer, open_frames};
+pub use ugoira::scan_ugoira;
 
 use crate::cache::Reservation;
 use crate::decode::DecodeOptions;
@@ -49,6 +51,8 @@ pub enum AnimFormat {
     Gif,
     Apng,
     WebP,
+    /// ZIP + `animation.json`(M9c). 프레임은 ZIP 안 JPEG·PNG.
+    Ugoira,
 }
 
 /// 반복. `Times(n)`은 끝까지 n번 재생한다는 뜻이다.
@@ -403,3 +407,5 @@ pub fn decode_animated(
 pub(crate) mod testgen;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ugoira;

@@ -64,6 +64,8 @@ pub fn scan(bytes: &[u8]) -> Result<Option<AnimInfo>, ViewerError> {
         scan_apng(bytes)?
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         scan_webp(bytes)?
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        super::ugoira::scan_ugoira(bytes)?
     } else {
         None
     };
@@ -71,7 +73,7 @@ pub fn scan(bytes: &[u8]) -> Result<Option<AnimInfo>, ViewerError> {
 }
 
 /// 캔버스·프레임 공통 검사. 프레임 수 상한과 캔버스 상한은 여기서만 정한다.
-fn check_canvas(w: u32, h: u32) -> Result<bool, ViewerError> {
+pub(super) fn check_canvas(w: u32, h: u32) -> Result<bool, ViewerError> {
     if w == 0 || h == 0 {
         return Ok(false);
     }

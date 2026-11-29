@@ -60,3 +60,11 @@
 - 퍼징 중 찾은 회귀 입력 1개(`JXL_FEED_LOOP_REGRESSION`, 267바이트)는 위 JXL 벡터를 변이시킨 것이다.
 - 측정용 큰 파일(4096x3072 등)은 같은 도구로 `target/eval-tmp/`에 만들어 계수 할당기로 잰 뒤 지웠다(커밋 안 함).
 - **2회차 수정 시험**(`tests_m9b3.rs`, 파일·바이트 배열 추가 없음): JXL 프레임 머리·TOC를 비트로 직접 쓰고(`jxl_frame`: 실제 프레임 129바이트와 **바이트 단위로 같은 출력**을 먼저 확인), 원본 프레임의 자료 123바이트를 재사용해 참조 사슬 파일을 만든다. 3 GiB를 푸는 brotli 폭탄(`brotli_zero_bomb`: 기호 하나짜리 접두 부호, 메타블록 하나가 16 MiB)·내장 ICC 엔트로피 스트림(`jxl_icc_stream`)·J2K COD·COC·SOT(`j2k_cod`·`j2k_coc`·`j2k_stream`)·JXR 머리 플래그 변조는 전부 시험 코드가 비트·바이트로 쓴다. 측정용 4096×3072 회색·노이즈 RGBA 파일은 imagecodecs·Pillow로 `target/eval-tmp/samples2/`에 만들어 잰 뒤 남겨 두었다(커밋 안 함, 삭제 훅 방침상 지우지 않음).
+
+## M9c 포맷 시험 입력
+
+타사 이미지 없음. 전부 코드로 만들거나, 코드가 만든 그림을 도구로 한 번 인코딩한 작은 바이트 배열이다(저장소에 파일은 없다).
+- **AVIF**: `crates/core/src/decode/testvec_avif.rs`의 바이트 배열 3개(AV1 항목 59바이트 둘 + 알파 있는 완전한 AVIF 488바이트). 가로 빨강·세로 초록 그러데이션 16×8(파랑 128, 알파 있는 쪽은 가로로 알파 감소)을 **ravif 0.13.0(rav1e 0.8.1, 속도 10·화질 70, 8·10비트)**으로 인코딩한 결과다. 도구는 `target/eval-tmp/avifgen/`의 임시 크레이트(워크스페이스 의존성·개발 의존성 아님, `cargo build --release --offline`로 레지스트리 캐시만 썼다)였고 이미지 내용이 수식이라 저작권 대상이 아니다. 컨테이너는 `testgen_avif.rs`가 `ftyp`·`meta`(`hdlr`·`pitm`·`iloc`·`iinf`·`iprp`·`ipco`·`ipma`)·`mdat`를 바이트로 조립한다(`irot`·`imir`·`colr` 등 속성은 시험이 끼운다). 측정용 큰 파일(4096×2048·2048×1024 노이즈·알파 노이즈 등)은 같은 도구로 `target/eval-tmp/avif/`에 만들어 잰 뒤 남겨 두었다(커밋 안 함, 삭제 훅 방침상 지우지 않음).
+- **SVG**: 시험이 문자열로 쓴다(`tests_svg.rs`). svgz는 `flate2` 인코더, 데이터 URL 그림은 `image`의 PNG 인코더 + 자체 base64. 외부 참조 시험은 `target/eval-tmp/svg-ext/`에 PNG 한 장을 쓰고 읽히지 않음을 확인한다. 측정용 4.7 MB SVG(경로 45,000개)는 `target/eval-tmp/big.svg`(Python 한 번, 커밋 안 함).
+- **UGOIRA**: `archive::testgen::zip`(ZIP 조립) + `image` PNG 인코더 + 시험이 쓴 `animation.json`(`tests_ugoira.rs`).
+- **RAW**: `tests_raw.rs`가 TIFF IFD(DNG·NEF 모양, CR2 모양)·RAF 머리·CR3 상자·CRW CIFF 힙을 **바이트로 직접 조립**하고 미리보기 JPEG은 `testutil::jpeg`(image 인코더). 실제 카메라 파일이 아니다.

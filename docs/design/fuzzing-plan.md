@@ -76,3 +76,17 @@
 
 한계: PQ·HLG JXL, 애니메이션 JXL, 팔레트 JP2, ICC가 있는 JXL의 색 통과는 시험 벡터가 없어 실제 파일로 검증하지 못했다(코드 경로는 있다).
 
+
+### M9c 새 입력 시험(D-152~D-156)
+
+결정적 시험(`cargo test`; AVIF·SVG는 `--features avif,svg`, 둘 다 기본 꺼짐: D-152·D-158): `decode/tests_avif.rs`·`tests_svg.rs`·`tests_raw.rs`, `animation/tests_ugoira.rs`. 입력은 전부 코드 조립(AVIF의 AV1 자료만 `ravif`로 한 번 만든 59바이트 바이트 배열, `docs/assets.md`). 자체 변이 퍼징을 시험에 넣었다: 형식마다 모든 접두 잘림 + 무작위 변이 **1,100건 이상**(AVIF는 컨테이너 쪽 1,200건 + 접두 전부, SVG 1,100, UGOIRA 1,100, RAW 1,100, RAF·CR3·CRW 각 400 + 접두), 패닉(`ErrorKind::Internal`)이 하나라도 나오면 실패, 시간은 `limited`(30초 교착 감지)가 보고 벽시계 단언은 없다. **AVIF의 AV1 자료 안은 흔들지 않는다**(rav1d가 abort하기 때문, D-152).
+
+| 형식 | 입력 | 선검사(우리) | 크레이트에 맡김 | 기대 |
+|------|------|-------------|-----------------|------|
+| AVIF(`avif` 기능) | 상자 길이 `u32::MAX`·0x7FFFFFF0·0·1·7을 meta·iprp·ipco·mdat·iloc·iinf에, `iloc` 항목 수 65,535, `ispe` 65,536×2·30,000²·u32::MAX²·0, 순서 머리가 60,000² 선언, `ispe`와 디코드 크기 불일치, 항목 자료가 파일 밖, 알 수 없는 상자 10만 겹·속성 상자 5만 겹, 속성 100개, 모든 접두 잘림, 컨테이너 변이 | 상자 훑기(깊이 3 고정)·상한 전부·`ispe`·AV1 순서 머리 전부(`Limits`)·`iloc` 범위(파일 안)·`avis`·`grid` 거부 | AV1 디코드(rav1d). **선검사 못 하는 것: 깨진 AV1 자료 → 프로세스 abort(D-152)** | 오류 또는 선언 크기. 패닉 0(컨테이너 쪽) |
+| SVG(기능 `svg`) | 고유 크기 NaN·inf·음수·0·1e30·2000000·단위 오류·viewBox 이상 11종, **엔티티 폭탄(billion laughs)**·외부 엔티티(`SYSTEM`)·짧은 엔티티 5,000번 참조, `<g>` 1만 겹·요소 15만 개, **열 겹 × 열 개 `use` 팽창(10¹⁰)**·`use` 순환, 64 MiB 공백 svgz 폭탄(압축 200 KB 미만), 입력 20 MiB 초과, **외부 `href`(상대·절대 경로·`file://`·`http://`) 읽힘 여부**, 60,000² 선언 데이터 URL PNG·중첩 SVG 데이터 URL, 반경 1e9 블러 필터·0.0001 패턴, 접두 전부 + 변이 1,100 | `svg_scan.rs` 전부(요소·깊이·크기·엔티티·`use` 팽창)·입력·풀린 크기 상한·href 해석기·데이터 URL 래스터 머리 | 파싱(usvg)·렌더(resvg). **D-158 수정 2회차 추가**: 참조 사슬(마스크·클립·패턴·`feImage` 필터 7,000개)·분기 사슬 2^25·레이어 8겹 8192²·필터 프리미티브·`stdDeviation`·`radius`·`numOctaves`·CSS 규칙 × 요소 이차·`use` 우회 3종(접두사 `href`·`id` 중첩·앞 공백)·데이터 URL `<image>`(그려지지 않음, `raster-images` 끔). **선검사 못 하는 것: 필터 영역 크기·CSS 클래스로 거는 레이어·남은 시간 폭탄(취소 지점 없음, 10초 시한이 버린다, D-153·D-158)** | 오류 또는 투명 배경 RGBA8 |
+| UGOIRA | JSON 프레임 10,001개·JSON 1 MiB 초과·`[`×10만 중첩, 경로 탈출·절대·드라이브·`\` 이름·없는 파일·gif 확장자(건너뜀), 70 MiB 압축 폭탄 프레임·이미지 아닌 프레임·크기 다른 프레임·프레임이 UGOIRA ZIP(재귀), 접두 전부 + 변이 1,100 | JSON 크기·`meta::json` 한도·프레임 수·이름 정화·항목 크기·압축률·캔버스(64 MP)·내용 JPEG·PNG | ZIP 읽기(`zip`)·JPEG·PNG 디코드 | 오류, 쓸 프레임 < 2이면 UGOIRA 아님 |
+| RAW(TIFF 계열) | IFD 순환(다음·`SubIFDs` 자신), `SubIFDs` 100,000개, 오프셋 `u32::MAX`·길이 `u32::MAX`·범위 밖, 미리보기가 다른 RAW(재귀)·JPEG 아님·무손실 SOF3, 손상 미리보기, 접두 전부 + IFD 구역 변이 1,100 | IFD 훑기 전부 위 상한·구간·SOI·SOF 검사 | JPEG 디코드(기존 가드·상한) | `UnsupportedFormat`(미리보기 없음) 또는 JPEG 결과 |
+| RAF·CR3·CRW | 범위 밖·거대 길이·JPEG 아님, `PRVW` 없음, 레코드 없음·범위 밖, 접두 전부 + 변이 각 400 | 머리 표지·상자·레코드 상한·`accept` | JPEG 디코드 | `UnsupportedFormat`·`Corrupt` 또는 JPEG 결과 |
+
+한계: AVIF의 AV1 비트스트림 퍼징은 이 방법으로 불가능하다(abort). 실제 카메라·휴대폰 파일 시험 벡터가 없다(RAF·CR3·CRW 포함).

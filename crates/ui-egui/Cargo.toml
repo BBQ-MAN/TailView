@@ -13,6 +13,10 @@ path = "src/main.rs"
 [features]
 # 제어 채널·벤치 플래그(threat-model S1). 기본 꺼짐: 배포 빌드에는 코드도 의존성도 들어가지 않는다.
 control = ["dep:serde_json", "dep:getrandom", "dep:image"]
+# 정지 AVIF(코어 기능 `avif`, 기본 꺼짐: rav1d가 깨진 AV1 입력에서 프로세스를 abort한다, D-152). x86_64 빌드는 nasm이 필요하다.
+avif = ["tailview-core/avif"]
+# SVG(코어 기능 `svg`, 기본 꺼짐: resvg 렌더는 취소할 수 없다, D-158).
+svg = ["tailview-core/svg"]
 
 [dependencies]
 tailview-core.workspace = true

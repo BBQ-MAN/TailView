@@ -208,13 +208,20 @@ fn image_limits(limits: &Limits) -> image::Limits {
     il
 }
 
-/// 바이트에서 합성된 프레임을 내는 원본을 연다(GIF·APNG·WebP). 열 때마다 0번부터 시작한다.
+/// 바이트에서 합성된 프레임을 내는 원본을 연다(GIF·APNG·WebP·UGOIRA). 열 때마다 0번부터 시작한다.
 pub fn open_frames<'a>(
     bytes: &'a [u8],
     format: AnimFormat,
     canvas: (u32, u32),
     limits: &Limits,
 ) -> Result<Box<dyn FrameSource + 'a>, ViewerError> {
+    if format == AnimFormat::Ugoira {
+        // `zip`·JSON 파서(의존 크레이트)의 패닉도 그 파일만 실패시킨다.
+        return catch_unwind(AssertUnwindSafe(|| {
+            super::ugoira::open(bytes, canvas, limits)
+        }))
+        .map_err(|_| ViewerError::new(ErrorKind::Internal, "ugoira opener panicked"))?;
+    }
     let opened = catch_unwind(AssertUnwindSafe(
         || -> Result<image::Frames<'a>, ViewerError> {
             match format {
@@ -240,6 +247,10 @@ pub fn open_frames<'a>(
                         .map_err(map_image_err)?;
                     Ok(d.into_frames())
                 }
+                AnimFormat::Ugoira => Err(ViewerError::new(
+                    ErrorKind::Internal,
+                    "ugoira is opened before this match",
+                )),
             }
         },
     ))

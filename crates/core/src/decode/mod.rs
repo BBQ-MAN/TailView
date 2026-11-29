@@ -28,6 +28,10 @@ macro_rules! boxed_read_image {
     };
 }
 
+#[cfg(feature = "avif")]
+mod avif;
+#[cfg(feature = "avif")]
+mod avif_scan;
 mod bmff;
 mod bytes;
 mod cgbi;
@@ -40,7 +44,14 @@ mod jxr_dec;
 mod pcx;
 mod precheck;
 mod psd;
+mod raw;
+mod raw_other;
 mod sniff;
+#[cfg(feature = "svg")]
+mod svg;
+#[cfg(feature = "svg")]
+mod svg_scan;
+mod svg_sniff;
 
 /// 지원하는 파일 형식(내용으로 판별, 확장자는 보지 않는다).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +81,14 @@ pub enum Format {
     Jxl,
     /// JPEG XR(Cargo 기능 `jxr`이 꺼진 빌드는 `UnsupportedFormat`, D-141).
     Jxr,
+    /// 정지 AVIF(8·10·12비트·알파·HDR). 애니메이션·grid는 `UnsupportedFormat`(D-121).
+    Avif,
+    /// SVG·SVGZ(resvg로 투명 배경 RGBA8로 그린다, D-120).
+    Svg,
+    /// UGOIRA: 프레임 JPEG·PNG와 `animation.json`이 든 ZIP 한 개(애니메이션 경로, M9c).
+    Ugoira,
+    /// RAW(TIFF 계열): 내장 JPEG 미리보기 중 가장 큰 것(M9c·D-11). 현상은 하지 않는다.
+    Raw,
 }
 
 impl Format {
@@ -88,7 +107,16 @@ impl Format {
             Self::Qoi => image::ImageFormat::Qoi,
             Self::Ico => image::ImageFormat::Ico,
             Self::Exr => image::ImageFormat::OpenExr,
-            Self::Dds | Self::Pcx | Self::Psd | Self::Jpeg2000 | Self::Jxl | Self::Jxr => {
+            Self::Dds
+            | Self::Pcx
+            | Self::Psd
+            | Self::Jpeg2000
+            | Self::Jxl
+            | Self::Jxr
+            | Self::Avif
+            | Self::Svg
+            | Self::Ugoira
+            | Self::Raw => {
                 return None;
             }
         })
@@ -312,7 +340,8 @@ fn guess(bytes: &[u8]) -> Result<Format, ViewerError> {
         Ok(I::Bmp) => Some(Format::Bmp),
         Ok(I::WebP) => Some(Format::WebP),
         Ok(I::Gif) => Some(Format::Gif),
-        Ok(I::Tiff) => Some(Format::Tiff),
+        // RAW(DNG·CR2·NEF·ARW·PEF…)도 TIFF 머리라 내용으로 갈라낸다.
+        Ok(I::Tiff) if !raw::is_raw(bytes) => Some(Format::Tiff),
         Ok(I::Ico) => Some(Format::Ico),
         Ok(I::Hdr) => Some(Format::Hdr),
         Ok(I::OpenExr) => Some(Format::Exr),
@@ -324,13 +353,19 @@ fn guess(bytes: &[u8]) -> Result<Format, ViewerError> {
     };
     // 표지가 약한 형식은 마지막에, 엄격한 검사를 통과할 때만(D-124).
     magic
+        .or_else(|| raw::is_raw(bytes).then_some(Format::Raw))
         .or_else(|| sniff::is_psd(bytes).then_some(Format::Psd))
         .or_else(|| (sniff::is_jp2(bytes) || sniff::is_j2k(bytes)).then_some(Format::Jpeg2000))
         .or_else(|| sniff::is_jxr(bytes).then_some(Format::Jxr))
+        .or_else(|| sniff::is_avif(bytes).then_some(Format::Avif))
         .or_else(|| sniff::is_pcx(bytes).then_some(Format::Pcx))
         .or_else(|| sniff::is_tga(bytes).then_some(Format::Tga))
         // 맨 코드스트림 표지(`FF 0A`)는 두 바이트뿐이라 마지막에 둔다.
         .or_else(|| sniff::is_jxl(bytes).then_some(Format::Jxl))
+        // 글자(`<svg`)로 시작하는 문서: 이진 표지가 모두 아닐 때만 마지막에 본다.
+        .or_else(|| svg_sniff::is_svg(bytes).then_some(Format::Svg))
+        // ZIP 머리(`PK`): 어떤 ZIP이 UGOIRA인지는 중앙 디렉터리(파일 끝)를 봐야 안다: 애니메이션 훑기가 가른다.
+        .or_else(|| bytes.starts_with(b"PK\x03\x04").then_some(Format::Ugoira))
         .ok_or_else(|| {
             err(
                 ErrorKind::UnsupportedFormat,
@@ -413,6 +448,22 @@ fn open<'a>(
             )?));
         }
         Format::Jpeg2000 => return Ok(Box::new(j2k::open(bytes, limits)?)),
+        // SVG는 `ImageDecoder`를 거치지 않는다(`decode_inner`·`probe`가 `svg`를 직접 부른다).
+        Format::Svg => return Err(err(ErrorKind::Internal, "SVG has its own decode path")),
+        // 애니메이션 훑기(`scan`)가 UGOIRA로 받지 않은 ZIP이다.
+        Format::Raw => return Err(err(ErrorKind::Internal, "RAW has its own decode path")),
+        Format::Ugoira => {
+            return Err(err(
+                ErrorKind::UnsupportedFormat,
+                "not an ugoira ZIP (animation.json with two or more JPEG/PNG frames)",
+            ));
+        }
+        #[cfg(feature = "avif")]
+        Format::Avif => return Ok(Box::new(avif::AvifDecoder::new(bytes, limits, whole)?)),
+        #[cfg(not(feature = "avif"))]
+        Format::Avif => {
+            return Err(feature_off("AVIF", "avif"));
+        }
         Format::Jxl => {
             return Ok(Box::new(jxl::JxlWithInput {
                 dec: jxl::JxlDecoder::new(bytes, limits)?,
@@ -596,7 +647,11 @@ fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]
             | Format::Psd
             | Format::Jpeg2000
             | Format::Jxl
-            | Format::Jxr => false,
+            | Format::Jxr
+            | Format::Avif
+            | Format::Svg
+            | Format::Ugoira
+            | Format::Raw => false,
         },
         animated: may_animate(bytes),
         float: is_float(ct),
@@ -613,6 +668,11 @@ fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]
             Format::Jpeg2000 => j2k::scratch_bytes(bytes, width, height),
             // jxl-oxide의 채널별 f32 격자와 렌더 사본(채널·픽셀당 9 B, 부동소수 12 B). 회색 손실(XYB)은 내부가 3채널이다.
             Format::Jxl => jxl::scratch_bytes(bytes, width, height, ct),
+            // avif-parse의 파일 사본과 rav1d 프레임 버퍼·변환 사본(측정은 D-152).
+            #[cfg(feature = "avif")]
+            Format::Avif => avif::scratch_bytes(bytes, width, height),
+            #[cfg(not(feature = "avif"))]
+            Format::Avif => 0,
             // 작업 공간(알파 평면 등)이 원본의 0.85배 정도(RGBA 실측 최고)이고, 16비트·f32 출력은 타입 있는 임시 버퍼가 하나 더 있다.
             Format::Jxr => {
                 let typed = if is_wide(ct) || is_float(ct) {
@@ -632,7 +692,10 @@ fn info_of(format: Format, d: &(impl image::ImageDecoder + ?Sized), bytes: &[u8]
             | Format::Hdr
             | Format::Qoi
             | Format::Ico
-            | Format::Pcx => 0,
+            | Format::Pcx
+            | Format::Svg
+            | Format::Ugoira
+            | Format::Raw => 0,
         },
     }
 }
@@ -763,6 +826,54 @@ fn to_rgba(mut buf: Vec<u8>, channels: usize) -> Result<Vec<u8>, ViewerError> {
     Ok(out)
 }
 
+/// UGOIRA ZIP의 정보(전체 바이트가 있어야 한다: 목차가 파일 끝에 있다). 머리만 읽은 입력은 `UnsupportedFormat`이라 서비스가 전체를 읽고 다시 본다.
+fn ugoira_info(bytes: &[u8]) -> Result<ImageInfo, ViewerError> {
+    let a = scan(bytes)?.ok_or_else(|| {
+        err(
+            ErrorKind::UnsupportedFormat,
+            "not an ugoira ZIP (or the central directory is not in view)",
+        )
+    })?;
+    Ok(ImageInfo {
+        format: Format::Ugoira,
+        width: a.width,
+        height: a.height,
+        native_bytes: u64::from(a.width) * u64::from(a.height) * 4,
+        wide: false,
+        rgba8: true,
+        heavy: false,
+        animated: true,
+        float: false,
+        scratch_bytes: 0,
+    })
+}
+
+/// 기능이 꺼진 빌드가 그 형식 파일을 열었다(화면 문구는 `ErrorKind::FeatureOff`: "이 빌드에서는 지원하지 않는 형식").
+#[cfg(not(all(feature = "avif", feature = "svg")))]
+fn feature_off(what: &str, feature: &str) -> ViewerError {
+    err(
+        ErrorKind::FeatureOff,
+        format!("{what} support is not built in (cargo feature `{feature}`)"),
+    )
+}
+
+/// RAW의 정보: 내장 JPEG 미리보기의 정보(형식 이름만 RAW). 미리보기가 머리 밖이면 `Corrupt`라 서비스가 전체를 읽고 다시 본다.
+fn raw_info(bytes: &[u8], limits: &Limits, whole: bool) -> Result<ImageInfo, ViewerError> {
+    let p = raw::find_preview(bytes, whole)?;
+    let jpeg = bytes.get(p.start..p.end).unwrap_or_default();
+    let mut info = ImageDecoder.probe(jpeg, limits)?;
+    info.format = Format::Raw;
+    Ok(info)
+}
+
+/// 정지 이미지 경로만 쓴다(애니메이션 훑기를 거치지 않는다): UGOIRA 프레임 하나를 푼다.
+pub(crate) fn decode_still(
+    bytes: &[u8],
+    opts: &DecodeOptions,
+) -> Result<DecodedImage, ViewerError> {
+    ImageDecoder::decode_inner(bytes, opts)
+}
+
 impl ImageDecoder {
     /// 애니메이션(프레임 ≥ 2)이면 스트리밍 경로, 아니면 정지 이미지 경로.
     fn decode_routed(
@@ -776,9 +887,32 @@ impl ImageDecoder {
         }
     }
 
+    /// RAW: 가장 큰 내장 JPEG 미리보기를 JPEG 경로(`decode_inner`: 가드·상한·ICC 그대로)로 풀고, RAW의 방향이 있으면 그것을 쓴다.
+    /// 미리보기는 `FF D8 FF`로 시작하는 JPEG뿐이라(`raw::find_preview`) RAW 재귀는 일어나지 않는다.
+    fn decode_raw(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
+        let p = raw::find_preview(bytes, true)?;
+        let jpeg = bytes
+            .get(p.start..p.end)
+            .ok_or_else(|| err(ErrorKind::Corrupt, "RAW preview range"))?;
+        let mut img = Self::decode_inner(jpeg, opts)?;
+        if let Some(o) = p.orientation {
+            img.orientation = Orientation::from_exif(o);
+        }
+        Ok(img)
+    }
+
     fn decode_inner(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
         opts.cancel.check()?;
         let format = guess(bytes)?;
+        if format == Format::Svg {
+            #[cfg(feature = "svg")]
+            return svg::decode(bytes, opts);
+            #[cfg(not(feature = "svg"))]
+            return Err(feature_off("SVG", "svg"));
+        }
+        if format == Format::Raw {
+            return Self::decode_raw(bytes, opts);
+        }
         let mut dec = open(bytes, format, &opts.limits, true)?;
         let info = info_of(format, &dec, bytes);
         let plan = plan(&info, opts)?;
@@ -814,6 +948,15 @@ impl ImageDecoder {
         } else {
             buf8
         };
+        // 원본 전달 함수(HDR 소스는 이미 SDR로 줄었다): AVIF만 컨테이너가 알려 준다.
+        #[cfg(feature = "avif")]
+        let transfer = if format == Format::Avif {
+            avif::source_transfer(bytes, &opts.limits)
+        } else {
+            Transfer::Srgb
+        };
+        #[cfg(not(feature = "avif"))]
+        let transfer = Transfer::Srgb;
         let bytes = to_rgba(buf8, channels)?;
         opts.cancel.check()?;
         Ok(DecodedImage {
@@ -829,7 +972,7 @@ impl ImageDecoder {
             source_height: info.height,
             color: ColorInfo {
                 icc,
-                transfer: Transfer::Srgb,
+                transfer,
                 gain_map: false,
             },
             orientation,
@@ -843,6 +986,18 @@ impl Decoder for ImageDecoder {
         // 머리 분석도 의존 크레이트(tiff·exr·ddsfile 등)를 부른다: 패닉은 이 파일만의 실패로 끝낸다(안전망).
         catch_unwind(AssertUnwindSafe(|| {
             let format = guess(bytes)?;
+            if format == Format::Svg {
+                #[cfg(feature = "svg")]
+                return svg::probe(bytes, limits, false);
+                #[cfg(not(feature = "svg"))]
+                return Err(feature_off("SVG", "svg"));
+            }
+            if format == Format::Ugoira {
+                return ugoira_info(bytes);
+            }
+            if format == Format::Raw {
+                return raw_info(bytes, limits, false);
+            }
             let dec = open(bytes, format, limits, false)?;
             Ok(info_of(format, &dec, bytes))
         }))
@@ -872,9 +1027,13 @@ impl Decoder for ImageDecoder {
 #[cfg(test)]
 pub(crate) mod testgen;
 #[cfg(test)]
+pub(crate) mod testgen_avif;
+#[cfg(test)]
 pub(crate) mod testgen_m9b;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_avif;
 #[cfg(test)]
 mod tests_formats;
 #[cfg(test)]
@@ -888,4 +1047,12 @@ mod tests_m9b2;
 #[cfg(test)]
 mod tests_m9b3;
 #[cfg(test)]
+mod tests_raw;
+// `cfg(test)`는 따로 쓴다: clippy의 시험 코드 판별은 `all(test, ..)`를 못 알아본다.
+#[cfg(test)]
+#[cfg(feature = "svg")]
+mod tests_svg;
+#[cfg(test)]
 pub(crate) mod testvec;
+#[cfg(test)]
+pub(crate) mod testvec_avif;

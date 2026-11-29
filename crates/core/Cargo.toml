@@ -18,6 +18,11 @@ jxl-bitstream = { workspace = true }
 jxl-oxide-common = { workspace = true }
 jxl-color = { workspace = true }
 jxl-grid = { workspace = true }
+# M9c(D-119·D-152): 정지 AVIF는 기능 `avif`(기본 꺼짐: rav1d가 깨진 AV1 입력에서 프로세스를 abort한다). x86_64 빌드는 nasm 필요.
+avif-decode = { workspace = true, optional = true }
+avif-parse = { workspace = true, optional = true }
+# M9c(D-120·D-158): SVG(기능 `svg`, 기본 꺼짐). 외부 파일·네트워크 참조 차단은 우리 href 해석기가 한다(svg.rs).
+resvg = { workspace = true, optional = true }
 jxr = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
 unicode-normalization = { workspace = true }
@@ -39,6 +44,9 @@ libc = { workspace = true }
 [features]
 default = ["jxr"]
 jxr = ["dep:jxr", "dep:rayon"]
+avif = ["dep:avif-decode", "dep:avif-parse"]
+# SVG(기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). 선검사 방어는 모두 구현돼 있다.
+svg = ["dep:resvg"]
 
 [lints]
 workspace = true

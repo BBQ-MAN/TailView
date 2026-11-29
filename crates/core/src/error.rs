@@ -14,6 +14,8 @@ pub enum ErrorKind {
     /// UNC·장치 경로 등 기본 거부 경로.
     BadPath,
     UnsupportedFormat,
+    /// 알아본 형식이지만 이 빌드에는 그 기능(cargo feature)이 꺼져 있다(`avif`·`svg`, D-152·D-158).
+    FeatureOff,
     /// 손상·잘림·헤더 불일치.
     Corrupt,
     /// 한 변·픽셀 수 상한 초과.
@@ -60,6 +62,7 @@ impl ErrorKind {
             Self::FileTooLarge => MsgKey::ReasonFileTooLarge,
             Self::BadPath => MsgKey::ReasonBadPath,
             Self::UnsupportedFormat => MsgKey::ReasonUnsupported,
+            Self::FeatureOff => MsgKey::ReasonFeatureOff,
             Self::Corrupt => MsgKey::ReasonCorrupt,
             Self::TooLarge => MsgKey::ReasonTooLarge,
             Self::OutOfMemory => MsgKey::ReasonOutOfMemory,

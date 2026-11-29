@@ -28,6 +28,12 @@ jxl-oxide-common = "=1.0.0"
 jxl-color = "=0.11.0"
 jxl-grid = "=0.6.2"
 jxr = "=0.5.2"
+# M9c(D-119): 정지 AVIF. 기본 기능 `binary`(lodepng 실행 파일용)는 끈다. avif-parse는 같은 저장소의 하위 크레이트(이미 avif-decode 전이 의존, Cargo.lock 그대로):
+# 컨테이너 선검사가 AV1 순서 머리의 최대 프레임 크기를 읽는 데 쓴다(`AV1Metadata`). x86_64 빌드는 nasm 필요(D-152).
+avif-decode = { version = "=3.0.0", default-features = false }
+avif-parse = "=2.1.0"
+# M9c(D-120): SVG. `memmap-fonts`(잘린 글꼴 파일 mmap = SIGBUS)와 `raster-images`(데이터 URL 래스터 폭탄, D-158)는 끈다. usvg·tiny-skia는 resvg가 다시 내보낸다(직접 의존 없음).
+resvg = { version = "=0.50.0", default-features = false, features = ["text", "system-fonts", "svgz"] }
 rayon = "=1.12.0"
 fast_image_resize = "6"
 # M1b(D-32): 파일 대화상자(UI 전용), 제어 채널(`control` 기능, UI 전용).

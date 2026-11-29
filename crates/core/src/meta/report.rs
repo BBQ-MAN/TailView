@@ -44,6 +44,14 @@ pub enum MetaFormat {
     /// JPEG XL의 `Exif`·`xml ` 박스는 읽지 않는다(크기·형식 이름만, M9b·D-142).
     Jxl,
     Jxr,
+    /// AVIF. EXIF·XMP 항목은 읽지 않는다(크기·형식 이름만, M9c).
+    Avif,
+    /// SVG·SVGZ. 메타데이터는 읽지 않는다(이름·크기만, M9c).
+    Svg,
+    /// UGOIRA ZIP. 메타데이터는 읽지 않는다(M9c).
+    Ugoira,
+    /// RAW(TIFF 계열). IFD는 TIFF와 같이 EXIF 파서가 읽는다(M9c).
+    Raw,
     Unknown,
 }
 
@@ -69,6 +77,10 @@ impl MetaFormat {
             Self::Jpeg2000 => "JPEG 2000",
             Self::Jxl => "JPEG XL",
             Self::Jxr => "JPEG XR",
+            Self::Avif => "AVIF",
+            Self::Svg => "SVG",
+            Self::Ugoira => "UGOIRA",
+            Self::Raw => "RAW",
             Self::Unknown => return None,
         })
     }
@@ -101,6 +113,10 @@ impl From<crate::decode::Format> for MetaFormat {
             F::Jpeg2000 => Self::Jpeg2000,
             F::Jxl => Self::Jxl,
             F::Jxr => Self::Jxr,
+            F::Avif => Self::Avif,
+            F::Svg => Self::Svg,
+            F::Ugoira => Self::Ugoira,
+            F::Raw => Self::Raw,
         }
     }
 }
@@ -211,7 +227,7 @@ pub fn read_meta_with(
         }
         // TIFF 파일은 그 자체가 TIFF 구조라 앞부분(EXIF 상한까지)을 EXIF 파서에 그대로 준다.
         // IFD0가 그 밖(그림 데이터 뒤, 흔한 배치)이면 IFD0부터의 구역을 따로 받는다.
-        MetaFormat::Tiff => {
+        MetaFormat::Tiff | MetaFormat::Raw => {
             let off = tiff_ifd_offset(&head)
                 .filter(|&o| usize::try_from(o).is_ok_and(|o| o >= lim.max_exif_block));
             let exif = match off.and_then(|o| Some((o, usize::try_from(o).ok()?))) {
@@ -245,6 +261,9 @@ pub fn read_meta_with(
         | MetaFormat::Jpeg2000
         | MetaFormat::Jxl
         | MetaFormat::Jxr
+        | MetaFormat::Avif
+        | MetaFormat::Svg
+        | MetaFormat::Ugoira
         | MetaFormat::Unknown => (Blocks::default(), PngText::default()),
     };
     if blocks.truncated {

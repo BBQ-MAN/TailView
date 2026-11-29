@@ -165,3 +165,28 @@ pub(super) fn ico_entry_count(b: &[u8]) -> Option<u16> {
     matches!(h.get(..4)?, [0, 0, 1, 0]).then_some(())?;
     Some(u16::from_le_bytes([*h.get(4)?, *h.get(5)?]))
 }
+
+const BRANDS_MAX: usize = 64;
+
+/// AVIF인가: 첫 상자가 `ftyp`이고 주 브랜드나 호환 브랜드에 `avif`·`avis`가 있다(`heic`·`mif1`만은 아니다, M10).
+/// 판별은 기능 `avif`와 무관하다(꺼진 빌드도 "지원 안 함"으로 안내한다).
+pub(super) fn is_avif(b: &[u8]) -> bool {
+    brands(b).is_some_and(|(major, compat)| {
+        major == *b"avif"
+            || major == *b"avis"
+            || compat
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|c| c == b"avif" || c == b"avis")
+    })
+}
+
+/// `ftyp`의 주 브랜드와 호환 브랜드 바이트열(앞 `BRANDS_MAX`개).
+pub(super) fn brands(b: &[u8]) -> Option<([u8; 4], &[u8])> {
+    let h = super::bmff::box_head(b, 0).filter(|h| h.kind == *b"ftyp")?;
+    let body = b.get(h.start..h.end.min(b.len()))?;
+    let major: [u8; 4] = body.get(..4)?.try_into().ok()?;
+    let compat = body.get(8..).unwrap_or_default();
+    Some((major, compat.get(..BRANDS_MAX * 4).unwrap_or(compat)))
+}

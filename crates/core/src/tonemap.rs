@@ -78,6 +78,59 @@ pub fn alpha8(a: f32) -> u8 {
     (sane(a).min(1.0) * 255.0 + 0.5) as u8
 }
 
+/// SDR 기준 흰색(BT.2408): PQ·HLG에서 장면값 1.0이 되는 밝기(니트).
+pub const REFERENCE_WHITE_NITS: f32 = 203.0;
+/// HLG 시스템 감마(공칭 1000니트 디스플레이, BT.2100).
+const HLG_GAMMA: f32 = 1.2;
+const HLG_PEAK_NITS: f32 = 1000.0;
+
+/// PQ(SMPTE ST 2084) 신호 0..=1 → 선형 장면값(1.0 = SDR 기준 흰색 203니트, 최대 약 49). NaN·범위 밖은 0..=1로 잘라 쓴다.
+#[must_use]
+pub fn pq_to_scene(signal: f32) -> f32 {
+    const M1: f32 = 2610.0 / 16384.0;
+    const M2: f32 = 2523.0 / 4096.0 * 128.0;
+    const C1: f32 = 3424.0 / 4096.0;
+    const C2: f32 = 2413.0 / 4096.0 * 32.0;
+    const C3: f32 = 2392.0 / 4096.0 * 32.0;
+    let e = if signal.is_nan() {
+        0.0
+    } else {
+        signal.clamp(0.0, 1.0)
+    };
+    let p = e.powf(1.0 / M2);
+    let y = ((p - C1).max(0.0) / (C2 - C3 * p)).powf(1.0 / M1);
+    y * 10_000.0 / REFERENCE_WHITE_NITS
+}
+
+/// HLG(ARIB STD-B67) 신호 0..=1 → 선형 장면값(신호 0.75가 1.0 = SDR 기준 흰색). 시스템 감마 1.2·1000니트 기준.
+#[must_use]
+pub fn hlg_to_scene(signal: f32) -> f32 {
+    const A: f32 = 0.178_832_77;
+    const B: f32 = 0.284_668_92;
+    const C: f32 = 0.559_910_7;
+    let e = if signal.is_nan() {
+        0.0
+    } else {
+        signal.clamp(0.0, 1.0)
+    };
+    let scene = if e <= 0.5 {
+        e * e / 3.0
+    } else {
+        (((e - C) / A).exp() + B) / 12.0
+    };
+    scene.powf(HLG_GAMMA) * HLG_PEAK_NITS / REFERENCE_WHITE_NITS
+}
+
+/// 선형 BT.2020 원색의 RGB → 선형 BT.709(sRGB) 원색. 범위 밖(음수)은 `tone_map`이 0으로 다룬다.
+#[must_use]
+pub fn bt2020_to_bt709([r, g, b]: [f32; 3]) -> [f32; 3] {
+    [
+        1.6605 * r - 0.5876 * g - 0.0728 * b,
+        -0.1246 * r + 1.1329 * g - 0.0083 * b,
+        -0.0182 * r - 0.1006 * g + 1.1187 * b,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +237,50 @@ mod tests {
             assert!((got - exact).abs() <= 1.01, "{l}: {got} vs {exact}");
             l += 0.0007;
         }
+    }
+
+    #[test]
+    fn pq_maps_reference_white_and_the_ends_where_the_standard_says() {
+        assert_eq!(pq_to_scene(0.0), 0.0);
+        // 203니트의 PQ 신호는 약 0.5807, 10,000니트는 1.0.
+        assert!(
+            (pq_to_scene(0.5807) - 1.0).abs() < 0.02,
+            "{}",
+            pq_to_scene(0.5807)
+        );
+        assert!((pq_to_scene(1.0) - 10_000.0 / REFERENCE_WHITE_NITS).abs() < 0.01);
+        assert_eq!(pq_to_scene(f32::NAN), 0.0);
+        assert_eq!(pq_to_scene(-3.0), 0.0);
+        assert_eq!(pq_to_scene(9.0), pq_to_scene(1.0));
+        let mut prev = -1.0;
+        for i in 0..=1000 {
+            let v = pq_to_scene(i as f32 / 1000.0);
+            assert!(v >= prev && v.is_finite());
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn hlg_maps_seventy_five_percent_to_reference_white() {
+        assert_eq!(hlg_to_scene(0.0), 0.0);
+        assert!(
+            (hlg_to_scene(0.75) - 1.0).abs() < 0.02,
+            "{}",
+            hlg_to_scene(0.75)
+        );
+        assert!(hlg_to_scene(1.0) > 4.0 && hlg_to_scene(1.0) < 6.0);
+        assert_eq!(hlg_to_scene(f32::NAN), 0.0);
+        let mut prev = -1.0;
+        for i in 0..=1000 {
+            let v = hlg_to_scene(i as f32 / 1000.0);
+            assert!(v >= prev && v.is_finite());
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn bt2020_white_stays_white_in_bt709() {
+        let w = bt2020_to_bt709([1.0, 1.0, 1.0]);
+        assert!(w.iter().all(|c| (c - 1.0).abs() < 0.01), "{w:?}");
     }
 }

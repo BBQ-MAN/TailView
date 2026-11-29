@@ -3,10 +3,26 @@
 
 use super::{Format, err, len64};
 use crate::error::{ErrorKind, ViewerError};
+use crate::limits::Limits;
 
 /// 타일 수·성분 수의 공용 상한(JPEG 2000 `SIZ`·JPEG XR 머리·크레이트 `DecodeLimits`가 같은 값을 쓴다).
 pub(super) const TILES_MAX: u64 = 16_384;
 pub(super) const COMPONENTS_MAX: u16 = 16;
+
+/// 선언된 가로·세로가 0이 아니고 `Limits`(한 변·픽셀 수) 안인가. 컨테이너를 훑는 형식(JPEG 2000·AVIF)이 함께 쓴다. `what`은 오류 문구의 형식 이름.
+pub(super) fn size_within(w: u64, h: u64, limits: &Limits, what: &str) -> Result<(), ViewerError> {
+    if w == 0 || h == 0 {
+        return Err(err(ErrorKind::Corrupt, format!("{what} zero size")));
+    }
+    let side = u64::from(limits.max_side());
+    if w > side || h > side || w.saturating_mul(h) > limits.max_pixels() {
+        return Err(err(
+            ErrorKind::TooLarge,
+            format!("{what} size exceeds the limit"),
+        ));
+    }
+    Ok(())
+}
 
 // ---- HDR·EXR 머리 상한(D-133) ------------------------------------------------------------------
 

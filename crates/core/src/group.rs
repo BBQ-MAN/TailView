@@ -1,15 +1,13 @@
 //! RAW+JPG 묶기(M8 #K4). 같은 폴더·같은 이름(확장자 제외, 대소문자 무시)의 파일을 한 그룹으로 보고, 켜면 목록에는
 //! **보기용 대표 한 장**만 둔다. 대표는 확장자 우선순위(설정)가 정한다: 목록 앞쪽이 먼저, 목록에 없는 확장자는 맨 뒤이고
 //! 그들끼리는 확장자 글자 순이라 결과가 항상 같다. 숨은 짝은 목록에 없으므로 삭제·이동 때는 디스크에서 찾는다(`members_on_disk`).
-//! RAW 디코드는 M9다: 그때까지 RAW는 목록에 들어오지 않으므로 지금은 JPG+PNG 같은 짝에서만 효과가 보인다.
+//! RAW 확장자는 `IMAGE_EXTENSIONS`(M9c부터 RAW 미리보기를 연다)에 이미 있으므로 구성원 판정은 그 한 목록을 쓴다. 기본 우선순위에서는 RAW가 맨 뒤(= 숨김 쪽)다.
 
 use crate::collection::{Entry, IMAGE_EXTENSIONS};
 use crate::source::SourceId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// RAW 확장자(소문자). 기본 우선순위의 맨 뒤(= 숨김 쪽)이다.
-pub const RAW_EXTENSIONS: [&str; 8] = ["cr2", "cr3", "nef", "arw", "dng", "rw2", "orf", "raf"];
 /// 기본 우선순위: 일반 이미지 뒤에 RAW.
 pub const DEFAULT_PRIORITY: [&str; 14] = [
     "jpg", "jpeg", "png", "webp", "tif", "tiff", "cr2", "cr3", "nef", "arw", "dng", "rw2", "orf",
@@ -70,7 +68,7 @@ impl GroupConfig {
 
 /// 묶음 구성원(삭제·이동 대상)이 될 수 있는 확장자: 이미지·RAW·기본 우선순위 목록만. 설정에 `docx` 같은 것을 적어도 묶이지 않는다.
 fn allowed_ext(e: &str) -> bool {
-    RAW_EXTENSIONS.contains(&e) || IMAGE_EXTENSIONS.contains(&e) || DEFAULT_PRIORITY.contains(&e)
+    IMAGE_EXTENSIONS.contains(&e) || DEFAULT_PRIORITY.contains(&e)
 }
 
 /// "jpg, .PNG;tif" 같은 글을 확장자 목록으로: 소문자, 영숫자만, 중복·빈 항목 제거, 길이·개수 상한.

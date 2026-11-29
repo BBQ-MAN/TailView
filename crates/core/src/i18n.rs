@@ -53,6 +53,7 @@ msg_keys! {
     ReasonFileTooLarge => ("파일이 너무 큼", "File too large"),
     ReasonBadPath => ("허용되지 않는 경로", "Path not allowed"),
     ReasonUnsupported => ("지원하지 않는 형식", "Unsupported format"),
+    ReasonFeatureOff => ("이 빌드에서는 지원하지 않는 형식", "Format not supported in this build"),
     ReasonCorrupt => ("손상된 파일", "Damaged file"),
     ReasonTooLarge => ("이미지가 너무 큼", "Image too large"),
     ReasonOutOfMemory => ("메모리 부족", "Out of memory"),

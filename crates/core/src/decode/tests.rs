@@ -313,11 +313,13 @@ fn extension_mismatch_is_irrelevant_and_unknown_data_is_unsupported() {
         kind(decode(b"this is plainly not an image at all", &opts())),
         ErrorKind::UnsupportedFormat
     );
+    // HEIC(`ftypheic`)는 M10까지 지원 밖이다(SVG는 M9c에서 지원한다).
     assert_eq!(
-        kind(decode(
-            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
-            &opts()
-        )),
+        kind(decode(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic", &opts())),
+        ErrorKind::UnsupportedFormat
+    );
+    assert_eq!(
+        kind(decode(b"<html><svg xmlns='x'/></html>", &opts())),
         ErrorKind::UnsupportedFormat
     );
 }
@@ -894,4 +896,42 @@ fn an_animated_plan_reserves_the_decoder_canvases_on_top_of_the_source_bytes() {
         plan(&gif, &at(159_999)).unwrap_err().kind,
         ErrorKind::OutOfMemory
     );
+}
+
+// ---- 기본 꺼짐 기능(`avif`·`svg`)이 꺼진 빌드의 동작 고정(D-152·D-158) --------------------------------
+
+#[cfg(not(all(feature = "avif", feature = "svg")))]
+fn feature_off_message_is_korean_and_english(e: &ViewerError) {
+    assert_eq!(e.kind, ErrorKind::FeatureOff, "{e:?}");
+    let ko = crate::i18n::text(crate::i18n::Lang::Ko, e.kind.msg_key());
+    let en = crate::i18n::text(crate::i18n::Lang::En, e.kind.msg_key());
+    assert!(ko.contains("이 빌드"), "{ko}");
+    assert!(en.contains("this build"), "{en}");
+}
+
+#[cfg(not(feature = "avif"))]
+#[test]
+fn an_avif_file_is_recognized_but_reports_the_feature_off_message_without_decoding() {
+    let avif = b"\0\0\0\x18ftypavif\0\0\0\0avifmif1\0\0\0\x10meta\xFF\xFF\xFF\xF0";
+    assert_eq!(guess(avif).unwrap(), Format::Avif);
+    feature_off_message_is_korean_and_english(&decode(avif, &opts()).unwrap_err());
+    feature_off_message_is_korean_and_english(
+        &ImageDecoder.probe(avif, &Limits::default()).unwrap_err(),
+    );
+}
+
+#[cfg(not(feature = "svg"))]
+#[test]
+fn an_svg_or_svgz_file_is_recognized_but_reports_the_feature_off_message() {
+    let svg = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"><rect width=\"9\" height=\"9\"/></svg>";
+    assert_eq!(guess(svg).unwrap(), Format::Svg);
+    feature_off_message_is_korean_and_english(&decode(svg, &opts()).unwrap_err());
+    feature_off_message_is_korean_and_english(
+        &ImageDecoder.probe(svg, &Limits::default()).unwrap_err(),
+    );
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, svg).unwrap();
+    let z = z.finish().unwrap();
+    assert_eq!(guess(&z).unwrap(), Format::Svg);
+    feature_off_message_is_korean_and_english(&decode(&z, &opts()).unwrap_err());
 }

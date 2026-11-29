@@ -706,7 +706,7 @@ impl ViewerApp {
 
     fn pick_file(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .add_filter(text(self.lang, MsgKey::FilterImages), &IMAGE_EXTENSIONS)
+            .add_filter(text(self.lang, MsgKey::FilterImages), IMAGE_EXTENSIONS)
             .add_filter(text(self.lang, MsgKey::FilterArchives), ARCHIVE_EXTENSIONS)
             .pick_file()
     }

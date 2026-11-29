@@ -37,7 +37,7 @@ fn open_err(bytes: &[u8], f: Format, whole: bool) -> ErrorKind {
 }
 
 /// 의존 크레이트가 패닉하면 `catch_unwind`가 `Internal`로 바꾼다: 안전망이 일한 것이므로 시험은 그것도 실패로 본다.
-fn assert_no_panic<T>(r: Result<T, ViewerError>, what: &str, n: usize) {
+pub(super) fn assert_no_panic<T>(r: Result<T, ViewerError>, what: &str, n: usize) {
     if let Err(e) = r {
         assert_ne!(
             e.kind,
@@ -48,7 +48,7 @@ fn assert_no_panic<T>(r: Result<T, ViewerError>, what: &str, n: usize) {
     }
 }
 
-fn all_prefixes_never_panic(good: &[u8]) {
+pub(super) fn all_prefixes_never_panic(good: &[u8]) {
     let all: Vec<Vec<u8>> = (0..good.len()).map(|n| good[..n].to_vec()).collect();
     limited(move || {
         for (n, t) in all.iter().enumerate() {
@@ -58,7 +58,7 @@ fn all_prefixes_never_panic(good: &[u8]) {
     });
 }
 
-fn mutations_never_panic(good: &[u8], seed: u64, n: usize) {
+pub(super) fn mutations_never_panic(good: &[u8], seed: u64, n: usize) {
     let mut rng = Lcg(seed);
     let muts: Vec<Vec<u8>> = (0..n)
         .map(|_| {

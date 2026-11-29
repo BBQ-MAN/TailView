@@ -13,7 +13,7 @@
 use super::bmff::box_head;
 use super::bytes::{be16, be32};
 use super::err;
-use super::precheck::{COMPONENTS_MAX, TILES_MAX};
+use super::precheck::{COMPONENTS_MAX, TILES_MAX, size_within};
 use super::sniff::{SOC_SIZ, is_jp2};
 use crate::error::{ErrorKind, ViewerError};
 use crate::limits::Limits;
@@ -117,14 +117,7 @@ fn jp2h_ok(b: &[u8], limits: &Limits) -> Result<(), ViewerError> {
 }
 
 fn size_ok(w: u64, h: u64, limits: &Limits) -> Result<(), ViewerError> {
-    if w == 0 || h == 0 {
-        return Err(err(ErrorKind::Corrupt, "JPEG 2000 zero size"));
-    }
-    let side = u64::from(limits.max_side());
-    if w > side || h > side || w.saturating_mul(h) > limits.max_pixels() {
-        return Err(err(ErrorKind::TooLarge, "JPEG 2000 size exceeds the limit"));
-    }
-    Ok(())
+    size_within(w, h, limits, "JPEG 2000")
 }
 
 /// SIZ 마커(코드스트림의 첫 마커)의 선언 값을 검사한다.

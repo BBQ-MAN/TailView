@@ -109,6 +109,8 @@
 | 2026-11-18 | Apple M4, 16 GB | release(`control` 없음, `scripts/package-macos.sh`) | 바이너리 크기 `tailview` | 19,061,280 B (18.2 MiB) | - | `target/release/tailview` `ls -l`. 번들 안(ad-hoc 서명 후) 18,950,592 B, `tailview.app` 전체 20 MB. `file`: Mach-O 64-bit executable arm64(Apple Silicon 네이티브) |
 | 2026-11-29 | Apple M4, 16 GB | release(`control` 없음, `cargo build --release -p tailview-ui`, 스트립만 기본) | 바이너리 크기 `tailview` (M9a 포맷 10종 추가 전후) | 21,663,056 B → 22,910,240 B (+1,247,184 B, +5.8%, 약 +1.2 MiB) | - | 기준은 M9a 직전 HEAD(별도 작업 트리), 둘 다 같은 명령. 늘어난 것: image의 tiff·exr·qoi·ico·tga·pnm·hdr 기능, `image_dds`·`bcdec_rs`·`ddsfile`, 자체 PCX·CgBI·톤 매핑. 1회 측정 |
 | 2026-11-29 | Apple M4, 16 GB | release(`control` 없음, `cargo build --release -p tailview-ui`, 스트립만 기본) | 바이너리 크기 `tailview` (M9b 포맷 추가 전후) | 22,910,240 B → 27,175,184 B (+4,264,944 B, +18.6%, 약 +4.1 MiB) | - | 기준은 M9a 커밋 빌드(같은 명령, 같은 작업 트리에서 변경 전 바이너리를 복사해 둠), 1회 측정. 늘어난 것: `hayro-jpeg2000`·`jxl-oxide`(+brotli·moxcms 공유)·`jxr`(+rayon·crossbeam)·자체 PSD 리더. 포맷 하나당 약 1 MiB 안팎 |
+| 2026-11-30 | Apple M4, 16 GB | release(`control` 없음, `cargo build --offline --release -p tailview-ui`) | 바이너리 크기 `tailview` (M9c: SVG·UGOIRA·RAW 추가, AVIF 기능 꺼짐) | 27,175,184 B → 31,007,872 B (+3,832,688 B, +14.1%, 약 +3.7 MiB) | - | 기준은 M9b 커밋 빌드의 같은 명령 결과(바꾸기 전 바이너리), 1회 측정. 늘어난 것은 거의 `resvg`(+usvg·tiny-skia 0.12·harfrust·fontdb·시스템 글꼴 로딩·`roxmltree`) |
+| 2026-11-30 | Apple M4, 16 GB | release(같은 명령 + `--features avif`) | 바이너리 크기 `tailview` (AVIF 기능 켬) | 31,007,872 B → 32,772,576 B (+1,764,704 B, +5.7%, 약 +1.7 MiB) | - | `avif-decode`·`rav1d`(arm64 순수 Rust)·`avif-parse`·`yuv`. 기본 빌드에는 들어 있지 않다(D-152) |
 
 ### M1b 측정 해석 (2026-11-18, `scripts/bench-open.sh 10`, 첫 1회 버림, n=10)
 

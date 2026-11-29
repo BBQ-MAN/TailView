@@ -19,6 +19,8 @@ Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더�
 | Rust | rustup. `rust-toolchain.toml`이 stable + rustfmt + clippy를 고정한다. **최소 1.99**(워크스페이스 `rust-version`, JPEG XR 크레이트 `jxr`의 MSRV, D-116). 이 Mac은 Homebrew rustup(`/opt/homebrew/opt/rustup/bin`) |
 | macOS | Apple Silicon 또는 Intel. 추가 의존성 없음 |
 | Windows | MSVC 빌드 도구. 이 Mac에서는 `cargo check --target x86_64-pc-windows-msvc`까지만 확인 |
+| (선택 기능) `svg` | SVG(`--features svg`, 기본 꺼짐: resvg는 렌더를 취소할 수 없어 시간·메모리 폭탄이 스레드를 쥔 채 남는다, D-158). 켜는 조건은 사용자 판단 대기 |
+| nasm (선택) | **정지 AVIF 기능(`--features avif`, 기본 꺼짐: rav1d가 깨진 AV1 입력에서 프로세스를 abort한다, D-152)을 x86_64에서 켤 때만** nasm ≥ 2.14가 필요하다(`brew install nasm`·`choco install nasm`). 없으면 "NASM build failed"로 빌드가 멈춘다(x86_64-apple-darwin·x86_64-pc-windows-msvc `cargo check`로 확인). arm64 빌드는 순수 Rust라 필요 없다. 기본 빌드는 nasm을 쓰지 않는다 |
 
 ## 빌드와 검증
 

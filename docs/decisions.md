@@ -1178,3 +1178,95 @@ Rust 리뷰(HIGH 1·MED 9)와 4b 평가 2회차(MED)의 반드시 항목. 항목
 - **M5 나머지** `meta/container.rs`·`meta/png.rs`·`thumb/disk.rs`의 비슷한 바이트 읽개·`bad()`(decode 밖이라 건드리지 않았다).
 - **LOW** L2 PSD 32비트 예측기 `x * 4 + k` 문서화, L3 PSD 32비트 예측기의 줄마다 `to_vec`, L4 `codestream_ranges`의 `Vec` 반복자화·`catch_unwind` 패닉 삼킴(현 상태 유지), L5 `exif_code` 변환 경로·5/6/10/12비트 JXR 소스 시험, L6 J2K 박스 걷기 세 벌(`boxes()` 반복자)·`scratch_bytes`의 `unwrap_or(0)` 문서·`jpf` 확장자 문구, L7 PSD/J2K 문서의 이력 문구·`first_extra_is_alpha`의 `unzip`, L8 `MetaFormat`의 `Jpeg2000`·`Jxr` `///` 누락, L9 `service/tests.rs`의 `jxr_sample()`이 인코드 실패를 삼키는 것·퍼징 시드 메시지, L10 `cargo tree -d`에 `jxl-*` 중복이 없는지 `verify.sh` 정책 한 줄·루트 `Cargo.toml`의 MSRV 이유 주석, L11 `hayro-jpeg2000`의 `simd` 기능이 D-138 표에 적혔는지 확인.
 - 되돌리는 비용: 해당 없음(미작업).
+
+
+## D-152 M9c 정지 AVIF: 기본 꺼진 기능 `avif`로 둔다(rav1d가 깨진 입력에서 프로세스를 abort, 잠정 채택, 사용자 확인 대상)
+
+- **사실(재현 가능)**: AVIF 파일의 AV1 자료에서 **프레임 머리 한 바이트(`AV1_RGB8_16X8`의 오프셋 14: `0x66` → `0x5A`)만 바꿔도** rav1d 1.1.0의 `dav1d_send_data`(`extern "C"`, `decode.rs:4997`의 `Option::unwrap()`)가 패닉하고, `extern "C"` 경계는 풀 수 없어 **`catch_unwind`가 못 잡은 채 프로세스가 SIGABRT로 죽는다**("panic in a function that cannot unwind"). 변이 퍼징(`avif_random_mutations…`를 AV1 자료까지 흔들었을 때 600건 중 첫 시도에서 발견)이 찾았다. 릴리스 빌드도 같다(`unwrap`은 디버그 전용이 아니다). 재현: `tests_avif.rs`의 `rav1d_aborts_the_process_on_a_one_byte_corruption_of_the_frame_header`(`#[ignore]`, 돌리면 시험 프로세스가 죽는다). 이것은 Never crash 위반이고 우리가 막을 방법이 없다(AV1은 자체 검증 불가능한 비트스트림이라 선검사로 이 경로를 배제할 수 없다).
+- 선택지: (a) AVIF를 기능 `avif`(코어)·`avif`(UI 통과) 뒤에 두고 **기본 꺼짐**: 코드·시험·`deny` 예외는 모두 들어 있고 `./verify.sh`의 `avif` 단계가 켠 채로 clippy·test를 돈다. 꺼진 빌드는 AVIF를 알아보고 "지원 안 함(기능 꺼짐)"으로 안내한다. (b) 디코드를 **하위 프로세스**(D-26 방식, 자기 실행 파일을 `--avif-worker`로 다시 실행해 stdin/stdout으로 주고받음)로 격리해 abort를 그 프로세스에서 끝낸다: 정공법이나 UI 크레이트·패키징·시험이 걸려 M9c 범위를 넘는다. (c) 전역 패닉 후크가 "cannot unwind" 패닉을 보면 그 스레드를 영원히 재워 바깥 10초 시한이 결과를 버리게 한다(프로세스는 산다): 전역 후크가 앱 전체의 패닉 처리에 영향을 주고 스레드·rav1d 메모리가 새며 `Busy` 상한에 닿으면 AVIF가 막힌다. (d) AVIF 제외.
+- 채택: (a). 켜는 조건(사용자 판단 대기): (b) 격리 구현, 또는 rav1d가 abort 경로를 고친 판(`=` 고정을 올리고 이 시험을 `#[ignore]` 없이 통과시킴). D-119·D-123의 "기능 플래그 구조는 유지" 결정과 이어진다.
+- 구현된 것(`--features avif`로 시험 19개 통과·1개 `#[ignore]`): 컨테이너 선검사(`avif_scan.rs`: 상자 중첩은 `meta`·`iprp`·`ipco` 세 단계만, 최상위 ≤ 64·자식 ≤ 64·`iloc` 항목 ≤ 256·범위 ≤ 16·속성 ≤ 128·연결 ≤ 64, 모든 길이 `checked`, 입력 끝까지 닫히지 않는 최상위 상자는 거부(`avif-parse`가 디버그 빌드에서 단언 실패), `ispe` 크기를 `Limits`로, **AV1 항목의 모든 순서 머리**(`AV1Metadata`)의 최대 프레임 크기도 같은 상한으로, 항목 자료가 파일 안인지), `irot`·`imir` → 방향(속성 순서대로 합성), `colr` ICC(상한 초과는 무시)·nclx 전달 함수(PQ·HLG는 선형 장면값 f32로 바꿔 `tonemap`이 SDR로: ST 2084·ARIB STD-B67·BT.2020→BT.709 행렬·기준 흰색 203 니트, `ColorInfo.transfer`에는 원본 값), 알파(`auxC`), 단색, 8·10·12비트. 애니메이션(`avis`)·`grid`는 `UnsupportedFormat` + "animated/grid AVIF is not supported"(D-121). 직접 의존 `avif-parse =2.1.0`을 추가했다(이미 `avif-decode` 전이, 같은 저장소: 순서 머리 해석에만 씀).
+- **빌드·nasm 사실**: 이 Mac은 arm64라 순수 Rust로 빌드된다. `cargo check --features avif --target x86_64-pc-windows-msvc`는 **nasm이 없어서 실패한다**(rav1d `build.rs:304` "NASM build failed", 2026-11-30 재확인). 기본 빌드(`--features avif` 없음)는 nasm을 쓰지 않으므로 `./verify.sh --windows`는 nasm 없이 통과한다. README에 한 줄, CI 초안에는 Windows에서 `choco install nasm`을 더했다. `./verify.sh`는 `avif` 단계(clippy·test, 기능 켠 채)를 새로 가졌고 x86_64 CI 러너에서는 nasm이 있어야 한다(`--windows` 확인에는 넣지 않았다).
+- deny 예외 3건(`deny.toml`, 크레이트 단위·근거 주석, D-119 그대로): `avif-parse` MPL-2.0(의존성으로만, 고치지 않음), `to_method` CC0-1.0, 권고 `RUSTSEC-2024-0436`(paste). `cargo deny check` 통과(`all-features = true`라 기능이 꺼져도 검사한다).
+- 예약 계수(`avif::scratch_bytes`) **실측**(계수 할당기 `GlobalAlloc` 별도 릴리스 크레이트 `target/eval-tmp/mem`, 파일 바이트 제외·결과 버퍼 포함, 최고점 / `plan.transient_bytes`): 8비트 RGB 노이즈 4096×2048(파일 9.5 MB) **0.52**·알파 있는 노이즈 2048×1024 **0.78**·10비트 RGB 노이즈 2048×1024 **0.58**, 256×128 **0.65~0.96**·16×8은 상수(약 150~500 KB)가 지배한다(고정 2 MiB를 더해 덮는다). 계수: 8비트 12 B·10비트 이상 20 B(픽셀당, 순서 머리와 `ispe` 중 큰 쪽) + 파일 사본 2배(avif-parse의 `mdat` 복사 + 주 항목 복사; rav1d 입력 복사는 한 번 더 있으나 0.78의 여유 안) + 2 MiB. **재측정하지 못한 것**: PQ·HLG(f32 출력)의 실제 큰 파일, 12비트, 단색(ravif가 만들지 못함), 앞의 0.78보다 알파 비중이 큰 입력.
+- **한계**: rav1d 스레드 수를 크레이트가 정한다(논리 CPU 수, 최대 32, 건마다 새로 만든다). `clap`(자르기)·`grid`·`iovl`·ICC 없는 P3 등 BT.2020 외 원색의 색역 변환·게인맵(Ultra HDR)은 적용하지 않는다. EXIF 항목은 읽지 않는다. 시험 벡터는 `ravif 0.13.0`이 만든 8·10비트 4:4:4 16×8뿐이다(실제 카메라·휴대폰·웹 AVIF는 실기기 M9-04). 시간 폭탄: rav1d 디코드 안에서 취소할 수 없다(작업 스레드의 10초 시한이 버린다).
+- 되돌리는 비용: 낮음(기능 켜기 = `--features avif`).
+
+## D-153 M9c SVG(잠정 채택)
+
+- 채택: D-120 그대로 `resvg =0.50.0`(`text`·`system-fonts`·`svgz`·`raster-images`, `memmap-fonts` 끔). 항상 켜짐(`ImageDecoder`를 거치지 않는 자체 경로: `svg.rs`·`svg_scan.rs`).
+- 판별: 내용(BOM·`<?xml?>`·주석·DOCTYPE(내부 부분집합 포함) 뒤 첫 요소가 `svg`·`svg:svg`), `.svgz`는 gzip 머리 후 앞 16 KiB를 풀어 같은 검사. 표지가 약해 `guess`의 마지막에 본다. 입력 ≤ 20 MiB(풀린 크기 기준, 초과는 `TooLarge`).
+- 래스터 크기: 고유 크기(`width`·`height`·`viewBox`, 단위 px·pt·pc·mm·cm·in·em·ex, %는 viewBox로)를 긴 변 **2048까지 키운 값을 "원본 크기"**로 하고(아이콘 SVG도 선명하게), 8192와 `Limits`로 줄인다. `plan`이 화면 크기(`Level::Screen`)·버퍼 상한으로 다시 줄이고 **그 크기로 직접 그린다**(축소 복사 없음). `Level::Full`은 원본 크기(최대 8192 긴 변)까지. 배경은 투명 RGBA8(미리 곱하지 않은 값으로 되돌림).
+- 선검사(`svg_scan.rs`, quick-xml 사건 단위 한 번 훑기): 요소 ≤ 100,000·깊이 ≤ 128(usvg `max_depth`도 같은 값)·루트 `svg`·**크기 선언은 유한·양수·≤ 2²⁰, NaN·음수·0·거대·모르는 단위 거부**(f64)·DOCTYPE 엔티티는 값 ≤ 256 B·`&` 없음(중첩 불가)·≤ 32개·`SYSTEM`·`PUBLIC` 거부·일반 엔티티 참조 총수 ≤ 1000(곱셈 팽창 ≤ 256 KiB)·**`<use>` 팽창**: `id`별 부분 트리 크기 + `use` 그래프로 펼친 요소 수를 메모 계산해 ≤ 1,000,000, 순환 거부(usvg는 `use`를 복사해 펼쳐 깊이만 제한한다).
+- **외부 참조 차단(시험이 지킨다)**: `resources_dir` 없음, `<image href>` 문자열 해석기는 항상 `None`(상대 경로·절대 경로·`file://`·`http(s)://` 모두 읽히지 않음), 데이터 URL만 받고 래스터는 `image`의 머리 읽기로 한 변·픽셀 수를 `Limits`에 대조한 뒤에만 넘긴다(resvg는 렌더 때 전체를 푼다: 60,000² 선언 PNG 폭탄 차단), 중첩 SVG 이미지는 거부.
+- 글꼴: `<text>`가 있는 첫 SVG에서 `OnceLock`으로 시스템 글꼴을 한 번 불러 공유한다(없는 SVG는 빈 DB).
+- **한계(결정 사항)**: 필터·패턴·마스크의 렌더 시간 폭탄은 막지 못한다(`resvg::render`에 취소 지점이 없다). 렌더는 작업 스레드에서만 돌고 바깥 10초 시한이 결과를 버린다. 필터 영역은 resvg가 캔버스로 자른다(`fit_to_rect`, 시험은 반경 1e9 블러·0.0001 패턴이 패닉 없이 끝남을 확인). `probe`(머리 64 KiB)는 요소 수를 몰라 트리 예약을 입력 길이 기준으로 어림한다(머리 길이 × 16 + 4 MiB): 큰 파일은 `decode_inner`의 `plan`이 다시 거부한다.
+- 예약 계수 실측(같은 방법, 4.7 MB·45,000 경로·그라디언트·투명도 3000×2000): 최고점 / 계획 **0.65**(트리 약 9배 입력, 계수 16). 재측정하지 못한 것: 텍스트 많은 SVG(시스템 글꼴 로딩 포함).
+- 이월: 정보 창의 SVG 크기는 래스터 원본 크기(2048 기준)로 보인다(고유 크기 아님).
+- **D-158이 바꾼 것**: SVG는 기본 꺼진 기능 `svg`가 됐고, resvg의 `raster-images`는 꺼졌다(데이터 URL `<image>`는 그려지지 않는다: 위 "데이터 URL만 받고…" 줄은 폐기), 선검사가 참조 사슬·레이어·필터·CSS를 더 본다.
+- 되돌리는 비용: 낮음.
+
+## D-154 M9c UGOIRA(잠정 채택)
+
+- 구조: ZIP 한 개가 애니메이션 한 장이다. `animation/ugoira.rs`가 `AnimFormat::Ugoira`와 프레임 원본(`FrameSource`: ZIP에서 프레임을 하나씩 꺼내 JPEG·PNG 정지 경로 `decode_still`로 푼다)을 더하고 기존 `AnimationHandle`·`Streamer`·상한(프레임 10,000·캔버스 64 MP·지연 보정)을 그대로 쓴다. `Format::Ugoira`는 ZIP 머리(`PK\x03\x04`)로 판별하고 UGOIRA인지는 중앙 디렉터리(파일 끝)로 `scan`이 가른다(아니면 이전과 같은 `UnsupportedFormat`).
+- 압축 목록: `ArchiveCollection::open`이 ZIP에서 `is_ugoira_file`(목차 + `animation.json` ≤ 1 MiB만 읽음)이 참이면 **항목 하나(ZIP 파일 자체, `SourceId::File`)**를 돌려준다. 없으면 평소처럼 쪽 목록. JSON이 깨졌거나 쓸 프레임이 둘 미만이면 UGOIRA가 아니다(쪽 목록).
+- 규칙: `animation.json`의 `frames[].file`(Pixiv 형식 객체 또는 맨 배열)·`delay`(ms, 0~60,000으로 자르고 `fix_delay`; 없으면 100 ms). JSON은 기존 `meta::json`(serde_json 없음: 깊이 64·노드 20만). `file`은 ZIP 안 이름으로만 찾는다: `..`·절대 경로·드라이브·NUL·`\` 시작 이름(`is_unsafe_name`), jpg·jpeg·png 아닌 확장자, ZIP에 없는 이름은 **건너뛴다**. 프레임 항목 ≤ 64 MiB·16 MiB 초과는 압축률 1:200 이하·실제 읽은 바이트 확인(압축 폭탄은 `ArchiveBomb`). 내용은 JPEG·PNG여야 하고 크기가 캔버스(0번 프레임)와 같아야 한다(다르면 그 프레임에서 `Corrupt`). 프레임이 ZIP이면 정지 경로가 거부한다(재귀 없음).
+- 한계: 압축 ZIP 바이트 전체를 메모리에 쥔다(`decode_animated`의 한 장 상한 안). 실제 pixiv 파일은 실기기 M9-05.
+- 되돌리는 비용: 낮음.
+
+## D-155 M9c RAW(TIFF 계열): 내장 JPEG 미리보기(잠정 채택)
+
+- 구조: `Format::Raw`. IFD를 훑어(`raw.rs`) 표준 태그만으로 JPEG 구간을 찾고 기존 JPEG 경로(`decode_inner`: 가드·상한·ICC 그대로)로 푼다. 외부 크레이트 없음. 판별은 내용: CR2 표지, ORF(`IIRO`·`IIRS`)·RW2(`II`+0x55) 머리, IFD0의 `DNGVersion`, 또는 제작사(`Make`: NIKON·SONY·PENTAX·RICOH·OLYMPUS·OM DIGITAL·LEICA·PANASONIC·FUJIFILM·SAMSUNG·CANON·HASSELBLAD·PHASE ONE·MINOLTA) + `SubIFDs`. 그냥 TIFF는 `Tiff`로 남는다.
+- 상한: IFD 방문 ≤ 32·`SubIFDs` 깊이 ≤ 3·값 ≤ 16·IFD당 항목 ≤ 512·같은 오프셋 한 번만(순환 거부)·값·오프셋·길이 `checked`. 후보 = `JPEGInterchangeFormat`+길이, 또는 `StripOffsets`·`StripByteCounts`가 하나씩이고 `Compression` 6·7. 구간은 입력 안·`FF D8 FF`·첫 SOF가 0·1·2(**무손실 SOF3인 RAW 자료와 다른 컨테이너(RAW 재귀)는 거른다**). 가장 긴 것을 고른다. 방향은 IFD0 `Orientation`(1~8)이 있으면 JPEG 자신의 방향을 이긴다.
+- **MakerNote 미리보기는 보지 않는다**(제작사 비공개 구조). 그래서 ORF(올림푸스 큰 미리보기는 MakerNote)·RW2(`JpgFromRaw` 0x002E는 파나소닉 전용 태그)는 표준 태그의 작은 썸네일만 얻거나 "미리보기 없음"(`UnsupportedFormat`)이다. DNG 1.7 JXL 미리보기는 이월(`jxl.rs` 경로 재사용 가능하나 시험 벡터 없음).
+- `probe`: 미리보기가 머리(64 KiB) 밖이면 `Corrupt`라 서비스가 전체를 읽고 다시 본다(그동안 크기 조회는 비어 있다). 정보 창: 메타는 TIFF와 같은 EXIF 파서를 쓴다(IFD0의 EXIF).
+- 되돌리는 비용: 낮음.
+
+## D-156 M9c RAW(비TIFF 3종: RAF·CR3·CRW)(잠정 채택, 실제 파일 미검증)
+
+- `raw_other.rs`: **RAF**(`FUJIFILMCCD-RAW ` + 머리 84·88바이트의 큰 엔디언 JPEG 위치·길이), **CR3**(`ftyp` 주 브랜드 `crx `; 최상위·`moov`·`uuid`(앞 16 또는 24바이트 뒤) 안 상자를 깊이 3·256개까지 훑어 `PRVW`·`THMB`, 내용 앞 64바이트 안의 JPEG 시작 표지부터 상자 끝), **CRW**(CIFF: `II` + 힙 위치 + `HEAPCCDR`, 힙 끝 4바이트의 레코드 표, 레코드 `0x2005`·`0x2007`·`0x2008`, 하위 디렉터리 `0x2800`·`0x3000` 깊이 3, 표당 ≤ 256). 구간 검사는 TIFF 계열과 같은 `accept`(입력 안·baseline JPEG).
+- **불확실성(사실대로)**: 이 세 형식의 구조는 공개된 제3자 문서(exiftool 태그표·LibRaw 문서)에서 읽은 기억에 기대 클린룸으로 작성했고 **실제 카메라 파일로 확인하지 못했다**. 시험 파일은 우리가 같은 이해로 조립한 합성이라 이해가 틀렸으면 시험은 통과해도 실제 파일은 안 열린다(CR3의 `uuid` 안 머리 길이, CRW 레코드 종류 비트, RAF 오프셋). 그래서 안전하게 실패하도록 짰다: 구간이 JPEG이 아니면 `UnsupportedFormat`. 실기기 M9-04.
+- 되돌리는 비용: 낮음.
+
+## D-157 M9c 연결·이월 요약(잠정 채택)
+
+- (D-158 갱신: `avif`는 기능 `avif`, `svg`·`svgz`는 기능 `svg`가 켜졌을 때만 목록에 든다: 기본 빌드 42개, 둘 다 켜면 45개.) `IMAGE_EXTENSIONS` 30 → 45개: `avif`·`svg`·`svgz`·`cr2`·`nef`·`nrw`·`arw`·`sr2`·`orf`·`rw2`·`pef`·`dng`·`cr3`·`raf`·`crw`(`heic`·`heif`는 넣지 않았다: M10). `group.rs`의 `RAW_EXTENSIONS`(RAW+JPG 묶기)는 그대로다: RAW가 이제 이미지로도 보이지만 묶기 규칙은 확장자 표를 따로 쓴다.
+- `Format` 열거에 `Avif`·`Svg`·`Ugoira`·`Raw`, `MetaFormat`에 같은 칸(이름 AVIF·SVG·UGOIRA·RAW). `Format` match에 `_ =>`는 없다(컴파일러가 빠진 칸을 알린다).
+- 공용 헬퍼: `precheck::size_within`(J2K의 `size_ok`도 이것을 부른다)·`bmff::box_head`·`bytes.rs`(`le16`·`le32`의 `jxr` 기능 제한을 풀었다)·`sniff::brands`·`tests_m9b2`의 `assert_no_panic` 등.
+- 이월: AVIF 기본 켜기(D-152), DNG JXL 미리보기, ORF·RW2·SR2의 MakerNote 큰 미리보기, 실제 카메라·pixiv·휴대폰 파일 검증(M9-04~06), SVG 고유 크기 표시와 큰 텍스트 SVG 실측, 애니메이션·grid AVIF(D-121), 이름·정보 창의 SVG·RAW 문구 다듬기.
+- 되돌리는 비용: 낮음.
+
+## D-158 M9c 수정 2회차: SVG를 기본 꺼진 기능 `svg`로, 값싼 선검사 방어는 모두 구현(잠정 채택, 사용자 판단 대기)
+
+- **방침**: resvg는 렌더를 **취소할 수 없고**(시간 폭탄은 스레드와 메모리를 쥔 채 남는다) 선검사만으로 모든 폭탄을 열거할 수 없다. 그래서 SVG는 AVIF(D-152)와 같게 기능 `svg`(코어·UI 크레이트, 기본 꺼짐) 뒤에 둔다. 기능이 꺼지면 `resvg`는 의존 그래프에 없고(`cargo tree`), `IMAGE_EXTENSIONS`에 `svg`·`svgz`가 없고, SVG 파일을 열면 `ErrorKind::FeatureOff`("이 빌드에서는 지원하지 않는 형식" / "Format not supported in this build")로 끝난다(판별 `svg_sniff.rs`는 기능과 무관). AVIF도 같은 `FeatureOff`로 바꿨고 `avif`는 기능이 켜졌을 때만 확장자 목록에 든다. `verify.sh`의 `avif` 단계는 `--features avif,svg`로 clippy·test를 돈다.
+- **켜는 조건(사용자 판단 대기)**: 렌더를 하위 프로세스로 격리(D-26 방식)하거나 resvg에 취소 지점이 생길 때. 그 전에는 켠 빌드를 사용자에게 내보내지 않는다.
+- 선검사(`svg_scan.rs`, 모두 반복·비재귀, 시험 `tests_svg.rs`):
+  - **참조 그래프(C1)**: 모든 속성·`<style>`의 `url(#id)`·`href="#id"`를 "가장 가까운 `id` 조상 → 대상" 간선(무게 1)으로, `id` 요소의 구조상 자식은 무게 0으로 모아 최장 사슬 ≤ 32·펼친 참조 수 ≤ 1,000,000을 메모 DFS로 잰다(순환은 되돌아오는 간선을 무시: usvg도 순환을 끊는다). 마스크·클립·패턴·`feImage` 필터 사슬 40개·7,000개가 `TooLarge`(보고서 재현: 7,000 마스크 = 스택 오버플로), 마스크가 앞 마스크를 두 번 참조하는 25단(2^25)도 `TooLarge`. 참조 간선 총수 ≤ 200,000. 한계: CSS 규칙(클래스 선택자)으로 거는 참조·레이어는 간선에 닿지 않는다(`<style>` 안의 `url(#id)`는 그 `<style>`의 `id` 조상에 귀속).
+  - **레이어 메모리(평가 H1)**: `opacity`≠1·`mask`·`filter`·`clip-path`·`mix-blend-mode`·`isolation`(`style` 속성 안 포함) 요소의 **중첩 깊이 + 참조 사슬 깊이**를 레이어 수 어림으로 하고(resvg는 레이어마다 캔버스 크기 픽스맵을 만들되 동시에 사는 것은 중첩 경로뿐이다), (레이어 + 1) × 캔버스 바이트 ≤ 256 MiB가 되도록 **래스터를 줄인다**(내림). 8겹 `opacity` 8192² 280바이트 문서는 2730×2730(예전 8192² × 9장 ≈ 2.2 GB)이고 시험이 곱의 상한과 "평평한 문서는 그대로 8192"를 지킨다. `scratch_bytes`에 레이어 × 캔버스를 더한다. **RSS는 직접 재지 않았다**(산술 상한만 시험). D-153의 예약 계수 0.65는 평평한 문서만 잰 값이라 레이어 항이 따로 붙는다. 어림은 중첩 깊이 기준이라 `use`가 같은 레이어 그룹을 겹쳐 펼치는 경우·CSS 클래스 레이어는 못 센다.
+  - **필터·CSS(평가 H2·보안 H2)**: 필터 프리미티브(`fe*`) ≤ 512·`filter`를 거는 요소 ≤ 512·`stdDeviation` ≤ 256(NaN은 무한대로 취급해 거부)·`feMorphology` `radius` ≤ 64·`numOctaves` ≤ 8(크레이트가 클램프하지 않아 초과는 거부)·`<style>` 총 ≤ 256 KiB·(규칙 수 × 요소 수) ≤ 1,000,000(usvg의 CSS 맞춤은 이차 시간: 2,000 × 2,000이 `TooLarge`). 임계값은 보고서 실측(요소당 약 9 ms)에서 정했고 상한 안에서도 시간은 수 초까지 갈 수 있다.
+  - **남는 시간 폭탄(사실)**: 필터 **영역 크기**는 세지 않는다(캔버스 전체 영역 블러 512개 ≈ 4.6초 @512 화면, 예전 측정 환산), 큰 `Level::Full`에서는 더 걸린다. 렌더 취소가 없어 시한(10초) 뒤 작업자는 끝날 때까지 스레드·CPU·예약을 쥔다: **스레드 누수 최대치 = `max_stuck`(2) + 1개 작업자**, 그 뒤 새 요청은 `Busy`. 선검사 통과 문서의 메모리는 레이어 어림 + `TREE_FACTOR`(16)·입력 길이 기준이다. 시스템 글꼴 로딩(첫 `<text>` SVG에서 약 400~500 MiB·1.6~2 s, 프로세스 수명)은 이번에도 해결하지 못했다(평가 M1): 기능이 꺼져 있어 기본 빌드에는 없다.
+- **H3 데이터 URL 래스터**: resvg의 `raster-images`를 끄고(`Cargo.toml`) 우리 해석기는 데이터 URL·문자열 모두 `None`이다. `<image>`는 그려지지 않고 문서의 나머지는 그려진다. JPEG 16384²·PNG iCCP 폭탄·WebP·`use` 100번 반복 재디코드 경로가 사라진다(시험: 데이터 URL 이미지 자리가 투명하고 옆 도형은 그려짐·60,000² 선언 PNG·중첩 SVG). `raster_within`·`DATA_IMAGE_MAX`는 지웠다.
+- **보안 M1(`use` 팽창 우회)**: 접두사 없는 `href` 우선(`xlink:href`와 함께 있을 때)·앞뒤 공백 자르기·`id`는 문서 순서 첫 요소(열 때 기록)·`use` 펼침에 자식 `id` 요소 안의 `use`까지 합산(`extra`). 세 우회 모양과 대조가 시험에 있다. **L(`em`·`ex`)**: 단위 분리를 지수 `e`(뒤에 숫자·부호)와 구분해 고쳤다(`5em`·`4ex`·`1e1`이 시험).
+- **보안 M3(예약이 머리 64 KiB 기준)**: 고치지 않았다(사실 기록). `probe`(머리)는 요소·레이어 수를 몰라 예약이 `4 MiB + 16 × 읽은 길이`이고, 디코드의 `plan`(전체)만 레이어 몫을 더한다. 서비스가 머리 `probe`로 먼저 예약하므로 큰 SVG의 실제 사용이 예약보다 클 수 있다. 근본 해결은 `probe`가 파일 길이를 받는 것(서비스 계약 변경)이거나 SVG를 하위 프로세스로 격리하는 것.
+- 되돌리는 비용: 낮음(기능 한 줄).
+
+## D-159 M9c 수정 2회차: CRW 레코드 훑기 예산(잠정 채택)
+
+- `raw_other.rs::records`: 하위 디렉터리는 **부모 범위 안에 엄격히**(`rlen < len`, 끝이 부모 끝 이하) 들어갈 때만 따라가고(자기·부모를 가리키는 순환 거부), 이미 훑은 `(힙 시작, 길이)`는 건너뛰며, 표 ≤ 64개·방문한 레코드 총수 ≤ 1,024(CR3의 상자 예산과 같은 구조), 깊이 ≤ 3. 후보는 가장 긴 하나만 쥔다(`found` 벡터 → `best`): 후보 수에 비례한 메모리 증폭이 없다. 시험은 벽시계가 아니라 방문 카운터(`crw_visits`)로 단언한다: 2.6 KB 자기 참조(레코드 256개)는 256 이하(예전 최대 256^4), 중첩·혼합 변형도 1,024 이하. 실제 CRW 파일은 여전히 미검증(D-156).
+- 되돌리는 비용: 낮음.
+
+## D-160 M9c 수정 2회차: UGOIRA ZIP 중앙 디렉터리 선검사·CI nasm 고정·못 한 것(잠정 채택)
+
+- **ZIP 선검사(보안 M2 일부)**: `ugoira.rs::directory_ok`가 `ZipArchive::new` 전에 파일 끝 64 KiB에서 EOCD(필요하면 ZIP64 로케이터·레코드 56바이트)의 항목 수 ≤ 100,000·중앙 디렉터리 크기 ≤ 16 MiB를 직접 읽어 거른다(`open_zip`·`is_ugoira_file` 둘 다). 구조를 읽지 못하면 UGOIRA가 아니다. 시험: ZIP64로 500,000항목·64 MiB 디렉터리를 주장하는 가짜 ZIP이 거부되고 정상 ZIP은 통과, 모든 접두 잘림이 패닉 없음.
+- **고치지 못한 것(이월)**: (1) `guess`가 모든 `PK\x03\x04`를 `Format::Ugoira`로 보는 것: 머리(64 KiB)만으로는 UGOIRA인지 알 수 없어(중앙 디렉터리는 끝에 있다) 바꾸면 서비스의 머리 `probe` 순서를 건드린다. 위 선검사로 메모리 위험은 막혔고 비UGOIRA ZIP은 `UnsupportedFormat`으로 끝난다. (2) `ugoira_info`·`scan_ugoira`가 0번 프레임 항목 전체(≤ 64 MiB)를 풀어 크기만 얻는 것(예약 밖 64 MiB): 앞 64 KiB만 읽어 `into_dimensions`하도록 바꾸는 일이 남았다. (3) `is_ugoira_file`이 `ReadCtx`를 안 거치는 것(L2·L3).
+- **CI nasm(보안 M4)**: `choco install nasm --version=2.16.03`으로 고정하고 설치 뒤 `nasm -v`를 찍는다. 이 환경에서는 그 버전이 Chocolatey에 있는지·패키지 해시를 확인하지 못했다(Windows CI에서 처음 돌 때 확인). 해시 고정은 못 했다(패키지가 설치 파일 해시를 검사한다는 점에 기댄다). `avif` 단계는 기본 꺼짐 기능이라 배포물에는 영향이 없다.
+- 되돌리는 비용: 낮음.
+
+## D-161 M9c 수정 3회차: SVG 선검사 재귀·간선 귀속, AVIF 다중 extent 거부, 이월(잠정 채택)
+- **H1 `style` 속성 재귀**: `Attrs::note`가 `style` 값 안의 `style` 키를 되부르지 않는다(깊이 최대 2). `style="style:style:…"` 한 속성이 입력 길이만큼 재귀해 스택이 넘쳐 프로세스가 abort되던 문제. 시험: 5만·50만 번 반복 문서가 멈춤·크래시 없이 끝남(고치기 전에는 SIGABRT로 시험 프로세스가 죽음을 확인).
+- **H2 참조 간선 귀속**: 자기 `id`를 처음 가진 요소의 `url(#…)`·`href` 참조와 `use`는 그 요소의 `id`에서 출발하는 간선이다(예전에는 바깥 조상에 붙어 평평한 사슬이 끊겼다). 중복 `id`는 usvg가 첫 요소만 쓰므로 조상 귀속 그대로. 시험: 평평한 `mask`·`clipPath`·`pattern href`·`filter`·`use` 40·7,000겹이 `TooLarge`, 4겹은 통과. 참조 그래프(`adj`)와 `use` 표(`uses`)는 `BTreeMap`이라 순환 문서의 판정이 실행마다 같다(LOW 9의 순회 순서).
+- **H3 AVIF extent·알파 항목**: 주 항목과 알파 보조 항목(`auxC` 알파, 여럿이면 모두)이 **여러 extent**로 쪼개져 있으면 `UnsupportedFormat`으로 거부한다(`avif-parse`가 이어 붙여 디코더에 주므로 첫 extent만 검사하면 둘째의 순서 머리를 놓친다. 이어 붙여 검사하는 쪽은 최대 파일 크기만큼 복사해야 해 단순한 거부를 택했다. 실제 인코더 출력은 extent 하나다). 알파 항목에도 같은 순서 머리 선검사를 하고, 예약(`seq_max`)은 주·알파 중 큰 쪽을 쓴다. 시험: 둘째 extent에 큰 순서 머리 → `UnsupportedFormat`, 알파 항목에 큰 순서 머리 → `TooLarge`, 작은 알파는 통과(시험 생성기 `AvifSpec`에 `second_extent`·`alpha` 추가).
+- **M5**: `raw::Tiff::numbers`는 값 칸 인라인 여부를 선언된 `count`로 가른다(읽는 개수만 `cap`). 시험: SHORT 3개(오프셋에 있음)의 방향 항목을 `cap` 1로 읽을 때 오프셋 쪽 값을 읽음.
+- **쉬운 것**: `raw_info`/`feature_off` 문서 주석 제자리, `group.rs`의 `RAW_EXTENSIONS` 삭제(구성원 판정은 `IMAGE_EXTENSIONS` 한 목록: 이로써 `nrw`·`sr2`·`pef`·`crw`도 RAW+JPG 묶기 대상이다. D-158 갱신 줄의 "묶기 규칙은 따로 쓴다"는 이 결정으로 대체), 낡은 모듈 주석 수정, `ugoira::open`을 `catch_unwind` 안으로(`open_frames`).
+- **이월(고치지 않음)**: M1 ugoira 상수·읽기 검사 복제, M2 `svg::text_of` 복사, M3 AVIF 변환 루프 단형화, M4 다중 훑기(AVIF 3회·UGOIRA `plan`·`guess`의 `is_raw` 2회), M6 긴 함수(`open`·`info_of`·`decode_inner`·`reference_graph`) 분할, 시험 폴링(`wait_frame`), LOW 3·5·6·7·8·10·11과 `#[ignore]` abort 시험의 별도 게이트. 사유: 동작·안전에 영향이 없고 변경 범위가 커 이번 수정 3회차의 H1~H3 회귀 위험을 키운다.
+- 되돌리는 비용: 낮음.

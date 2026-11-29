@@ -22,6 +22,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # verify.sh의 deny 단계(S9). 버전을 고정해 Cargo.lock처럼 재현 가능하게 한다.
       - run: cargo install cargo-deny --locked --version 0.20.2
+      # 정지 AVIF 기능(`avif` 단계)은 x86_64에서 nasm이 필요하다(D-152). macos-latest는 arm64라 필요 없다.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # 버전 고정(D-160): 최신 패키지를 무검증으로 PATH 앞에 두지 않는다. 설치 파일 해시는 패키지(chocolatey)가 검사한다.
+          choco install nasm --version=2.16.03 -y
+          echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"
+          /c/Program\ Files/NASM/nasm.exe -v
       - name: verify
         shell: bash
         run: ./verify.sh

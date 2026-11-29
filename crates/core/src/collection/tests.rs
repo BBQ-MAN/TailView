@@ -27,7 +27,10 @@ fn image_extensions_are_the_core_formats_case_insensitively() {
         // ".png"는 확장자가 없는 숨김 파일 이름이다.
         assert!(!is_image_path(Path::new(no)), "{no}");
     }
-    assert_eq!(IMAGE_EXTENSIONS.len(), 30);
+    // 기본 꺼짐 기능(`avif`, `svg`+`svgz`)의 확장자는 그 기능이 켜졌을 때만 든다.
+    let expected =
+        42 + 2 * usize::from(cfg!(feature = "svg")) + usize::from(cfg!(feature = "avif"));
+    assert_eq!(IMAGE_EXTENSIONS.len(), expected);
 }
 
 #[test]
@@ -47,6 +50,31 @@ fn m9a_extensions_are_image_paths_in_any_case_and_the_list_has_no_duplicates() {
             .iter()
             .all(|e| *e == e.to_ascii_lowercase())
     );
+}
+
+#[test]
+fn m9c_extensions_are_image_paths_but_heic_heif_and_plain_zip_are_not() {
+    for ext in [
+        "cr2", "NEF", "nrw", "arw", "sr2", "orf", "rw2", "pef", "DNG", "cr3", "RAF", "crw",
+    ] {
+        assert!(is_image_path(Path::new(&format!("/x/a.{ext}"))), "{ext}");
+    }
+    // 기본 꺼짐 기능의 형식: 기능이 켜졌을 때만 이미지 경로다(기능 꺼진 빌드의 동작을 고정한다).
+    for (ext, on) in [
+        ("avif", cfg!(feature = "avif")),
+        ("AVIF", cfg!(feature = "avif")),
+        ("svg", cfg!(feature = "svg")),
+        ("SVGZ", cfg!(feature = "svg")),
+    ] {
+        assert_eq!(
+            is_image_path(Path::new(&format!("/x/a.{ext}"))),
+            on,
+            "{ext}"
+        );
+    }
+    for ext in ["heic", "heif", "zip"] {
+        assert!(!is_image_path(Path::new(&format!("/x/a.{ext}"))), "{ext}");
+    }
 }
 
 #[test]

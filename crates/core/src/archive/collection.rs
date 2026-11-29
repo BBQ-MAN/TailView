@@ -83,6 +83,17 @@ impl ArchiveCollection {
         }
         let ctx = ReadCtx::with_timeout(cancel.clone(), WORK_TIME);
         let (outer, stamp) = store::open_file(path, &ctx)?;
+        // UGOIRA(`animation.json`과 JPEG·PNG 프레임이 든 ZIP)는 쪽 목록이 아니라 애니메이션 한 장이다(M9c): 항목은 ZIP 파일 자체다.
+        if outer.kind() == ArchiveKind::Zip && crate::animation::ugoira::is_ugoira_file(path) {
+            return Ok(Self {
+                path: path.to_path_buf(),
+                kind: outer.kind(),
+                entries: vec![Entry::file(path.to_path_buf(), stamp)],
+                skipped_unsafe: 0,
+                too_deep: 0,
+                nested_failed: 0,
+            });
+        }
         let infos = outer.entries();
         let raws: Vec<&[u8]> = infos.iter().map(|e| e.raw_name.as_slice()).collect();
         let names = decode_names(&raws, enc);
