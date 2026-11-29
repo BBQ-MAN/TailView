@@ -43,10 +43,36 @@ fn identity_of(_meta: &std::fs::Metadata) -> Option<FileIdentity> {
     None
 }
 
-/// 확인 대화가 열려 있다는 상태.
+/// 확인 대화가 열려 있다는 상태. `permanent`면 휴지통 없이 완전히 지우는 확인이다(K1): 기본 선택은 취소이고(Enter = 취소,
+/// 확정은 별도 명령) `no_trash`면 휴지통이 없는 위치라 그 이유를 안내한다. `extras`는 RAW+JPG 묶음의 숨은 짝들이다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfirmDelete {
     pub target: DeleteTarget,
+    pub extras: Vec<DeleteTarget>,
+    pub permanent: bool,
+    pub no_trash: bool,
+}
+
+impl ConfirmDelete {
+    /// 휴지통 확인.
+    pub fn trash(target: DeleteTarget, extras: Vec<DeleteTarget>) -> Self {
+        Self {
+            target,
+            extras,
+            permanent: false,
+            no_trash: false,
+        }
+    }
+
+    /// 눈에 보이는 기본 선택이 "취소"인가(완전 삭제는 그렇다).
+    pub fn default_is_cancel(&self) -> bool {
+        self.permanent
+    }
+
+    /// 지울 파일 수(대표 + 짝).
+    pub fn count(&self) -> usize {
+        1 + self.extras.len()
+    }
 }
 
 /// 파일을 휴지통으로 옮기는 OS 호출의 추상. 실패는 `ViewerError`로 돌려주고, 영구 삭제로 대신하지 않는다.
@@ -60,7 +86,7 @@ impl DeleteTarget {
         if is_rejected_path(path) {
             return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));
         }
-        let meta = std::fs::symlink_metadata(path)?;
+        let meta = std::fs::symlink_metadata(crate::fileops::long_path(path))?;
         if !meta.file_type().is_file() {
             return Err(ViewerError::new(
                 ErrorKind::NotRegularFile,

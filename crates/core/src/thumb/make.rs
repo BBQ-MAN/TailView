@@ -34,7 +34,7 @@ fn err(kind: ErrorKind, why: &str) -> ViewerError {
 }
 
 /// `w × h × 4`(검사한 곱셈). 못 곱하면 `None`.
-pub(super) fn rgba_len(w: u32, h: u32) -> Option<usize> {
+pub(crate) fn rgba_len(w: u32, h: u32) -> Option<usize> {
     usize::try_from(u64::from(w).checked_mul(u64::from(h))?.checked_mul(4)?).ok()
 }
 
@@ -50,7 +50,11 @@ fn fit(w: u32, h: u32, max_side: u32) -> (u32, u32) {
     (scale(w), scale(h))
 }
 
-fn shrink(src: &[u8], (w, h): (u32, u32), (ow, oh): (u32, u32)) -> Result<Vec<u8>, ViewerError> {
+pub(crate) fn shrink(
+    src: &[u8],
+    (w, h): (u32, u32),
+    (ow, oh): (u32, u32),
+) -> Result<Vec<u8>, ViewerError> {
     let internal = |e: &dyn std::fmt::Display| err(ErrorKind::Internal, &format!("resize: {e}"));
     let image =
         Image::from_vec_u8(w, h, src.to_vec(), PixelType::U8x4).map_err(|e| internal(&e))?;
@@ -63,7 +67,11 @@ fn shrink(src: &[u8], (w, h): (u32, u32), (ow, oh): (u32, u32)) -> Result<Vec<u8
 }
 
 /// 방향을 픽셀에 적용한다. 원본 픽셀 중심을 `Orientation::apply`의 중심 좌표(2배 단위)로 보내 도착 자리를 얻는다.
-fn orient(src: &[u8], (w, h): (u32, u32), o: Orientation) -> Option<(Vec<u8>, u32, u32)> {
+pub(crate) fn orient(
+    src: &[u8],
+    (w, h): (u32, u32),
+    o: Orientation,
+) -> Option<(Vec<u8>, u32, u32)> {
     if o == Orientation::Normal {
         return Some((src.to_vec(), w, h));
     }

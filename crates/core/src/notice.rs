@@ -2,6 +2,7 @@
 
 use crate::archive::NameEncoding;
 use crate::error::ErrorKind;
+use crate::fileops::OpKind;
 use crate::i18n::{Lang, MsgKey, text, tr};
 
 /// 알림 종류.
@@ -26,13 +27,56 @@ pub enum Notice {
     /// 보던 파일이 폴더에서 사라져 이웃 파일로 옮겼다(감시, M6).
     CurrentFileRemoved,
     /// 감시가 폴더의 변화를 반영했다(추가·삭제 수).
-    FolderUpdated { added: usize, removed: usize },
+    FolderUpdated {
+        added: usize,
+        removed: usize,
+    },
     /// 다음·이전 폴더(`NextFolder`)로 더 갈 곳이 없다.
     NoMoreFolders,
     /// 같은 폴더에 다음·이전 압축 파일이 없다.
     NoMoreArchives,
     /// 썸네일 디스크 캐시를 지웠다(지운 파일 수).
     ThumbCacheCleared(usize),
+    /// 파일 작업(M8)이 끝났다(성공한 파일 수).
+    FileOpDone {
+        op: OpKind,
+        count: usize,
+    },
+    FileOpFailed(ErrorKind),
+    FileOpCancelled,
+    /// 다른 파일 작업이 돌고 있다.
+    FileOpBusy,
+    /// 압축 안 파일은 이름을 못 바꾼다.
+    RenameArchive,
+    /// 압축 안 파일을 "옮기기" 모드로 보냈지만 복사(풀기)로 처리했다.
+    SentFromArchive,
+    /// 보관함 `slot`(1부터) 폴더를 쓸 수 없다.
+    LibraryUnavailable(usize),
+    TrashUnavailable,
+    BookmarkAdded,
+    BookmarkRemoved,
+    BookmarkMissing,
+    BookmarksFull,
+    BookmarkUnavailable,
+    BookmarksDamaged,
+    EditorNotSet,
+    EditorFailed(ErrorKind),
+    ClipboardCopied(ClipKind),
+    ClipboardFailed(ErrorKind),
+    NothingToCopy,
+    /// 클립보드에 이미지가 없다(붙여넣어 열기).
+    ClipboardNoImage,
+    ImageSaved,
+    SaveFailed(ErrorKind),
+}
+
+/// 복사한 것의 종류.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKind {
+    Image,
+    Visible,
+    File,
+    Path,
 }
 
 impl Notice {
@@ -77,8 +121,59 @@ impl Notice {
                 MsgKey::NoticeThumbCacheCleared,
                 &[("count", &n.to_string())],
             ),
+            Self::FileOpDone { op, count } => {
+                let key = match op {
+                    OpKind::Copy => MsgKey::NoticeCopied,
+                    OpKind::Move => MsgKey::NoticeMoved,
+                    OpKind::Rename => MsgKey::NoticeRenamed,
+                    OpKind::Erase => MsgKey::NoticeErased,
+                };
+                tr(lang, key, &[("count", &count.to_string())])
+            }
+            Self::FileOpFailed(k) => reason(lang, MsgKey::FileOpFailed, *k),
+            Self::FileOpCancelled => text(lang, MsgKey::FileOpCancelled).to_owned(),
+            Self::FileOpBusy => text(lang, MsgKey::FileOpBusy).to_owned(),
+            Self::RenameArchive => text(lang, MsgKey::RenameArchive).to_owned(),
+            Self::SentFromArchive => text(lang, MsgKey::SentFromArchive).to_owned(),
+            Self::LibraryUnavailable(n) => tr(
+                lang,
+                MsgKey::LibraryUnavailable,
+                &[("slot", &n.to_string())],
+            ),
+            Self::TrashUnavailable => text(lang, MsgKey::TrashUnavailable).to_owned(),
+            Self::BookmarkAdded => text(lang, MsgKey::BookmarkAdded).to_owned(),
+            Self::BookmarkRemoved => text(lang, MsgKey::BookmarkRemoved).to_owned(),
+            Self::BookmarkMissing => text(lang, MsgKey::BookmarkMissing).to_owned(),
+            Self::BookmarksFull => tr(
+                lang,
+                MsgKey::BookmarksFull,
+                &[("max", &crate::bookmark::MAX_BOOKMARKS.to_string())],
+            ),
+            Self::BookmarkUnavailable => text(lang, MsgKey::BookmarkUnavailable).to_owned(),
+            Self::BookmarksDamaged => text(lang, MsgKey::BookmarksDamaged).to_owned(),
+            Self::EditorNotSet => text(lang, MsgKey::EditorNotSet).to_owned(),
+            Self::EditorFailed(k) => reason(lang, MsgKey::EditorFailed, *k),
+            Self::ClipboardCopied(c) => text(
+                lang,
+                match c {
+                    ClipKind::Image => MsgKey::NoticeCopiedImage,
+                    ClipKind::Visible => MsgKey::NoticeCopiedVisible,
+                    ClipKind::File => MsgKey::NoticeCopiedFile,
+                    ClipKind::Path => MsgKey::NoticeCopiedPath,
+                },
+            )
+            .to_owned(),
+            Self::ClipboardFailed(k) => reason(lang, MsgKey::ClipboardFailed, *k),
+            Self::NothingToCopy => text(lang, MsgKey::NothingToCopy).to_owned(),
+            Self::ClipboardNoImage => text(lang, MsgKey::NoticeClipboardNoImage).to_owned(),
+            Self::ImageSaved => text(lang, MsgKey::ImageSaved).to_owned(),
+            Self::SaveFailed(k) => reason(lang, MsgKey::SaveFailed, *k),
         }
     }
+}
+
+fn reason(lang: Lang, key: MsgKey, kind: ErrorKind) -> String {
+    tr(lang, key, &[("reason", text(lang, kind.msg_key()))])
 }
 
 #[cfg(test)]
@@ -136,6 +231,73 @@ mod tests {
         assert_eq!(
             Notice::ScanFailed(ErrorKind::PermissionDenied).message(Lang::Ko),
             "폴더를 읽지 못함: 읽을 권한이 없음"
+        );
+    }
+
+    #[test]
+    fn every_file_management_notice_has_a_sentence_in_both_languages() {
+        let all = [
+            Notice::FileOpDone {
+                op: OpKind::Copy,
+                count: 2,
+            },
+            Notice::FileOpDone {
+                op: OpKind::Move,
+                count: 2,
+            },
+            Notice::FileOpDone {
+                op: OpKind::Rename,
+                count: 1,
+            },
+            Notice::FileOpDone {
+                op: OpKind::Erase,
+                count: 3,
+            },
+            Notice::FileOpFailed(ErrorKind::DiskFull),
+            Notice::FileOpCancelled,
+            Notice::FileOpBusy,
+            Notice::RenameArchive,
+            Notice::SentFromArchive,
+            Notice::LibraryUnavailable(2),
+            Notice::TrashUnavailable,
+            Notice::BookmarkAdded,
+            Notice::BookmarkRemoved,
+            Notice::BookmarkMissing,
+            Notice::BookmarksFull,
+            Notice::BookmarkUnavailable,
+            Notice::BookmarksDamaged,
+            Notice::EditorNotSet,
+            Notice::EditorFailed(ErrorKind::PermissionDenied),
+            Notice::ClipboardCopied(ClipKind::Image),
+            Notice::ClipboardCopied(ClipKind::Visible),
+            Notice::ClipboardCopied(ClipKind::File),
+            Notice::ClipboardCopied(ClipKind::Path),
+            Notice::ClipboardFailed(ErrorKind::TooLarge),
+            Notice::NothingToCopy,
+            Notice::ClipboardNoImage,
+            Notice::ImageSaved,
+            Notice::SaveFailed(ErrorKind::AlreadyExists),
+        ];
+        for n in all {
+            for lang in [Lang::Ko, Lang::En] {
+                let m = n.message(lang);
+                assert!(
+                    !m.trim().is_empty() && !m.contains('{'),
+                    "{n:?} {lang:?}: {m}"
+                );
+            }
+        }
+        assert_eq!(
+            Notice::FileOpDone {
+                op: OpKind::Copy,
+                count: 2
+            }
+            .message(Lang::Ko),
+            "2개 파일을 복사했습니다"
+        );
+        assert_eq!(
+            Notice::FileOpFailed(ErrorKind::DiskFull).message(Lang::Ko),
+            "파일 작업 실패: 저장 공간이 부족함"
         );
     }
 }

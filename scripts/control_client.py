@@ -4,6 +4,7 @@
       control_client.py book <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <기대 쪽 수>   (두 쪽 보기: 열고 `nav.next`를 N번 누른 뒤 찍는다)
       control_client.py toon <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <축소 횟수> <기대 장 수 이상>   (웹툰: 열고 `nav.next`·`view.zoom_out`을 누른 뒤 찍는다)
       control_client.py thumbs <포트> <토큰파일> <경로> <출력.png> <filled|mixed>   (썸네일: 열고 패널이 `filled`=보이는 칸이 모두 그려짐 / `mixed`=그려진 칸·만드는 중인 칸·실패 칸이 함께 보일 때 찍는다)
+      control_client.py files <포트> <토큰파일> <경로> <출력.png> <rename|delete_permanent|bookmarks|settings|none>   (파일 관리 창: 앱을 `--ui`로 띄운다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -188,7 +189,30 @@ def meta(port, token_file, path, out, files, mode):
     print(json.dumps({"png": out, "size": [r["width"], r["height"]], "meta": m}, ensure_ascii=False))
 
 
+def files(port, token_file, path, out, window):
+    """파일 관리 증거(M8b): `path`를 열고(앱은 `--ui <창>`으로 떴다) `state.files.window`가 `window`가 될 때까지 기다린 뒤
+    화면을 저장하고 state의 files를 출력한다. `none`은 창이 없는 경우(알림 배너)다."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    deadline = time.time() + 30
+    while True:
+        st = ch.settle(None)
+        f = st["files"]
+        if f["window"] == window and (window != "none" or st["notice"]):
+            break
+        if time.time() > deadline:
+            sys.exit(f"창이 안 뜸: {f} notice={st.get('notice')}")
+        time.sleep(0.05)
+    time.sleep(0.6)  # 창 크기가 잡히고 글자가 한 프레임 이상 그려지게 한다.
+    r = ch.shot(out)
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "files": f, "notice": st["notice"]}, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 7 and sys.argv[1] == "files":
+        return files(*sys.argv[2:7])
     if len(sys.argv) == 8 and sys.argv[1] == "meta":
         return meta(*sys.argv[2:8])
     if len(sys.argv) == 9 and sys.argv[1] == "toon":

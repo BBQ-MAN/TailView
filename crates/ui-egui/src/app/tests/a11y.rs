@@ -184,6 +184,8 @@ fn every_function_without_a_default_key_has_a_documented_keyboard_route() {
         ("view.zoom_at", "view.zoom_in"),  // 휠·핀치: + / -
         ("view.pan", "view.pan_left"),     // 끌기: 방향키
         ("nav.goto", "ui.picker"),         // 썸네일 클릭: 파일 선택창(Cmd/Ctrl+L)의 방향키 + Enter
+        ("file.rename_apply", "file.rename"), // 입력창의 Enter(글을 담아 부른다): 이름 바꾸기 F2
+        ("file.save_visible_to", "file.save_visible"), // 저장 대화상자에서 이름을 고른 뒤: Cmd/Ctrl+Shift+S
     ];
     for id in &keyless {
         let route = routes.iter().find(|(k, _)| k == id);
@@ -246,4 +248,76 @@ fn the_help_list_scrolls_with_the_keyboard_and_does_not_move_the_image_behind_it
         h.app.viewer().help_open(),
         "스크롤 키가 도움말을 닫지 않는다"
     );
+}
+
+/// 파일 관리 창들(M8b)의 입력 칸·버튼이 화면 낭독기에 이름으로 보이고, 키보드만으로 열고 닫을 수 있다.
+#[test]
+fn the_file_management_windows_expose_named_controls_and_open_with_keys_only() {
+    let d = Dir::new("a11y-files");
+    let p = d.png("a.png", 20, 10);
+    d.png("b.png", 20, 10);
+    let mut h = Harness::open(Lang::Ko, &p);
+    h.until("목록", |h| h.app.viewer().list().len() == 2);
+    let named = |nodes: &[(egui::Role, String)], key: MsgKey| {
+        let name = text(Lang::Ko, key);
+        nodes.iter().any(|(_, l)| l == name)
+    };
+    // 이름 바꾸기(F2): 입력 칸(텍스트 입력 역할)·바꾸기·취소.
+    h.frame_events(tap(egui::Key::F2, NONE));
+    h.frame();
+    let nodes = tree(&mut h);
+    assert!(
+        nodes
+            .iter()
+            .any(|(r, l)| *r == egui::Role::TextInput && l == text(Lang::Ko, MsgKey::RenameTitle)),
+        "{nodes:?}"
+    );
+    for key in [MsgKey::ButtonRename, MsgKey::ButtonCancel] {
+        assert!(named(&nodes, key), "{key:?}: {nodes:?}");
+    }
+    h.frame_events(tap(egui::Key::Escape, NONE));
+    // 완전 삭제(Shift+Delete): 취소·완전 삭제 버튼.
+    let shift = egui::Modifiers {
+        shift: true,
+        ..NONE
+    };
+    h.frame_events(tap(egui::Key::Delete, shift));
+    h.frame();
+    let nodes = tree(&mut h);
+    for key in [MsgKey::CmdDeleteCancel, MsgKey::ButtonDeletePermanent] {
+        assert!(named(&nodes, key), "{key:?}: {nodes:?}");
+    }
+    h.frame_events(tap(egui::Key::Escape, NONE));
+    // 파일 관리 설정(Ctrl/Cmd+Shift+F): 보관함·편집기·닫기.
+    let cmd_shift = egui::Modifiers {
+        command: true,
+        shift: true,
+        ..NONE
+    };
+    h.frame_events(tap(egui::Key::F, cmd_shift));
+    h.frame();
+    let nodes = tree(&mut h);
+    for key in [
+        MsgKey::LibraryPick,
+        MsgKey::EditorAdd,
+        MsgKey::LibraryModeCopy,
+        MsgKey::CmdGroupFiles,
+        MsgKey::ButtonClose,
+    ] {
+        assert!(named(&nodes, key), "{key:?}: {nodes:?}");
+    }
+    h.frame_events(tap(egui::Key::Escape, NONE));
+    // 북마크 목록(Ctrl/Cmd+Shift+B).
+    h.frame_events(tap(egui::Key::B, cmd_shift));
+    h.frame();
+    let nodes = tree(&mut h);
+    for key in [
+        MsgKey::BookmarksTitle,
+        MsgKey::BookmarksEmpty,
+        MsgKey::ButtonClose,
+    ] {
+        assert!(named(&nodes, key), "{key:?}: {nodes:?}");
+    }
+    h.frame_events(tap(egui::Key::Escape, NONE));
+    assert!(!h.app.viewer().file_settings_open() && h.app.viewer().bookmark_cursor().is_none());
 }

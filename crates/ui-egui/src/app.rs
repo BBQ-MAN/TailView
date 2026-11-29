@@ -10,6 +10,8 @@ mod chrome;
 mod control_glue;
 mod dialog;
 mod effects;
+mod files;
+mod files_ui;
 mod help;
 mod meta;
 mod pages;
@@ -19,19 +21,20 @@ mod watch;
 mod webtoon;
 
 use crate::cli::Args;
+use crate::clip::{ClipboardPort, SystemClipboard};
 use crate::renderer::{self, SLOT_COUNT, UploadFailure, take_failure};
 use crate::system::{self, LaunchSpec, SystemTrash};
 use eframe::egui::{self, Color32};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tailview_core::{
-    ArchiveCollection, CancelToken, Command, DecodeService, Demand, ErrorKind, Keymap, Lang,
-    MemoryBudget, MetaService, MsgKey, NameEncoding, Notice, ServiceConfig, Settings, SizeProbe,
-    SourceId, Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image, is_image_path,
-    is_rejected_path, text, tr,
+    ArchiveCollection, CancelToken, ClipKind, Command, DecodeService, Demand, ErrorKind, Keymap,
+    Lang, MemoryBudget, MetaService, MsgKey, NameEncoding, Notice, ServiceConfig, Settings,
+    SizeProbe, SourceId, Trasher, Viewer, ViewerError, Waker, archive_hint, find_first_image,
+    is_image_path, is_rejected_path, text, tr,
 };
 
 /// 대화상자가 보여 줄 확장자(코어 디코더가 읽는 형식).
@@ -119,6 +122,29 @@ pub struct ViewerApp {
     thumbs: thumbs::ThumbUi,
     /// 놓은 파일들을 항목으로 만드는 중.
     dropping: Option<effects::DropJob>,
+    /// 돌고 있는 파일 작업(이름 바꾸기·옮기기·복사·삭제, M8b). 버리면 취소한다.
+    fileop: Option<files::FileOpJob>,
+    /// 클립보드(시험이 바꿔 끼운다).
+    clipboard: Arc<Mutex<Box<dyn ClipboardPort>>>,
+    /// 외부 편집기용 압축 풀기·붙여넣은 이미지의 임시 영역(종료·닫기 때 지운다)과 그 뿌리 폴더.
+    temp: Arc<Mutex<tailview_core::TempArea>>,
+    temp_root: PathBuf,
+    /// 작업 스레드(편집기 준비·저장·붙여넣기 변환)의 결과 채널.
+    bg_tx: Sender<files::BgDone>,
+    bg_rx: Receiver<files::BgDone>,
+    /// 파일 관리 창들의 UI 상태.
+    files_ui: files_ui::FilesUi,
+    /// 방금 실행한 복사 명령의 종류(성공 알림 문구를 가른다).
+    clip_kind: Option<ClipKind>,
+    /// 폴더 대화상자(보관함 칸, 보내던 중이면 true)·저장 대화상자(제안 이름)·편집기 고르기 요청.
+    pending_pick: Option<(usize, bool)>,
+    pending_save: Option<String>,
+    pending_editor_pick: bool,
+    /// 마지막으로 본 `Viewer::list_revision`.
+    seen_list_rev: u64,
+    /// `--ui`: 이미지가 뜨면 한 번 열 창(스크린샷용).
+    #[cfg(feature = "control")]
+    ui_shot: Option<String>,
     /// 파일 관리자·새 창을 시작하는 함수. 기본은 `system::spawn`.
     pub launcher: Launcher,
     /// 마지막으로 창에 요청한 제목.
@@ -226,6 +252,17 @@ impl ViewerApp {
         // "폴더 이동 시 정렬 유지"를 끈 경우 다음 폴더가 이 정렬로 열린다(시작 때의 설정 값; 이후 손으로 고른 정렬이 아니다).
         viewer.set_default_sort(settings.sort);
         viewer.set_options(settings.view_options());
+        viewer.set_file_settings(settings.files.clone());
+        viewer.set_limits(settings.limits());
+        if let Some(dir) = &settings_dir {
+            let (bookmarks, damaged) = tailview_core::bookmark::load(dir);
+            viewer.set_bookmarks(bookmarks);
+            if damaged {
+                viewer.set_notice(Notice::BookmarksDamaged);
+            }
+        }
+        let (bg_tx, bg_rx) = mpsc::channel();
+        let temp_root = std::env::temp_dir();
         let applied_dark = settings.dark_mode;
         ctx.set_visuals(visuals_for(applied_dark));
         let mut app = Self {
@@ -245,6 +282,20 @@ impl ViewerApp {
                 settings.limits(),
             ),
             dropping: None,
+            fileop: None,
+            clipboard: Arc::new(Mutex::new(Box::new(SystemClipboard))),
+            temp: Arc::new(Mutex::new(tailview_core::TempArea::new(temp_root.clone()))),
+            temp_root,
+            bg_tx,
+            bg_rx,
+            files_ui: files_ui::FilesUi::default(),
+            clip_kind: None,
+            pending_pick: None,
+            pending_save: None,
+            pending_editor_pick: false,
+            seen_list_rev: 0,
+            #[cfg(feature = "control")]
+            ui_shot: None,
             launcher: Arc::new(system::spawn),
             title: crate::window_title(lang),
             dialog_open: false,
@@ -299,6 +350,7 @@ impl ViewerApp {
         {
             app.meta.pending_tab = args.meta_tab;
             app.open_picker = args.picker;
+            app.ui_shot = args.ui_shot.clone();
         }
         if let Some(path) = initial {
             app.open_path(path);
@@ -309,6 +361,11 @@ impl ViewerApp {
     /// 휴지통 구현을 바꿔 꽂는다(시험용. 앱은 `SystemTrash`로 시작한다).
     pub fn set_trasher(&mut self, trasher: Arc<dyn Trasher>) {
         self.viewer.set_trasher(trasher);
+    }
+
+    /// 클립보드를 바꿔 꽂는다(시험용. 앱은 OS 클립보드로 시작한다).
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn ClipboardPort>) {
+        self.clipboard = Arc::new(Mutex::new(clipboard));
     }
 
     /// 메모리 예산(캐시·진행 중 디코드·GPU 텍스처 바이트).
@@ -446,8 +503,20 @@ impl ViewerApp {
         ) {
             self.probe.reset();
         }
+        // 복사 명령의 종류(실제 복사는 효과에서 일어나고, 성공 알림 문구는 종류가 가른다).
+        self.clip_kind = match &command {
+            Command::CopyImage => Some(ClipKind::Image),
+            Command::CopyVisible => Some(ClipKind::Visible),
+            Command::CopyPath => Some(ClipKind::Path),
+            Command::CopyFile => Some(ClipKind::File),
+            _ => None,
+        };
+        let closing = matches!(command, Command::Close);
         let effects = self.viewer.execute(command);
         self.apply(effects);
+        if closing {
+            self.cleanup_temp();
+        }
     }
 
     /// 디코드 서비스에 지금 원하는 것을 한 번의 호출로 알린다. 열기마다 `Demand`의 세대 번호가 올라가므로
@@ -495,6 +564,7 @@ impl ViewerApp {
         let started = Instant::now();
         self.begin_frame(&ctx);
         self.banners(ui);
+        self.fileop_banner(ui);
         self.thumb_panel(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(self.background_color()))
@@ -537,6 +607,9 @@ impl ViewerApp {
         self.poll_rescan();
         self.poll_sibling();
         self.poll_drop();
+        self.poll_fileop();
+        self.poll_bg();
+        self.sync_list_revision();
         self.meta_begin_frame();
         #[cfg(feature = "control")]
         if self.open_picker
@@ -546,6 +619,20 @@ impl ViewerApp {
         {
             self.open_picker = false;
             self.run(Command::TogglePicker);
+        }
+        #[cfg(feature = "control")]
+        if self.ui_shot.is_some() && !self.is_busy() && self.viewer.image().is_some() {
+            let command = match self.ui_shot.take().as_deref() {
+                Some("rename") => Some(Command::Rename),
+                Some("delete") => Some(Command::DeletePermanent),
+                Some("bookmarks") => Some(Command::BookmarksToggle),
+                Some("settings") => Some(Command::FileSettingsToggle),
+                Some("error") => Some(Command::LibrarySend(0)),
+                _ => None,
+            };
+            if let Some(command) = command {
+                self.run(command);
+            }
         }
         let (dropped, shift) = ctx.input(|i| {
             let paths: Vec<PathBuf> = i
@@ -593,6 +680,7 @@ impl ViewerApp {
         self.zoom_controls(ctx);
         self.help_overlay(ctx);
         self.meta_overlay(ctx);
+        self.files_overlays(ctx);
         self.sync_window(ctx);
         self.note_settings(ctx);
     }
@@ -608,6 +696,7 @@ impl ViewerApp {
                 self.open_path(path);
             }
         }
+        self.run_file_dialogs();
         if std::mem::take(&mut self.quit_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -672,6 +761,7 @@ impl eframe::App for ViewerApp {
 
     fn on_exit(&mut self) {
         self.save_settings_now();
+        self.cleanup_temp();
     }
 }
 

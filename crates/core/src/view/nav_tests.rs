@@ -840,7 +840,9 @@ fn confirming_trashes_exactly_the_confirmed_path_and_moves_to_the_next_file() {
             Effect::ForgetThumb {
                 id: f.id("b.png"),
                 stamp
-            }
+            },
+            // M8: 목록이 바뀌었다는 신호(길이·양끝이 같아도 파생 상태를 버린다, M6 H-1).
+            Effect::ListChanged
         ]
     );
     assert_eq!(f.calls(), vec![f.path("b.png")]);
@@ -888,7 +890,11 @@ fn deleting_the_last_file_moves_to_the_previous_and_the_only_file_empties_the_vi
     let eff = f.run(Command::DeleteConfirm);
     assert!(matches!(
         eff.as_slice(),
-        [Effect::DemandChanged, Effect::ForgetThumb { .. }]
+        [
+            Effect::DemandChanged,
+            Effect::ForgetThumb { .. },
+            Effect::ListChanged
+        ]
     ));
     assert!(f.v.source().is_none() && f.v.list().is_empty() && f.v.image().is_none());
     assert!(!f.v.has_next() && !f.v.has_prev() && !f.v.can_delete());

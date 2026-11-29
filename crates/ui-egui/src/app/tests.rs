@@ -245,6 +245,7 @@ mod anim;
 mod archive;
 #[cfg(feature = "control")]
 mod bench;
+mod files;
 mod full;
 mod help;
 mod meta;

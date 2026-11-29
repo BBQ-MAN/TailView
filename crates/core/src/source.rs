@@ -186,13 +186,18 @@ pub fn is_reserved_device_name(name: &str) -> bool {
         .to_ascii_uppercase();
     let numbered = |p: &str| {
         stem.strip_prefix(p).is_some_and(|n| {
-            n.len() == 1
-                && n.as_bytes()
-                    .first()
-                    .is_some_and(|c| (b'1'..=b'9').contains(c))
+            let mut it = n.chars();
+            // COM¹²³·LPT¹²³(위 첨자)도 Windows는 장치로 본다.
+            it.next()
+                .is_some_and(|c| matches!(c, '1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'))
+                && it.next().is_none()
         })
     };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
 }
 
 /// 경로 문자열(플랫폼 무관)이 UNC·장치·NT 접두인가. `/`와 `\`를 같은 문자로 보고, 드라이브 글자가 붙은
@@ -275,7 +280,7 @@ impl SourceReader {
         opts.read(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK);
-        let file = opts.open(path)?;
+        let file = opts.open(crate::fileops::long_path(path))?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(ViewerError::new(

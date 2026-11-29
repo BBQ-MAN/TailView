@@ -361,3 +361,12 @@ C/C++를 빌드하는 크레이트는 없다. `build.rs`가 있는 새 크레이
 |----------|------|-------------------|-----------|------------------------|---------|------|
 | notify | **8.2.0**(로컬 레지스트리 소스. 후보표의 8.2.1이 아니다) | `license = "CC0-1.0"`, `LICENSE-CC0`, `repository = https://github.com/notify-rs/notify.git` (로컬 소스의 `Cargo.toml` 직접 확인 2026-11-29) | 부분(macOS 기본 기능 `macos_fsevent` = `fsevent-sys` C 바인딩, Linux `inotify`, Windows `windows-sys`, BSD `kqueue`) | `build.rs` 없음(소스 폴더: `Cargo.toml`·`LICENSE-CC0`·`README.md`·`src`). 의존성: `libc`·`log`·`notify-types`·`walkdir`(+ 선택 `crossbeam-channel`·`flume`) | — | **미채택**: (1) `CC0-1.0`은 `deny.toml` 허용 목록 밖이라 예외가 필요하다, (2) 기본 구성이 FFI(`fsevent-sys`)를 끌어온다, (3) 네트워크 폴더(SMB·NFS)에서는 이벤트가 안 와서 폴링 보조가 어차피 필요하다(명세 3번), (4) 폴링(1초 + 디바운스 0.3초)만으로 목표 반응(1~2초)을 얻는다. `core/watch/`가 표준 라이브러리만으로 폴링한다 |
 | sevenz-rust2 | 0.25.0(기존 의존성) | 이미 6절·M4a 판정 | 예 | — | core | **소스 재확인(D-87)**: "최대 파일 수" 인자·훅 없음(`read_with_memory_limit`의 `memory_limit_kb`뿐). 최소 헤더 파서는 이번에도 이월 |
+
+### M8a 판정 (2026-11-29, 파일 관리, decisions D-100~D-110)
+
+**M8a(코어)는 새 의존성이 없다**(`Cargo.toml`·`Cargo.lock` 변경 없음): 쓰기는 표준 라이브러리, 보이는 그대로 저장은 기존 `image` 인코더(png·jpeg 기능은 이미 켜져 있음)·`fast_image_resize`, 난수는 `std::hash::RandomState`다. 아래는 M8b가 UI 크레이트에 **직접 의존**으로 올릴 크레이트를 소스까지 확인한 기록이다.
+
+| 크레이트 | 버전 | 라이선스(원 출처) | 순수 Rust | `build.rs`·C 빌드 검토 | 쓰는 곳 | 판정 |
+|----------|------|-------------------|-----------|------------------------|---------|------|
+| arboard | 3.7.0(이미 `Cargo.lock`에 egui-winit 경유로 있음) | `license = "MIT OR Apache-2.0"`, `repository = https://github.com/1Password/arboard`, `LICENSE-MIT.txt`("Copyright (c) 2022 The Arboard contributors")·`LICENSE-APACHE.txt` (로컬 레지스트리 소스 `Cargo.toml` 직접 확인 2026-11-29) | 예(OS API 호출: macOS objc2 계열, Windows `clipboard-win`·`windows-sys`, Linux `x11rb`; C 컴파일 없음) | **`build = false`, build.rs 없음**. 기본 기능 `image-data`(= `image` png·bmp·tiff 디코드/인코드만, 이미 그래프에 있는 `image` 0.25). 전이: macOS `objc2`·`objc2-app-kit`·`objc2-core-graphics`·`objc2-core-foundation`·`objc2-foundation`(레지스트리 소스 확인: `Zlib OR Apache-2.0 OR MIT`, 평가 LOW-9 정정), Windows `clipboard-win` 5.4.3·`error-code` 3.4.0(BSL-1.0, deny 예외 이미 있음: D-31), Linux `log`·`parking_lot`·`percent-encoding`·`x11rb`(선택 `wayland-data-control`은 켜지 않는다) — 전부 현재 lock에 있고 `./verify.sh`의 deny가 통과 중 | ui(`arboard::Clipboard`): 이미지·텍스트·**`Set::file_list`(OS 파일 목록 복사: macOS·Windows·Linux 구현 확인)**·`Get::image`(A4) | 채택(M8b에서 직접 의존 추가 완료: 워크스페이스 `arboard = "=3.7.0"`·`tailview-ui`만, `Cargo.lock`의 arboard 항목은 그대로이고 ui 의존 목록에만 추가, deny 통과 D-111). 2.11의 "파일 목록 복사 미지원"은 낡은 기록이다 |
+

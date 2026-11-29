@@ -67,6 +67,11 @@ impl ViewerApp {
             self.applied_dark = options.dark_mode;
             ctx.set_visuals(super::visuals_for(options.dark_mode));
         }
+        // 파일 관리 설정(보관함·편집기·묶기 우선순위)은 창에서 바뀐 값만 옮긴다.
+        if self.viewer.file_settings() != &self.settings.files {
+            self.settings.files = self.viewer.file_settings().clone();
+            self.mark_dirty(now);
+        }
         let sort = self.viewer.list().sort();
         if sort != self.settings.sort {
             self.settings.sort = sort;
@@ -92,6 +97,7 @@ impl ViewerApp {
             && let (Some(folder), Some(name)) =
                 (path.parent(), path.file_name().and_then(|n| n.to_str()))
             && !folder.as_os_str().is_empty()
+            && !self.is_temp_path(folder)
         {
             let seen = self.settings.last_seen_in(folder) == Some(name);
             let first = self.settings.recent.first().is_some_and(|p| p == folder);

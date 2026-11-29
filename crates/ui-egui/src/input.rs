@@ -35,6 +35,7 @@ pub fn key_from_egui(key: egui::Key) -> Option<Key> {
         K::CloseBracket => Key::Char(']'),
         K::Questionmark => Key::Char('?'),
         K::F1 => Key::F(1),
+        K::F2 => Key::F(2),
         other => {
             let mut chars = other.name().chars();
             match (chars.next(), chars.next()) {

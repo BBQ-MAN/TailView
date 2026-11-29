@@ -111,7 +111,7 @@ enum Loaded {
     Missing,
     /// 권한·I/O 오류, 비 UTF-8, 64 KiB 초과, 버전 없음·불일치. 덮어쓰면 사용자 원본이 사라진다.
     Unusable,
-    Good(Settings),
+    Good(Box<Settings>),
 }
 
 fn read_file(dir: &Path) -> Loaded {
@@ -132,14 +132,14 @@ fn read_file(dir: &Path) -> Loaded {
     String::from_utf8(bytes)
         .ok()
         .and_then(|t| Settings::try_parse(&t))
-        .map_or(Loaded::Unusable, Loaded::Good)
+        .map_or(Loaded::Unusable, |s| Loaded::Good(Box::new(s)))
 }
 
 /// 폴더에서 설정을 읽는다. 없거나 못 읽거나 손상·너무 크면 기본값이다(실패하지 않는다). 읽은 뒤 저장할 때의
 /// 원본 보호는 `load_session`·`save_merged`가 맡는다.
 pub fn load_from(dir: &Path) -> Settings {
     match read_file(dir) {
-        Loaded::Good(s) => s,
+        Loaded::Good(s) => *s,
         Loaded::Missing | Loaded::Unusable => Settings::default(),
     }
 }
@@ -154,7 +154,7 @@ fn backup_unusable(dir: &Path) -> bool {
 /// `true`), 못 옮기면 원본을 그대로 두려고 `false`(그 세션은 저장을 끈다).
 pub fn load_session(dir: &Path) -> (Settings, bool) {
     match read_file(dir) {
-        Loaded::Good(s) => (s, true),
+        Loaded::Good(s) => (*s, true),
         Loaded::Missing => (Settings::default(), true),
         Loaded::Unusable => (Settings::default(), backup_unusable(dir)),
     }

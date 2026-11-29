@@ -3,7 +3,7 @@
 //! `catch_unwind`·시간 상한·취소·`MemoryBudget`)를 그대로 재사용한다.
 
 mod disk;
-mod make;
+pub(crate) mod make;
 mod mem;
 mod service;
 

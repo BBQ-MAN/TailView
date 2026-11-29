@@ -36,6 +36,18 @@ pub enum ErrorKind {
     NestedTooDeep,
     /// 압축 폭탄 의심: 압축률·풀린 크기·한 번 열기 총 풀림량 상한 초과.
     ArchiveBomb,
+    /// 저장 공간이 부족함(M8 쓰기).
+    DiskFull,
+    /// 같은 이름이 이미 있어 덮어쓰지 않고 멈춤(M8).
+    AlreadyExists,
+    /// 파일 이름으로 쓸 수 없는 문자열(M8).
+    BadName,
+    /// 원본과 같은 파일·같은 경로라 거부(M8).
+    SameFile,
+    /// 작업 도중 원본이 바뀌어 중단·원본 보존(M8).
+    SourceChanged,
+    /// 이 위치에는 휴지통이 없음(네트워크 폴더 등, M8).
+    NoTrash,
 }
 
 impl ErrorKind {
@@ -61,6 +73,12 @@ impl ErrorKind {
             Self::TooManyEntries => MsgKey::ReasonTooManyEntries,
             Self::NestedTooDeep => MsgKey::ReasonNestedTooDeep,
             Self::ArchiveBomb => MsgKey::ReasonArchiveBomb,
+            Self::DiskFull => MsgKey::ReasonDiskFull,
+            Self::AlreadyExists => MsgKey::ReasonAlreadyExists,
+            Self::BadName => MsgKey::ReasonBadName,
+            Self::SameFile => MsgKey::ReasonSameFile,
+            Self::SourceChanged => MsgKey::ReasonSourceChanged,
+            Self::NoTrash => MsgKey::ReasonNoTrash,
         }
     }
 }
@@ -106,6 +124,8 @@ impl From<std::io::Error> for ViewerError {
             K::NotFound => ErrorKind::NotFound,
             K::PermissionDenied => ErrorKind::PermissionDenied,
             K::OutOfMemory => ErrorKind::OutOfMemory,
+            K::StorageFull | K::QuotaExceeded => ErrorKind::DiskFull,
+            K::AlreadyExists => ErrorKind::AlreadyExists,
             _ => ErrorKind::Io,
         };
         // 원문에 경로가 섞일 수 있어 종류만 남긴다.

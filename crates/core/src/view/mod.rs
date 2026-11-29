@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 mod anim;
 mod detail;
+mod fileops;
 mod folders;
 mod meta_view;
 mod nav;
@@ -30,6 +31,7 @@ mod webtoon;
 mod webtoon_view;
 
 pub use anim::{AnimStatus, WEBTOON_ANIM_SLOTS};
+pub use fileops::{CONFIRM_ARM_FRAMES, RenameDialog, RenameError};
 pub use folders::RescanOutcome;
 use meta_view::meta_modal_allows;
 pub use meta_view::source_label;
@@ -226,6 +228,8 @@ pub struct Viewer {
     default_sort: crate::collection::Sort,
     /// 파일 선택창(썸네일 격자)이 열려 있으면 그 커서(`thumbs.rs`, 세션 값).
     picker: Option<thumbs::Picker>,
+    /// 파일 관리(M8)의 상태: 설정·이름 바꾸기 창·북마크·돌고 있는 작업(`fileops.rs`).
+    fm: fileops::FileState,
 }
 
 impl Default for Viewer {
@@ -284,6 +288,7 @@ impl Viewer {
             random: random::RandomNav::default(),
             default_sort: crate::collection::Sort::default(),
             picker: None,
+            fm: fileops::FileState::default(),
         }
     }
 
@@ -550,6 +555,7 @@ impl Viewer {
         let modal_ok = matches!(
             command,
             Command::DeleteConfirm
+                | Command::DeletePermanentConfirm
                 | Command::DeleteCancel
                 | Command::Quit
                 | Command::Open(_)
@@ -557,6 +563,41 @@ impl Viewer {
                 | Command::Drop { .. }
         );
         if self.pending_delete.is_some() && !modal_ok {
+            return Vec::new();
+        }
+        // 이름 바꾸기 입력창·북마크 목록이 떠 있는 동안은 그 창의 명령과 열기·닫기·끝내기만 받는다.
+        let shell = matches!(
+            command,
+            Command::Quit | Command::Open(_) | Command::Close | Command::Drop { .. }
+        );
+        if self.rename_dialog().is_some()
+            && !shell
+            && !matches!(command, Command::RenameApply(_) | Command::RenameCancel)
+        {
+            return Vec::new();
+        }
+        if self.file_settings_open()
+            && !shell
+            && !matches!(
+                command,
+                Command::FileSettingsToggle
+                    | Command::FileSettingsClose
+                    | Command::ToggleGroupFiles
+            )
+        {
+            return Vec::new();
+        }
+        if self.bookmark_cursor().is_some()
+            && !shell
+            && !matches!(
+                command,
+                Command::BookmarksToggle
+                    | Command::BookmarksClose
+                    | Command::BookmarkStep(_)
+                    | Command::BookmarkOpen(_)
+                    | Command::BookmarkRemove(_)
+            )
+        {
             return Vec::new();
         }
         // 사진 정보 창이 떠 있는 동안은 정보 명령과 끝내기만 받는다(뒤의 이미지가 키 입력에 움직이지 않는다).
@@ -595,6 +636,30 @@ impl Viewer {
             | Command::ToggleWatch
             | Command::ToggleThumbDiskCache
             | Command::ClearThumbCache) => return self.thumbs_execute(c),
+            c @ (Command::Rename
+            | Command::RenameApply(_)
+            | Command::RenameCancel
+            | Command::DeletePermanent
+            | Command::DeletePermanentConfirm
+            | Command::LibrarySend(_)
+            | Command::ToggleGroupFiles
+            | Command::CancelFileOp
+            | Command::BookmarkToggle
+            | Command::BookmarksToggle
+            | Command::BookmarkStep(_)
+            | Command::BookmarkOpen(_)
+            | Command::BookmarkRemove(_)
+            | Command::BookmarksClose
+            | Command::FileSettingsToggle
+            | Command::FileSettingsClose
+            | Command::OpenEditor(_)
+            | Command::CopyImage
+            | Command::CopyVisible
+            | Command::CopyFile
+            | Command::CopyPath
+            | Command::PasteOpen
+            | Command::SaveVisible
+            | Command::SaveVisibleTo { .. }) => return self.files_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
             Command::OpenDialog => return vec![Effect::ShowOpenDialog],
@@ -718,6 +783,8 @@ mod anim_tests;
 mod archive_tests;
 #[cfg(test)]
 mod detail_tests;
+#[cfg(test)]
+mod fileops_tests;
 #[cfg(test)]
 mod flip_tests;
 #[cfg(test)]

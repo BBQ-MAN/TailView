@@ -6,7 +6,7 @@ use crate::cache::{CacheKey, Reservation};
 use crate::collection::{Collection, Entry, FolderCollection, Sort, SortKey};
 use crate::command::Effect;
 use crate::delete::{ConfirmDelete, DeleteTarget};
-use crate::error::ViewerError;
+use crate::error::{ErrorKind, ViewerError};
 use crate::i18n::{Lang, MsgKey, text, tr};
 use crate::list::FileList;
 use crate::notice::Notice;
@@ -97,6 +97,7 @@ impl Viewer {
     pub fn can_delete(&self) -> bool {
         self.trasher.is_some()
             && self.pending_delete.is_none()
+            && !self.fileop_running()
             && matches!(self.source, Some(SourceId::File { .. }))
     }
     /// 캐시에 든 항목 수.
@@ -414,7 +415,9 @@ impl Viewer {
             .filter(|e| e.path().is_none_or(|p| !self.deleted.contains_key(p)))
             .cloned()
             .collect();
+        let entries = self.grouped(entries);
         let capped = self.list.replace(entries, keep);
+        self.fm.list_rev += 1;
         self.scanning = None;
         self.notice = (scan.truncated() || capped).then_some(Notice::ListTruncated);
         self.lone = false; // 이웃이 달라졌을 수 있다
@@ -600,6 +603,7 @@ impl Viewer {
         self.pending_delete = None;
         self.scan_root = None;
         self.scanning = None;
+        self.fm.list_rev += 1;
         if append {
             if self.list.is_empty()
                 && let Some(open) = self.current_entry()
@@ -618,7 +622,20 @@ impl Viewer {
         self.random.reset();
         self.dims.clear();
         self.web.probe_failed.clear();
-        self.list.first();
+        // 북마크로 연 압축은 북마크한 항목에서 시작한다(없으면 첫 항목).
+        let hinted = self.fm.entry_hint.take().and_then(|name| {
+            let id = self
+                .list
+                .entries()
+                .iter()
+                .find(|e| e.display_name == name)?
+                .id
+                .clone();
+            self.list.select(&id).then_some(())
+        });
+        if hinted.is_none() {
+            self.list.first();
+        }
         self.open_generation += 1;
         self.rejected.clear();
         let effects = self.show_current();
@@ -630,62 +647,72 @@ impl Viewer {
 
     /// 삭제 확인을 띄운다: 확인창 시점의 경로·크기·mtime으로 대상을 고정한다.
     pub(super) fn ask_delete(&mut self) {
-        if !self.can_delete() {
+        self.ask_delete_kind(false);
+    }
+
+    /// 휴지통(`permanent == false`) 또는 완전 삭제 확인을 띄운다. 묶음(RAW+JPG)이 켜져 있으면 숨은 짝도 같이 대상이 된다.
+    pub(super) fn ask_delete_kind(&mut self, permanent: bool) {
+        let allowed = if permanent {
+            self.can_delete_permanent()
+        } else {
+            self.can_delete()
+        };
+        if !allowed {
             return;
         }
         let Some(SourceId::File { path }) = &self.source else {
             return;
         };
         match DeleteTarget::capture(path) {
-            Ok(target) => self.pending_delete = Some(ConfirmDelete { target }),
+            Ok(target) => {
+                let extras = self.group_targets(path);
+                self.fm.confirm_frames = 0;
+                self.pending_delete = Some(ConfirmDelete {
+                    permanent,
+                    ..ConfirmDelete::trash(target, extras)
+                });
+            }
             Err(e) => self.notice = Some(Notice::DeleteFailed(e.kind)),
         }
     }
 
     /// 확인 후 실행: 같은 파일인지 다시 확인하고(다르면 취소) 휴지통으로 보낸다. 실패해도 영구 삭제하지 않는다.
+    /// 휴지통이 없는 위치(`NoTrash`)면 완전 삭제 확인으로 바꿔 다시 묻는다(그 확인에서도 기본은 취소).
     pub(super) fn confirm_delete(&mut self) -> Vec<Effect> {
         let (Some(confirm), Some(trasher)) = (self.pending_delete.take(), self.trasher.clone())
         else {
             return Vec::new();
         };
-        let target = confirm.target;
-        if !target.is_unchanged() {
+        if confirm.permanent {
+            self.pending_delete = Some(confirm); // 완전 삭제는 별도 명령으로만 확정한다
+            return Vec::new();
+        }
+        if !confirm.target.is_unchanged() {
             self.notice = Some(Notice::DeleteChanged);
             return Vec::new();
         }
-        if let Err(e) = trasher.trash(&target.path) {
-            self.notice = Some(Notice::DeleteFailed(e.kind));
+        if let Err(e) = trasher.trash(&confirm.target.path) {
+            if e.kind == ErrorKind::NoTrash {
+                self.notice = Some(Notice::TrashUnavailable);
+                self.fm.confirm_frames = 0;
+                self.pending_delete = Some(ConfirmDelete {
+                    permanent: true,
+                    no_trash: true,
+                    ..confirm
+                });
+            } else {
+                self.notice = Some(Notice::DeleteFailed(e.kind));
+            }
             return Vec::new();
         }
-        if self.scan_root.is_some() {
-            self.delete_epoch += 1;
-            self.deleted.insert(target.path.clone(), self.delete_epoch);
-        }
-        let stamp = FileStamp {
-            len: target.len,
-            mtime: target.mtime,
-        };
-        let id = SourceId::File { path: target.path };
-        self.cache.remove_source(&id);
-        self.rejected.remove(&id);
-        let forget = Effect::ForgetThumb {
-            id: id.clone(),
-            stamp,
-        };
-        let mut effects = if self.list.select(&id) {
-            // 다음 항목, 없으면 이전. 목록이 비면 빈 화면.
-            if self.list.remove_current().is_some() {
-                self.show_current()
-            } else {
-                self.close()
+        // 숨은 짝은 대표가 지워진 뒤에 같이 보낸다(바뀐 것은 건너뛴다).
+        for extra in confirm.extras.iter().filter(|x| x.is_unchanged()) {
+            if let Err(e) = trasher.trash(&extra.path) {
+                self.notice = Some(Notice::DeleteFailed(e.kind));
             }
-        } else if self.source.as_ref() == Some(&id) {
-            self.close()
-        } else {
-            Vec::new()
-        };
-        effects.push(forget);
-        effects
+        }
+        let target = confirm.target;
+        self.file_gone(target.path, target.len, target.mtime)
     }
 
     /// 지금 파일 경로로 만든 효과(파일이 아니면 없음).

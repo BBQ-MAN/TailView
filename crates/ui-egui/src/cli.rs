@@ -56,6 +56,10 @@ pub struct Args {
     /// `--meta-tab <exif|xmp|prompt>`: 시작하면 사진 정보 창을 그 탭으로 연다(스크린샷용, 제어 채널 빌드만).
     #[cfg(feature = "control")]
     pub meta_tab: Option<tailview_core::MetaTab>,
+    /// `--ui <rename|delete|bookmarks|settings|library>`: 이미지가 뜨면 그 창·대화를 한 번 연다(스크린샷용, 제어 채널 빌드만).
+    /// 파일을 바꾸는 창은 원격 명령이 아니므로(D-43) 시작 인자로만 연다.
+    #[cfg(feature = "control")]
+    pub ui_shot: Option<String>,
 }
 
 #[cfg(feature = "control")]
@@ -77,6 +81,7 @@ impl Default for Args {
             scroll_seconds: 30,
             scroll_speed: 3000,
             meta_tab: None,
+            ui_shot: None,
         }
     }
 }
@@ -151,6 +156,7 @@ enum Awaiting {
     Seconds,
     Speed,
     MetaTab,
+    UiShot,
 }
 
 /// 프로그램 이름을 뺀 인자 목록을 해석한다. `--` 뒤는 모두 경로다.
@@ -182,6 +188,7 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
                 Awaiting::Speed => {
                     out.scroll_speed = number.filter(|&n| n > 0).unwrap_or(out.scroll_speed);
                 }
+                Awaiting::UiShot => out.ui_shot = arg.to_str().map(str::to_owned),
                 Awaiting::MetaTab => {
                     out.meta_tab = match arg.to_str() {
                         Some("xmp") => Some(tailview_core::MetaTab::Xmp),
@@ -209,6 +216,8 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             Some("--bench-thumbs") => awaiting = Some(Awaiting::BenchThumbs),
             #[cfg(feature = "control")]
             Some("--picker") => out.picker = true,
+            #[cfg(feature = "control")]
+            Some("--ui") => awaiting = Some(Awaiting::UiShot),
             #[cfg(feature = "control")]
             Some("--seconds") => awaiting = Some(Awaiting::Seconds),
             #[cfg(feature = "control")]

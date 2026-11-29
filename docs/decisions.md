@@ -75,6 +75,17 @@
 | D-97 | 감시·다시 훑기·탐색 보강(M-2, M-3, L-7~L-9, L-12, L-13) | 잠정 채택 | `FolderCollection::incomplete`(읽기 실패는 "사라짐"이 아님), 다시 훑기 최소 간격 max(2 s, 마지막 훑기×10), 감시 주기 하한 250 ms, 형제 찾기 취소·지원 안 하는 압축 건너뜀, 되돌린 파일은 훑기 시작 시점(`delete_epoch`)으로 구분, 벤치 임시 폴더 | 낮음 |
 | D-98 | M6 수정 2회차 이월 | 잠정 채택 | 하지 않은 LOW(L-3·L-4·L-10·L-11·L-14, 평가 7·9)와 근거 | 낮음 |
 | D-99 | M6 수정 3회차 | 잠정 채택 | 같은 길이로 바뀐 목록에서 썸네일 요구 서명이 못 알아보던 HIGH 수정(`list_changed`), 창에서 끝난 항목 건너뛰기, `catch_unwind` 시험 구멍 메움, 다시 훑기 시작 실패 알림·재시도, ForgetThumb UI 시험, `job_tests` 문으로 결정화. 리뷰 M-2·M-3·M-5·M-6·M-7과 LOW는 이월 | 낮음 |
+| D-100 | M8a 파일 관리 구조 | 잠정 채택 | 코어 `fileops/`(계획 `Plan`→실행 `run`→결과 `Report`, 작업 스레드 `FileOpTask`), `Viewer`는 `Effect::RunFileOp`을 내고 `on_fileop_done`으로 결과를 받아 목록·캐시·북마크를 고친다. 목록이 바뀌면 `Effect::ListChanged`+`Viewer::list_revision()`(M6 H-1). 새 의존성 없음 | 낮음 |
+| D-101 | 쓰기 안전·덮어쓰기 금지 | 잠정 채택 | 같은 폴더 임시 파일(`create_new`, `.tailview-tmp-…`) → 쓰기 → `sync_all` → (선택) 되읽기 검증 → **하드 링크로 확정**(이미 있으면 `AlreadyExists`, 링크가 안 되는 파일 시스템은 존재 확인 뒤 rename). 이름 겹침은 ` (2)`.. 접미사, 목적지가 링크면 따라 쓰지 않음. 다른 볼륨 이동 = 복사+검증 뒤 원본 삭제(원본이 바뀌었으면 사본을 버리고 원본 보존) | 낮음 |
+| D-102 | 이름 검증·이름 바꾸기(K2) | 잠정 채택 | `validate_file_name`(빈 이름·`.`/`..`·구분자·금지 문자·bidi·예약 이름·끝 점/공백·255바이트), 압축 항목 이름은 `sanitize_entry_name`으로 평평하게. 확장자 없이 입력하면 원래 확장자 유지, 대소문자만 바뀌면 임시 이름을 거친 두 번 바꾸기, 덮어쓰기 금지. 묶음(RAW) 짝 이름 바꾸기는 이월 | 낮음 |
+| D-103 | 완전 삭제(K1)·휴지통 없음 | 잠정 채택 | `Shift+Delete`→확인(`ConfirmDelete.permanent`): **Enter = 취소**, 확정은 `Shift+Enter`(`file.delete_permanent_confirm`) 별도 명령. 휴지통이 없는 위치(`ErrorKind::NoTrash`)는 알림 + 완전 삭제 확인으로 바꿔 다시 묻는다(기본 취소). 확인 뒤 파일이 바뀌면(크기·mtime·신원) 지우지 않음. 긴 경로는 `long_path`(Windows `\\?\`) | 낮음 |
+| D-104 | 사진 보관함 4곳(K3) | 잠정 채택 | 설정 `library_1..4`·`library_mode`(복사 기본). 쓰기 직전 `usable_dir`로 재확인(설정 파일 값은 믿지 않음), 이동이면 다음 장으로, 같은 폴더·링크·폴더는 거부, 압축 안 항목은 풀어 저장(복사만, 이름 정화·256 MiB)·"옮기기" 모드여도 복사로 알림 | 낮음 |
+| D-105 | RAW+JPG 묶기(K4) | 잠정 채택 | 옵션 `group_files`(기본 꺼짐) + 우선순위 `group_priority`(기본 jpg…tiff 뒤 RAW 8종). 목록에 넣을 때(스캔·진행·다시 훑기) 대표만 남기고(지금 연 파일은 항상 남음) 숨은 짝은 삭제·이동 때 디스크에서 찾는다(`members_on_disk`, ≤ 32). 놓은 목록(드롭)은 묶지 않음. RAW는 M9 전까지 목록에 들어오지 않아 지금 효과는 JPG+PNG 짝에서만 보인다 | 낮음 |
+| D-106 | 북마크(K5) | 잠정 채택 | 설정 폴더 `bookmarks.txt`(자체 줄 형식, 상한 1,000개·경로 4 KiB·파일 256 KiB), 손상은 `.bak` 보존 + 알림. 압축 북마크 = 압축 경로 + 항목 표시 이름(같은 이름 항목이 둘이면 첫 것). 이름 바꾸기가 북마크를 따라감 | 낮음 |
+| D-107 | 외부 편집기(K6) | 잠정 채택 | 최대 5개, `validate_editor`(절대 경로·있는 일반 파일·실행 비트·`.bat/.cmd/.lnk/.com/.vbs/.ps1…` 거부, macOS `.app`은 `open -a`), 인자 틀은 공백 토큰·`{file}`(파일은 정확히 한 인자, `-` 시작이면 `./`), 압축 안은 `TempArea`(0700 폴더·0600 파일·`tailview-<난수>.<이미지 확장자>`, 이름은 경로에 안 씀). 난수는 std `RandomState`(getrandom 직접 의존 안 함). **OS 드래그로 다른 앱에 넘기기는 하지 않음**(egui/winit에 드래그 소스 API 없음; 대안 "파일 복사"·"경로 복사"·"위치 열기") | 낮음 |
+| D-108 | 클립보드(K7)·클립보드 이미지 열기(A4) | 잠정 채택 | 코어는 `ClipImage`(RGBA8)·`from_clipboard`(0 크기·stride·모자란 데이터·`Limits` 할당 전 거부)·`render_visible`(보이는 영역만 잘라 방향 적용·화면 픽셀 크기)만. 실제 클립보드는 UI(`arboard` 3.7.0, 소스 확인: `Set::file_list` 있음 → 파일 복사 가능, 후보표의 "미지원"은 낡음). 클립보드 비트맵은 **PNG 임시 파일(`TempArea`)로 열어** 일반 디코드·상한 경로를 그대로 쓴다(`SourceId::Memory`는 열 수 없음) | 낮음 |
+| D-109 | 보이는 그대로 저장(K8) | 잠정 채택 | `save_image`(PNG·JPEG 92, 확장자가 형식, 메타데이터 없음, 투명은 흰색 합성, 원자적 쓰기, 덮어쓰기는 `replace`로 UI 확인 뒤만, 원본 경로 거부). 한 장 보기에서만(두 쪽·웹툰 제외) | 낮음 |
+| D-110 | M8a 키·명령·한계·이월 | 잠정 채택 | 새 명령 30행(전부 원격 불가), 키는 빈 키만(`F2`·`Shift+Delete`·`Ctrl+Shift+1~4`·`Alt+Shift+G`·`Ctrl+D`·`Ctrl+Shift+B`·`Alt+Shift+1~5`·`Ctrl+C` 등). 미완·이월은 D-110 절 | 낮음 |
 
 ## D-01 앱 이름 — 확정(사용자, 2026-11-18)
 
@@ -669,3 +680,134 @@ Rust 리뷰(HIGH 1·MED 9)와 4b 평가 2회차(MED)의 반드시 항목. 항목
   - 리뷰 M-5(프레임당 할당)·M-6(`paint` 180줄 분할): 동작·정확성 영향이 없고 실기기 프레임 시간(M6-12)에서 문제가 보이면 그때 한다. 분할은 스크린샷 비교 시험과 같이 해야 안전하다.
   - 리뷰 M-7(시간 의존 시험): 남은 것은 상한이 넉넉한(10초 대기·수십 ms 간격) 대기 루프뿐이고 부하 속 `./verify.sh` 3회 통과로 확인했다. 새로 흔들리는 시험이 나오면 문으로 바꾼다.
   - 리뷰 LOW 전부: 동작·보안 영향이 없는 정리 성격이라 M10 전 정리 때 한꺼번에 본다.
+
+## D-100 M8a 파일 관리 구조(잠정 채택)
+
+- **계획 먼저**: 모든 파일 변경은 `Plan`(`Step::Copy/Move/Rename/Erase/Extract`, 이미 정한 최종 경로 포함)으로 먼저 만든다. 만드는 일은 파일 시스템을 바꾸지 않는다(dry-run: `Plan::steps()`). 같은 계획 안의 이름 겹침은 `Namer`가 푼다(같은 이름이 N번 와도 확인 O(N), 대소문자 무시). 실행은 `Plan::run(cancel, progress)`: 단계마다 성공·실패를 모으고 취소하면 남은 단계를 하지 않는다(한 단계 실패가 다른 단계를 막지 않는다).
+- **효과 모델**: `Viewer`는 파일 시스템을 직접 만지지 않고 `Effect::RunFileOp { id, plan }`을 낸다. UI가 `FileOpTask::spawn`(작업 스레드, 패닉은 모든 단계 `Internal` 실패로, 버리면 취소)으로 돌리고 끝나면 `Viewer::on_fileop_done(id, &report)`를 부른다. 한 번에 작업 하나(`FileOpBusy`), 낡은 번호는 무시, UI가 시작하지 못하면 `fileop_failed_to_start`. 진행은 `FileOpTask::progress()`(바이트·단계), 취소는 `Command::CancelFileOp` → `Effect::CancelFileOp(id)`.
+- **변경 신호(M6 H-1)**: 이름 바꾸기·옮기기·지우기·묶기 전환·스캔·다시 훑기·놓기가 목록을 바꾸면 `Viewer::list_revision()`이 오르고 `Effect::ListChanged`가 나간다(UI는 `thumbs.list_changed()`를 부름 — 이미 연결). 길이·양끝이 그대로인 이름 바꾸기도 신호가 나가는 시험이 있다. 기존 휴지통 삭제도 같은 신호를 낸다(`nav_tests`의 기대 효과에 `ListChanged`를 더함).
+- **스캔 되살림 방지**: 이름 바꾸기·옮기기로 사라진 옛 경로는 휴지통 삭제와 같은 `deleted` 기록에 올려, 그 전에 읽기 시작한 낡은 스캔이 옛 이름을 되살리지 않는다.
+- **새 `ErrorKind` 6개**: `DiskFull`(io `StorageFull`·`QuotaExceeded`), `AlreadyExists`, `BadName`, `SameFile`, `SourceChanged`, `NoTrash`(문구 ko/en).
+- **새 의존성 없음**: `Cargo.toml`·`Cargo.lock` 변경 없음(`image` 인코더·`fast_image_resize`는 기존). arboard는 UI 몫이며 M8b에서 연결하고 6절에 판정 행만 먼저 적었다.
+
+## D-101 쓰기 안전·덮어쓰기 금지(잠정 채택)
+
+- **확정 방식**: 임시 파일을 하드 링크로 목적지 이름에 붙인 뒤 임시 이름을 지운다. `link(2)`는 목적지가 있으면(링크 포함) 실패하므로 **원자적 비덮어쓰기**다. 하드 링크를 못 쓰는 파일 시스템(FAT 계열·일부 네트워크 폴더)은 `Unsupported` 등으로 실패하니 존재 확인(`symlink_metadata`) 뒤 `rename`으로 폴백한다 — 이 폴백에는 확인과 rename 사이에 같은 이름이 생길 수 있는 좁은 창이 남는다(기록된 한계, 시험은 폴백에서도 기존 파일이 안 덮이는 정상 경로를 본다).
+- **덮어쓰기(`Collision::Replace`)** 는 K8 저장에서 사용자가 확인한 뒤에만(`replace: true`) 쓰고, 목적지가 링크·폴더면 거부한다.
+- **교차 볼륨 이동**: `link`/`rename`이 `CrossesDevices`이면 복사(+검증) 후 원본 삭제. 검증은 FNV-1a 64(비암호, 짧게 써짐·I/O 오류용)로 쓴 파일을 다시 읽어 길이·검사값을 확인한다. 복사 중 원본 길이가 달라지거나(자라는 파일: 기대 길이를 넘는 즉시 중단) 끝난 뒤 (길이, mtime)이 다르면 사본을 버리고 `SourceChanged`, 원본은 그대로. 원본 삭제만 실패하면 사본을 남기고 오류를 알린다(데이터를 잃지 않는다).
+- **원본 열기**: `open_regular`(거부 경로 검사 → Unix `O_NONBLOCK`으로 열기 → 핸들로 일반 파일 확인)로 FIFO·장치·링크에 멈추지 않는다(시험 포함). 크기는 상한 없이 덩어리(256 KiB)마다 취소·진행을 본다.
+- **권한·용량**: io 오류는 `PermissionDenied`·`DiskFull`로 사용자에게 보이고(문구 ko/en), 오류 문구에 경로를 넣지 않는다.
+- **이름**: 복사·이동의 목적지 이름은 원본 이름이 규칙을 통과하면 그대로, 아니면 `sanitize_entry_name`으로 바꾼다(Unix에 있는 `a:b.png`를 거부하지 않고 안전한 이름으로). 비 UTF-8 이름은 손실 변환된다(드문 경우).
+
+## D-102 이름 검증·이름 바꾸기(잠정 채택)
+
+- `validate_file_name`은 가장 엄격한 Windows 규칙을 모든 OS에 같이 적용한다(예약 이름은 기존 `is_reserved_device_name`). 입력창 아래에 이유를 보일 `NameProblem`(문구 ko/en)과 `RenameError`(이름 문제·이미 있음·그 밖).
+- 입력의 앞뒤 공백은 지우고, 확장자가 없으면 원래 확장자를 붙인다(`complete_extension`: "확장자 유지"가 기본, 확장자를 없애는 이름은 못 만든다 — 드문 요구라 이번엔 두지 않음). 이름이 그대로면 아무 일 없이 닫힌다.
+- 대소문자만 다른 이름: 이름이 이미 "있는" 것으로 보이는 대소문자 무시 파일 시스템에서는 같은 파일(`same_file`)이면 임시 이름을 거쳐 두 번 바꾸고 실패하면 되돌린다. 대소문자 구분 파일 시스템은 보통의 이름 바꾸기다.
+- 바꾼 뒤: 목록 항목 교체·재정렬(현재 파일 추적), 디코드 캐시·`dims`·거절 기록 제거, `Effect::ForgetThumb`(옛 이름의 썸네일), 북마크 경로 갱신(`SaveBookmarks`), 현재 파일이면 새 이름으로 다시 열기(디코드 캐시는 새 경로로 못 옮겨 한 번 다시 디코드한다). 압축 항목은 `RenameArchive` 알림으로 거부.
+- **이월**: RAW+JPG 짝을 같이 이름 바꾸기(명세에는 삭제·이동만 있어 뺐다. `members_on_disk`가 있어 붙이기 쉽다).
+
+## D-103 완전 삭제(K1)·휴지통 없는 위치(잠정 채택)
+
+- 명령 `file.delete_permanent`(`Shift+Delete`)는 휴지통과 같은 확인 상태(`ConfirmDelete`)를 `permanent`로 연다. `default_is_cancel()`이 참이고, 표에서 `file.delete_confirm`(Enter)은 `permanent`일 때 꺼져 **Enter가 `file.delete_cancel`로 간다**; 확정은 `Shift+Enter`(`file.delete_permanent_confirm`)뿐이다. 확인창을 연 뒤 파일이 바뀌면(`DeleteTarget::is_unchanged`: 크기·mtime·Unix 신원) 실행 단계에서 `SourceChanged` → `Notice::DeleteChanged`.
+- 완전 삭제는 `Plan::erase`(작업 스레드)이고 이 모듈 밖에 영구 삭제 코드가 없다. `delete.rs`의 "영구 삭제 코드 없음" 설명은 휴지통 경로 한정이다.
+- 휴지통이 없는 위치: `Trasher`가 `ErrorKind::NoTrash`를 돌려주면(M8b가 `trash` 크레이트 오류를 이 종류로 바꾼다) `Notice::TrashUnavailable`과 함께 같은 확인이 완전 삭제 확인(`no_trash`)으로 바뀌어 다시 묻는다. 휴지통 오류를 영구 삭제로 **대신하는** 일은 여전히 없다.
+- 묶기가 켜져 있으면 숨은 짝(RAW 등)이 `ConfirmDelete.extras`에 같이 잡혀 한 번에 휴지통/삭제된다(`count()`로 개수를 보인다).
+- 긴 경로: `extended_path_text`(순수 문자열, 모든 OS에서 시험)가 240자 이상 드라이브·UNC 절대 경로를 `\\?\` 형태로(`/`→`\`, `.`·`..` 정리, 루트 위 `..`는 변환 안 함) 바꾸고 `long_path`가 **파일 시스템을 부르는 자리**(`SourceReader::open`, `DeleteTarget::capture`, `fileops` 전부)에서만 쓴다. 검증·표시·저장에는 원래 경로. Windows 실행 시험은 못 했고 `cargo check --target x86_64-pc-windows-msvc`와 문자열 시험만 했다(체크리스트 M8-05).
+
+## D-104 보관함 4곳(K3)(잠정 채택)
+
+- `Settings.files.library`(4칸)·`library_move`. 값은 **UI 대화상자에서 고른 것만** `Viewer::set_library_dir`/`FileSettings::set_library`로 저장하고(`usable_dir`: 거부 경로 아님·폴더·읽기 전용 아님), 설정 파일에서 읽은 값(절대 경로만 받음)은 보낼 때마다 `usable_dir`로 재확인한다 — 실패하면 `Notice::LibraryUnavailable(n)`.
+- 빈 칸이면 `Effect::PickLibraryFolder(n)`(UI가 폴더 대화상자). 같은 폴더면 `SameFile`, 링크·폴더 원본은 `NotRegularFile`, 이름 겹침은 접미사. 이동이면 성공한 원본만 목록에서 빼고 다음 장(없으면 이전)으로 간다(`file_gone`).
+- 압축 안 항목은 항상 `Plan::extract`(메모리로 푼 뒤 쓰기, 항목 ≤ 256 MiB, 이름은 마지막 요소를 정화): 모드가 "옮기기"여도 복사로 처리하고 `Notice::SentFromArchive`.
+
+## D-105 RAW+JPG 묶기(K4)(잠정 채택)
+
+- 그룹 = (같은 폴더, 소문자 이름 몸통). 대표 = 우선순위 목록에서 가장 앞(목록에 없는 확장자는 뒤, 그들끼리는 확장자 글자 순이라 결정적). 한 번의 선형 훑기(5만 항목 시험). 지금 연 파일이 숨겨질 짝이면 그 그룹의 대표가 된다(열린 파일이 사라지지 않음).
+- 적용 지점: `on_scan`·`on_scan_progress`·`on_rescan_entries`. 놓은 파일 묶음(`Drop`)은 사용자가 고른 그대로라 묶지 않는다. 켜고 끌 때(`Alt+Shift+G`)는 폴더 목록이면 다시 스캔(`ScanFolder`), 놓은 목록이면 켤 때만 지금 목록을 다시 거른다(끌 때 숨긴 항목을 되돌릴 수는 없다).
+- RAW 확장자는 아직 `IMAGE_EXTENSIONS`에 없어 스캔에 안 잡힌다(M9). 그래서 지금 눈에 보이는 효과는 같은 이름의 JPG+PNG 짝이고, 삭제·이동 때 `members_on_disk`가 디스크에서 RAW 등 숨은 짝(우선순위·RAW·코어 이미지 확장자, 일반 파일만, 링크·폴더 제외)을 찾아 같이 처리한다.
+
+## D-106 북마크(K5)(잠정 채택)
+
+- 저장: `bookmarks.txt`(설정 폴더) 한 줄 `b = <시각>\t<경로>\t<항목|->\t<이름>`, 필드 안의 `\`·탭·줄바꿈 이스케이프. 상한은 명세 그대로(항목 1,000·경로 4 KiB·파일 256 KiB, 이름 255바이트). 줄 단위로 나쁜 줄만 건너뛰고(`b = 5` 같은 필드 부족·알 수 없는 이스케이프·중복), 파일 전체가 손상(크기·버전·UTF-8)이면 `.bak`(이미 있으면 그대로 둠)으로 옮기고 빈 목록 + `Notice::BookmarksDamaged`. 비 UTF-8 경로는 저장하지 않는다. 쓰기는 `write_bytes(Replace)`(원자적), 너무 크면 오래된 것부터 버린다.
+- 명령: 추가·빼기 토글(`Ctrl+D`), 목록 창(`Ctrl+Shift+B`: `bookmark.up/down/open/remove/close`, 창이 떠 있는 동안 다른 명령은 막힘), 최근 N개 열기 = 목록(새것이 앞)에서 `BookmarkOpen(Some(n))`. 열 때 파일이 없거나 일반 파일이 아니면 `BookmarkMissing`.
+- 압축(만화 이어 읽기): 압축 경로 + 항목 **표시 이름**으로 저장하고, 열 때 `OpenPath(압축)` 뒤 UI가 `Drop`으로 목록을 만들면 `drop_files`가 그 이름의 항목에서 시작한다(`entry_hint`). 한계: 같은 표시 이름이 둘이면 첫 것, 압축 안이 바뀌어 이름이 없어지면 첫 항목.
+- 디스크 읽기·쓰기(`bookmark::load/save`)와 `Viewer::set_bookmarks`/`Effect::SaveBookmarks` 연결은 M8b.
+
+## D-107 외부 편집기(K6)(잠정 채택)
+
+- 검증(`validate_editor`, 등록·실행 때 모두): 이름 1~64자·제어 문자 없음, 인자 틀 ≤ 1 KiB·토큰 ≤ 16·제어 문자 없음, 실행 파일은 절대 경로·`.bat .cmd .lnk .com .vbs .ps1 .scr .pif .msi .js .wsf` 거부(모든 OS·대소문자 무시)·거부 경로 아님·일반 파일(링크는 가리키는 파일)·Unix 실행 비트. macOS는 `.app` 폴더를 받아 `open -a <app> <파일>`로 연다(셸 아님).
+- 실행: `prepare_launch`(UI 작업 스레드가 부른다)가 다시 검증하고 인자를 만든다: 인자 틀을 공백으로 나눈 토큰, `{file}` 든 토큰은 파일 경로로(경로가 `-`로 시작하면 `./` 접두, 토큰 안에서도 같음), 파일이 없으면(이미지 없이 실행) 그 토큰만 뺀다. 파일은 항상 인자 하나라 셸 문자(`; $() | &` 등)는 문자 그대로다. UI는 `Command::new(exe).args(args)`만 쓴다.
+- 압축 안 항목: 표시 이름의 확장자가 이미지 확장자일 때만(그 밖은 `UnsupportedFormat`) `SourceReader`로 풀어(≤ 256 MiB) `TempArea`에 `tailview-<16자리 16진>.<확장자>`로 쓴다. 폴더는 `root/tailview-<난수>`(Unix 0700)·파일 0600, `cleanup()`/`Drop`이 **우리가 만든 파일**과 빈 폴더만 지운다. 앱 종료·닫기 때 부르는 것은 M8b. 앱이 비정상 종료하면 임시 폴더가 남을 수 있다(시작 때 낡은 `tailview-*` 정리는 이월).
+- 난수: `std::hash::RandomState`(OS가 시드) + 시각·프로세스 번호·카운터를 섞은 64비트. 보안용 난수가 아니라(폴더가 0700이고 `create_new`/`DirBuilder`가 충돌을 막는다) 이름 충돌 방지용이라 `getrandom` 직접 의존을 만들지 않았다.
+- **드래그로 다른 앱에 넘기기(K6 둘째 행)는 하지 않는다**: egui 0.37·winit 어느 쪽에도 OS 드래그 소스(파일을 끌어 내보내기) API가 없고, 만들려면 플랫폼별 unsafe FFI(`tailview-platform`, D-26 범위)가 필요하다. 대안은 "파일 복사"(탐색기 붙여넣기)·"경로 복사"·"위치 열기"(이미 있음)다.
+
+## D-108 클립보드(K7)·클립보드 이미지 열기(A4)(잠정 채택)
+
+- **arboard 3.7.0 소스 확인(2026-11-29, `~/.cargo/registry/src/*/arboard-3.7.0`)**: `Cargo.toml` `license = "MIT OR Apache-2.0"`, `repository = https://github.com/1Password/arboard`, `LICENSE-MIT.txt`·`LICENSE-APACHE.txt` 있음, `build = false`(build.rs 없음), 기본 기능 `image-data`, macOS는 objc2 계열·Windows는 clipboard-win·windows-sys, Linux는 x11rb(+선택 wayland). **`Set::file_list`가 macOS·Windows·Linux에 구현**돼 있어 후보표(tech-candidates 2.11)의 "파일 목록 복사 미지원"은 낡았다 → 파일 복사는 OS 파일 목록 복사로 할 수 있다. 이미 `Cargo.lock`에 같은 버전이 egui-winit 경유로 들어 있어 deny는 이미 통과 중이다. 직접 의존 추가·연결은 M8b(UI 전용).
+- 코어는 클립보드를 모르고 `Effect`로만 말한다: `CopyImage(Arc<ClipImage>)`, `CopyFiles(Vec<PathBuf>)`, `CopyText`(경로·EXIF는 기존 `MetaCopy`/`CopyText` 재사용), `ReadClipboardImage`. 성공 알림은 UI가 실제 복사 뒤 `Viewer::note_copied`로 올린다.
+- 이미지 복사는 **지금 가진 가장 큰 버퍼**(`Level::Full`이 있으면 그것, 아니면 화면 맞춤 해상도)에 방향(EXIF×사용자 회전)을 적용한다. 큰 사진을 맞춤으로 보다가 복사하면 화면 맞춤 해상도(긴 변 ≥ 뷰포트×1.5, D-40)로 복사된다 — 원본 해상도 복사(UI가 `Level::Full`을 따로 디코드)는 M8b 과제로 이월한다. 상한은 `Limits::default()`(256 MiB 버퍼·256 MP·한 변 65,535).
+- **클립보드 이미지 열기**: `ClipImage::from_clipboard`가 줄 간격(stride)을 풀어 촘촘하게 만들되 **할당 전에** 0 크기·한 변·픽셀 수·버퍼 상한·stride·모자란 데이터를 검사한다(`u32::MAX` 선언·`usize::MAX` stride 시험). 열기는 `SourceId::Memory`(디코드 서비스가 못 연다) 대신 **`to_png()` → `TempArea` 임시 파일**로 하고 일반 파일처럼 연다: 디코드 상한·`catch_unwind`·10초가 그대로 걸리고 새 소스 종류가 필요 없다. 그 파일은 사용자 폴더가 아닌 0700 임시 폴더에 있고 종료 때 지워진다(M8b가 연결).
+- 보이는 그대로(`clip.visible`·`file.save_visible`)는 한 장 보기에서만 켜진다: 보이는 영역만 원본 버퍼에서 잘라(큰 이미지도 메모리를 아낀다) 방향을 적용하고 `fast_image_resize` 쌍선형으로 화면 물리 픽셀 크기(논리 × 배율)로 맞춘다. 영역 계산은 `visible_region`(비정상 값·상한 초과는 `None`).
+
+## D-109 보이는 그대로 저장(K8)(잠정 채택)
+
+- `Command::SaveVisible` → `Effect::ShowSaveDialog { suggested }`(`<이름>-view.png`, 정화) → UI가 저장 대화상자에서 고른 경로로 `SaveVisibleTo { path, replace }` → 코어는 원본 파일과 같은 경로면 `SaveFailed(SameFile)`, 아니면 `Effect::SaveImage`를 낸다. UI가 작업 스레드에서 `save_image`(확장자 → PNG/JPEG 92, 인코더는 기존 `image`, EXIF·GPS 없음, 투명은 흰색 합성, `write_bytes` 원자적, `replace == false`면 이미 있을 때 `AlreadyExists` → UI가 덮어쓰기를 물은 뒤 `replace: true`로 다시).
+- 시험이 PNG 무손실 왕복·메타데이터 부재(`eXIf`·`Exif`·`iTXt`·`tEXt`·`GPS` 문자열 없음)·JPEG 투명 합성을 본다.
+
+## D-110 M8a 키·명령·한계·이월(잠정 채택)
+
+- **새 명령 30행**(전부 `remote_allowed: false`, 도움말·i18n ko/en 자동): `file.rename`(F2)·`file.rename_apply`·`file.rename_cancel`(Esc)·`file.delete_permanent`(Shift+Delete)·`file.delete_permanent_confirm`(Shift+Enter)·`file.library_1..4`(Ctrl/Cmd+Shift+1..4)·`list.group_files`(Alt+Shift+G)·`file.op_cancel`(Esc)·`bookmark.toggle`(Ctrl/Cmd+D)·`bookmark.window`(Ctrl/Cmd+Shift+B)·`bookmark.up/down/open/remove/close`(창이 열려 있을 때)·`file.editor_1..5`(Alt+Shift+1..5, 등록된 칸만)·`clip.image`(Ctrl/Cmd+C, 사진 정보 창이 열려 있으면 `meta.copy`가 먼저)·`clip.visible`(Ctrl/Cmd+Shift+C)·`clip.file`(Alt+Shift+C)·`clip.path`(Ctrl/Cmd+Alt+C)·`clip.paste_open`(Ctrl/Cmd+V)·`file.save_visible`(Ctrl/Cmd+Shift+S)·`file.save_visible_to`(키 없음: 저장 대화상자 뒤). 키는 이 앱 표의 빈 키만 썼다.
+- **기존 시험을 바꾼 곳(의도한 변화)**: 공유 키 시험(12→14: Ctrl+C·Delete가 열려 있을 때만 켜지는 짝으로 늘었고 Enter·Esc·방향키 짝에 새 행이 붙음), `options_tests`의 허용 공유 키에 Delete·C, 삭제 시험의 기대 효과에 `ListChanged`, `every_command_executes…` 효과 없는 명령 목록에 대화상자만 여는 명령, UI 쪽 `F2` 키 매핑·접근성 대체 경로 2건·도움말 시험의 창 높이(8000)와 안정화 조건(표가 145행으로 늘어 줄이 프레임마다 늘어난다).
+- **UI 임시 연결(M8b가 교체)**: `ListChanged`는 실제로 연결됐다. 나머지 새 효과는 UI가 아직 처리하지 않아 `RunFileOp`는 `fileop_failed_to_start`로 바로 실패 처리(작업이 "돌고 있는 채"로 남지 않음), 클립보드·편집기·대화상자 효과는 `FileOpFailed(Internal)` 알림, `SaveBookmarks`·`CancelFileOp`는 아무것도 안 한다. 즉 이번 코어만으로는 키를 눌러도 파일이 바뀌지 않는다.
+- **이월(조용히 뺀 것 없음)**: (1) UI 전부(이름 입력창·확인 대화·북마크 창·보관함 선택·진행 표시·편집기 등록·클립보드 연결·저장 대화상자·제어 채널 `state` 필드·스크린샷), (2) 묶음 짝 이름 바꾸기, (3) 원본 해상도 이미지 복사, (4) 설정 파일 읽기 쪽 편집기·보관함 등록 UI(값은 쓰기 전 재확인만), (5) 낡은 임시 폴더(`tailview-*`) 시작 때 정리, (6) 휴지통 오류 → `NoTrash` 변환(UI의 `Trasher`), (7) 드래그로 내보내기(근거 D-107), (8) Windows 실행 확인(긴 경로 등, 체크리스트 M8-05).
+
+
+## D-111 M8b UI 연결: 작업 스레드·클립보드·임시 폴더·북마크(잠정 채택)
+
+- **의존성**: `arboard = "=3.7.0"`을 워크스페이스에 고정하고 `tailview-ui`만 직접 의존한다(기본 기능 `image-data`). 원 출처 확인·판정은 D-108·tech-candidates 6절(이미 lock에 있던 버전, `Cargo.lock`은 ui 의존 목록 한 줄만 바뀜), `./verify.sh --windows`의 deny 통과. 클립보드는 `clip::ClipboardPort`(이미지·파일 목록·비트맵 읽기) 뒤에 두어 시험이 바꿔 끼운다. 핸들은 호출마다 새로 연다.
+- **작업 흐름**(`app/files.rs`): `RunFileOp` → `FileOpTask::spawn(plan, waker)`, 매 프레임 `take_report()` → `Viewer::on_fileop_done`(효과 재적용), `CancelFileOp(id)` → `task.cancel()`, 스레드를 못 만들면 `fileop_failed_to_start`. 편집기 준비(압축 풀기)·이미지 저장·클립보드 비트맵 → PNG → 임시 파일은 작업 스레드(`spawn_bg`, 패닉은 `BgDone::Panicked` → 알림)에서 하고 채널로 돌려받는다. 시험은 시간이 아니라 상태(`fileop` 없음, 파일 있음, 알림)까지 프레임을 돌린다.
+- **북마크 저장**: 설정 저장처럼 UI 스레드에서 그 자리에서 쓴다(≤ 256 KiB, 원자적). 앞선 저장이 뒤늦게 덮는 경쟁이 없다. 시작 때 `bookmark::load`, 손상이면 `BookmarksDamaged`. 설정 폴더가 없는 실행(시험)은 쓰지 않는다.
+- **편집기 실행**: `prepare_launch`(재검증)를 작업 스레드에서 부르고 기존 `launcher`(`system::spawn`)로 `Command::new(exe).args(args)`만 실행. 임시 영역은 `Arc<Mutex<TempArea>>`(뿌리 = OS 임시 폴더). **`Command::Close`·`on_exit`에서 `cleanup`**. 편집기가 쥔 임시 사본이 닫기에 지워지는 것은 명세(종료·닫기 때 삭제)대로다. 붙여넣어 연 이미지는 `<임시>/tailview-<16진>/`에 있고 최근 폴더·마지막으로 본 파일 기록에서 뺀다(`is_temp_path`).
+- **붙여넣기(A4)**: `get_image`(UI 스레드, arboard가 OS 비트맵을 `Vec`으로 변환) → 작업 스레드에서 `ClipImage::from_clipboard`(할당 전 0 크기·한 변·픽셀·버퍼·stride·모자란 데이터 검사)·`to_png`·임시 파일. **한계**: 상한 검사는 arboard가 비트맵을 이미 읽은 뒤라 아주 큰 클립보드 비트맵은 읽는 동안 UI가 멈추고 메모리를 쓴다(우리 쪽 할당 전에 거부는 함). 실기기 항목 M8-15.
+- **복사 알림 종류**: `Effect::CopyImage`는 이미지·보이는 그대로가 같아서 `run()`이 복사 명령 종류(`clip_kind`)를 기억해 성공 알림(`ClipboardCopied(kind)`)을 가른다. 경로 복사는 egui `copy_text` 뒤 같은 방식으로 알린다.
+- **대화상자**: 폴더(보관함)·저장·편집기 실행 파일은 프레임 끝(`end_frame`)에서 `rfd`로 연다(열기 대화상자와 같은 방식, `dialogs=false`인 시험은 건너뜀). 보관함 칸이 비어 `PickLibraryFolder`가 오면 고른 뒤 이어서 보낸다. 저장은 `ShowSaveDialog` → `SaveVisibleTo{replace:false}` → 이미 있으면 **덮어쓰기 확인 모달(기본 취소, Esc 취소)** → `replace:true`. 편집기는 대화상자로 고른 파일만 `add_editor`(검증 실패는 `EditorFailed`).
+- **휴지통 → `NoTrash`**: `trash::Error::Os`·`Unknown`을 `NoTrash`로 본다(네트워크·외장 볼륨에서 나는 모양). 같은 모양의 다른 실패도 이리 오지만 확인(기본 취소)을 다시 거치고 영구 삭제로 **대신하지 않는다**. 정확한 구분은 실기기 확인(M8-14).
+- **목록 파생 상태**: `ListChanged` 효과에 더해 매 프레임 `list_revision` 변화를 보고 `thumbs.list_changed()`(요구 서명 `sent` 비움)를 부른다(이름 바꾸기 시험이 `seen_list_rev`로 확인).
+- **설정 연결**: `viewer.file_settings() != settings.files`이면 복사하고 저장 예약(보관함·편집기·모드). 묶기 켜기는 기존 보기 옵션(`group_files`)이 맡는다.
+
+## D-112 M8b 화면·키·접근성(잠정 채택)
+
+- **코어에 더한 것(UI 필요)**: `Command::FileSettingsToggle`(`file.settings`, `Ctrl/Cmd+Shift+F`)·`FileSettingsClose`(`file.settings_close`, Esc), `Viewer::file_settings_open`, `Notice::ClipboardNoImage`, 문구 ko/en(창 제목·버튼·힌트). 설정 창은 모달(뒤의 사진·삭제·이름 바꾸기는 막힘, 묶기 토글과 열기·닫기·끝내기만 허용)이고 북마크·도움말·선택창·정보 창 위에는 열리지 않는다. 둘 다 `remote_allowed: false`.
+- **창**: 이름 바꾸기(모달 입력: 초점을 얻은 다음 프레임에 확장자를 뺀 몸통을 선택 — 초점 전 선택은 egui가 지움, Enter 확정·Esc 취소·버튼, 오류 이유는 입력 칸 아래), 완전 삭제 확인(취소가 기본 초점, 확정은 `완전 삭제` 버튼 클릭 또는 `Shift+Enter`; 짝 개수·휴지통 없음 안내), 북마크 목록 창(↑↓·Enter·Delete·Esc는 코어 키표, 행 클릭=열기, 행마다 지우기 버튼, 이동하면 스크롤로 따라감), 파일 관리 설정 창(보관함 4곳 폴더 고르기·비우기·복사/옮기기, 편집기 목록·인자 칸(초점을 잃을 때 `validate_editor`로 확정, 어긋나면 되돌리고 알림)·추가, 묶기 체크박스), 진행 줄(아래 파란 띠: `n / m`·바이트·막대·취소 버튼, 100 ms마다 다시 읽음), 덮어쓰기 확인.
+- **키보드 한계(알고 둠)**: 완전 삭제 확인에서 `완전 삭제` 버튼에 Tab으로 초점을 옮겨 Enter를 눌러도 키표의 `Enter = 취소`가 먼저 돌아 취소된다(안전 쪽). 확정은 `Shift+Enter`가 키보드 경로다. 북마크 행에 Tab 초점이 있어도 Enter는 키표 커서의 행을 연다.
+- **접근성**: 입력 칸은 `TextInput` 역할·이름(`이름 바꾸기`), 모든 버튼·체크박스·라디오가 문구 이름을 갖는다(a11y 시험으로 이름·트리 확인). 입력 칸에 초점이 있으면 키표가 쉬므로 Esc는 이름 바꾸기·설정 창이 직접 받는다.
+- **제어 채널 `state.files`**(읽기 전용, 경로 없음): `window`(none·rename·delete·delete_permanent·bookmarks·settings·replace), `bookmarks`·`bookmark_cursor`·`pending_op`·`progress`(steps·bytes)·`libraries`(설정된 칸 수)·`library_move`·`editors`·`group_files`·`list_revision`. 파일을 바꾸는 명령은 모두 원격 불가이고 시험이 목록으로 확인한다.
+- **스크린샷**(`_workspace/gan/M8/shots/`, `scripts/shots-files.sh`, 시작 인자 `--ui <rename|delete|bookmarks|settings|error>`는 `control` 빌드에서만): 01 이름 바꾸기, 02 완전 삭제 확인, 03 북마크 목록, 04 보관함·편집기 설정, 05 오류 알림(쓸 수 없는 보관함). 직접 열어 확인: 배치·글자 모두 정상, 긴 경로는 `…`로 줄고 버튼은 안 찌그러짐. 보인 약점 두 가지: (a) 01에서 몸통 선택이 안 보인다(캡처 창이 비활성이라 초점 표시가 없음 — 시험이 선택 동작을 확인하고 실제 창은 M8-11에서 눈으로 확인), (b) 모달 제목이 어두운 배경에서 흐릿한 회색(기존 삭제 확인 창과 같은 egui 모달 스타일, 대비 개선은 이월).
+
+## D-113 M8b 이월·미완(조용히 뺀 것 없음, 잠정 채택)
+
+1. 진행 줄은 헤드리스 시험으로 비율 계산만 확인하고 화면(스크린샷)에는 못 찍었다(작은 샘플은 순식간에 끝남). 큰 복사는 실기기 M8-13.
+2. 원본 해상도 이미지 복사(D-108의 이월)는 아직: 큰 사진을 화면 맞춤으로 보다 복사하면 맞춤 해상도다.
+3. 묶음 짝 이름 바꾸기, 낡은 `tailview-*` 임시 폴더의 시작 때 정리, 드래그로 내보내기(D-107 근거)는 이월.
+4. 보관함 "보내기" 전용 메뉴·선택창은 만들지 않았다: 키(`Ctrl/Cmd+Shift+1~4`)와 설정 창이 그 역할(메뉴 줄 자체가 이 앱에 없음).
+5. 시작 인자 `--ui`의 영어 스크린샷은 안 찍음(문구 누락은 i18n 시험이 잡는다).
+6. 클립보드 읽기(`get_image`)·복사는 UI 스레드에서 한다(D-111 한계).
+7. 실기기: M8-11~M8-17 추가(기존 M8-01~10도 그대로).
+
+## D-114 M8 수정 2회차: 보안·평가 지적 처리(잠정 채택)
+
+처리한 것(시험이 각각 지킨다):
+- **H1 완전 삭제 확정 게이트**: 확인 창이 **그려진 프레임 수**(`Viewer::note_confirm_drawn`, UI가 모달을 그릴 때마다 호출, 새 확인이 뜰 때 0으로)가 `CONFIRM_ARM_FRAMES`(20, 60 fps에서 약 0.33 s)가 되기 전의 `DeletePermanentConfirm`은 무시한다. 시계가 아니라 프레임 수라 시험이 결정적이다. 한 프레임에 Shift+Delete·Shift+Enter가 같이 와도(열기 직후 확정) 그려지기 전이라 무시되고, 열기 키를 쥔 채 누른 Enter도 마찬가지다. 위험 버튼은 빨간 바탕이고 게이트가 열리기 전에는 비활성이다. 창에 "Enter·Esc = 취소 · Shift+Enter = 완전 삭제" 안내 줄이 있다(키 경로를 일관되게 한 가지로: Shift+Enter 또는 버튼 클릭). 그려지기 전의 Shift+Enter는 초점이 있는 `취소` 버튼을 egui가 눌러 창이 닫힐 수 있다(안전한 쪽). 시험: 코어 2(`a_permanent_confirm_before_the_dialog_was_drawn…`, 새 확인은 다시 미무장), UI 1(한 프레임 Shift+Delete+Shift+Enter → 지워지지 않음, 버튼 비활성, 충분히 그린 뒤 Shift+Enter로 지움).
+- **M1** `place_no_clobber`: 링크 폴백은 목적지를 `create_new`로 **먼저 예약**한 뒤 rename(실패하면 예약을 지움). 폴백은 없는 폴더·용량·읽기 전용·메모리·중단 같은 오류에는 쓰지 않는다. 시험 3.
+- **M2** 설정 파일의 편집기: 셸·인터프리터·실행 도우미(`sh bash zsh … python* perl ruby node osascript powershell cmd … sudo`, 이름 몸통 기준·모든 OS·대소문자 무시)를 편집기로 **등록·실행 모두 거부**(`validate_editor`). 인자를 `{file}`로 강제하면 UI에서 고친 인자가 재시작 뒤 사라져서 이쪽을 택했다. `prepare_launch`의 재검증 시험: 실행 비트 제거·삭제·`.cmd` 변경 → `Err` + 임시 영역에 아무것도 없음. L6: 끝 점·공백·`:`로 금지 확장자를 숨기지 못한다.
+- **M3** 클립보드 읽기를 작업 스레드로(`catch_unwind` → `ClipboardFailed(Internal)`, 오염된 자물쇠도 다시 씀), `bitmap_to_png`와 코어의 복사·저장(`Viewer::set_limits`)이 **설정 한도**를 쓴다. 시험: 패닉하는 가짜 클립보드, 낮춘 `max_pixels`. **Windows 위험(남음)**: arboard가 클립보드 PNG/DIB를 한계 없이 디코드한 **뒤에야** 우리 검사가 돈다. 작업 스레드라 UI는 멈추지 않고 패닉은 잡지만, 아주 큰 비트맵은 그동안 메모리를 쓴다(헤더 선검사는 arboard가 미리보기 API를 주지 않아 못 한다). macOS는 TIFF 디코드가 같은 모양이다. 실기기 M8-15.
+- **M4** 묶음 삭제 확인에 짝 파일 이름 최대 5개(+ "…외 N개"), `is_member_ext`·`parse_priority`는 이미지·RAW·기본 우선순위 확장자만(`docx` 등은 묶이지 않는다), 첫 단계(대표)가 실패하면 나머지 단계를 하지 않는다(시험).
+- **M5** 휴지통 실패 문구를 중립으로("휴지통으로 보내지 못했습니다 … 완전히 삭제하시겠습니까?", `ReasonNoTrash`·`TrashUnavailable`도).
+- **평가 MED 3** 썸네일 요구 무효화: 요구를 실제로 보낸 횟수(`ThumbUi::sends`)로 `ListChanged` 효과와 `list_revision` 동기화를 **각각** 지우면 깨지는 시험 2(둘 다 뮤테이션으로 확인). 이름 바꾸기만으로는 `ForgetThumb`도 서명을 비워서 어느 한쪽 지움을 못 잡는다. **MED 4** M6의 시간 시험은 `#[ignore]` 벤치로(결정적 단언 `finishing_decodes_does_not_rescan…`가 있다).
+- **쉬운 LOW**: L2(`same_entry`: 링크를 따라가지 않는 대소문자 이름 바꾸기 판정), L4(COM¹²³·LPT¹²³·`CONIN$`·`CONOUT$`·ZWSP·ZWJ·U+2028/2029·FEFF·태그 문자), L5(자른 뒤 끝 점·공백 재제거), L7(북마크 열기에서 `is_rejected_path`를 metadata 앞에), L9(`RenameDialog.path`로 대상 고정), 평가 4a(점 든 새 이름에 원래 확장자 보존: `2024.01.05` → `2024.01.05.jpg`), 4b(압축 파일 자체로 저장 거부), 5(대소문자 이름 바꾸기 되돌리기 시험), 8(북마크 경로 `…`), 9(문서 오기), 10(패닉 Report에 끝난 단계 보존 `Plan::run_into`, 그룹 짝 비교를 파일 이름으로), 허용 명령 시험을 `assert_eq`(정확한 원격 허용 집합).
+
+이월(근거):
+- **L1** `O_NOFOLLOW`: 원본이 링크인 사진(흔하다)을 복사·이동하려면 링크를 따라가야 한다고 보았고, 열린 핸들로 일반 파일을 확인하고 이동은 (길이·mtime)을 다시 본다. 막으려면 사용자 요구 확인이 필요하다(사용자 판단).
+- **L3** 원본 mode·mtime 승계, **L8** 북마크 읽기 O_NONBLOCK·0600 저장, **L10** 임시 총량 상한, **L11** 이동 실패 알림에 "사본은 만들어졌음": 데이터 안전에 영향이 없거나(권한·시각) 문구·상한 설계가 필요해 다음 회차.
+- 평가 LOW 6(교차 볼륨 검증을 끄는 뮤턴트 T6)·A6(링크 뒤 임시 이름 삭제 실패): `Fs` 이음새가 링크·rename만 덮고 쓰기·삭제는 못 덮어 시험하려면 쓰기 이음새가 더 필요하다. LOW 7(UI 스레드의 동기 stat·`read_dir`·북마크 fsync), `group.rs` 평가 LOW 7·10 나머지: 로컬에서 수 ms이고 네트워크 폴더 개선은 `FileOpTask`가 계획 만들기까지 맡도록 바꾸는 큰 변경이라 이월.

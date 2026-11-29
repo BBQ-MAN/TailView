@@ -20,6 +20,8 @@ eframe.workspace = true
 rfd.workspace = true
 # K1 휴지통(tech-candidates 6절 판정, D-37). UI 전용: 코어는 `Trasher` 트레잇만 안다.
 trash.workspace = true
+# K7·A4 클립보드(D-108·D-111). UI 전용: 코어는 `Effect`로만 말한다.
+arboard.workspace = true
 serde_json = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 # 스크린샷 PNG 인코딩(코어와 같은 기능 집합).

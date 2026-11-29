@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod clip;
 #[cfg(feature = "control")]
 pub mod control;
 pub mod crash;

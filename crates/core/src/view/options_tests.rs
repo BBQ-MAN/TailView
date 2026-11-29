@@ -610,6 +610,9 @@ fn no_two_commands_share_a_chord_unless_they_are_the_documented_pairs() {
         Key::Home,
         Key::End,
         Key::Enter,
+        // 북마크 창이 열려 있을 때만 `bookmark.remove`가 켜진다(M8).
+        Key::Delete,
+        Key::Char('c'),
     ];
     let mut seen: Vec<(KeyChord, &str)> = Vec::new();
     for d in COMMANDS {

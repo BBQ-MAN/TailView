@@ -70,32 +70,118 @@ impl ViewerApp {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
+        let permanent = confirm.permanent;
         let body = tr(
             lang,
-            MsgKey::DeleteBody,
+            if permanent {
+                MsgKey::DeletePermanentBody
+            } else {
+                MsgKey::DeleteBody
+            },
             &[
                 ("name", name.as_str()),
                 ("size", format_size(confirm.target.len).as_str()),
             ],
         );
+        let extras = (!confirm.extras.is_empty()).then(|| {
+            tr(
+                lang,
+                MsgKey::DeleteExtras,
+                &[("count", &confirm.extras.len().to_string())],
+            )
+        });
+        // 짝 파일은 이름을 최대 5개까지 보인다(보지 못한 파일이 같이 지워지지 않게, 보안 M4).
+        let extra_names: Vec<String> = confirm
+            .extras
+            .iter()
+            .take(5)
+            .map(|t| {
+                t.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let more = confirm.extras.len().saturating_sub(extra_names.len());
+        // 완전 삭제 확인은 충분히 그려진 뒤에야 확정을 받는다(보안 H1). 그려진 프레임이 쌓이도록 계속 그린다.
+        if permanent {
+            self.viewer.note_confirm_drawn();
+            if !self.viewer.confirm_armed() {
+                ctx.request_repaint();
+            }
+        }
+        let armed = !permanent || self.viewer.confirm_armed();
         let first = !self.dialog_open;
         let mut command = None;
         let shown = egui::Modal::new(egui::Id::unique("tailview_delete")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.heading(text(lang, MsgKey::DeleteTitle));
+            ui.heading(text(
+                lang,
+                if permanent {
+                    MsgKey::DeletePermanentTitle
+                } else {
+                    MsgKey::DeleteTitle
+                },
+            ));
             ui.add_space(8.0);
             ui.label(body);
+            if let Some(extras) = &extras {
+                ui.label(extras.as_str());
+                for n in &extra_names {
+                    ui.label(format!("  · {n}"));
+                }
+                if more > 0 {
+                    ui.label(tr(
+                        lang,
+                        MsgKey::DeleteMore,
+                        &[("count", &more.to_string())],
+                    ));
+                }
+            }
+            if confirm.no_trash {
+                ui.label(
+                    RichText::new(text(lang, MsgKey::DeletePermanentNoTrash))
+                        .color(Color32::from_rgb(230, 150, 60)),
+                );
+            }
             ui.add_space(12.0);
+            if permanent {
+                ui.label(RichText::new(text(lang, MsgKey::DeletePermanentKeys)).weak());
+                ui.add_space(4.0);
+            }
             ui.horizontal(|ui| {
-                let delete = ui.button(text(lang, MsgKey::CmdDeleteConfirm));
-                if first {
-                    delete.request_focus();
-                }
-                if delete.clicked() {
-                    command = Some(Command::DeleteConfirm);
-                }
-                if ui.button(text(lang, MsgKey::CmdDeleteCancel)).clicked() {
-                    command = Some(Command::DeleteCancel);
+                if permanent {
+                    // 완전 삭제: 기본 선택은 취소(Enter = 취소, 확정은 Shift+Enter 또는 이 버튼을 눌러서만).
+                    let cancel = ui.button(text(lang, MsgKey::CmdDeleteCancel));
+                    if first {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
+                        command = Some(Command::DeleteCancel);
+                    }
+                    // 위험 버튼: 빨간 바탕, 창이 충분히 그려지기 전에는 눌리지 않는다.
+                    let erase = ui.add_enabled(
+                        armed,
+                        egui::Button::new(
+                            RichText::new(text(lang, MsgKey::ButtonDeletePermanent))
+                                .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(150, 36, 36)),
+                    );
+                    if erase.clicked() {
+                        command = Some(Command::DeletePermanentConfirm);
+                    }
+                } else {
+                    let delete = ui.button(text(lang, MsgKey::CmdDeleteConfirm));
+                    if first {
+                        delete.request_focus();
+                    }
+                    if delete.clicked() {
+                        command = Some(Command::DeleteConfirm);
+                    }
+                    if ui.button(text(lang, MsgKey::CmdDeleteCancel)).clicked() {
+                        command = Some(Command::DeleteCancel);
+                    }
                 }
             });
         });

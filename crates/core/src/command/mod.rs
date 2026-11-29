@@ -1,12 +1,16 @@
 //! 명령 표·키 배치. 단축키·메뉴·제어 채널이 모두 이 표의 id로 같은 명령을 부른다.
 
+use crate::clipboard::ClipImage;
 use crate::collection::{Entry, SiblingKind, SortKey};
+use crate::editor::{EditTarget, EditorEntry};
+use crate::fileops::Plan;
 use crate::i18n::MsgKey;
 use crate::source::{FileStamp, SourceId};
 use crate::view::{Anchor, PickerStep, Vec2, ViewMode, Viewer};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// 바뀌지 않는 명령 id(예: `view.zoom_in`). 설정·단축키·제어 채널이 쓴다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,6 +151,40 @@ pub enum Command {
     ToggleWatch,
     ToggleThumbDiskCache,
     ClearThumbCache,
+    /// 파일 관리(M8, 모두 원격 불가): 이름 바꾸기 입력창 열기·확정(입력한 글)·취소, 완전 삭제(확인 필수), 보관함 `n`번(0부터)
+    /// 보내기, RAW+JPG 묶기 켜기·끄기, 진행 중인 파일 작업 취소.
+    Rename,
+    RenameApply(String),
+    RenameCancel,
+    DeletePermanent,
+    DeletePermanentConfirm,
+    LibrarySend(u8),
+    ToggleGroupFiles,
+    CancelFileOp,
+    /// 북마크(M8): 지금 사진 더하기·빼기, 목록 창 열기·닫기, 커서 이동, 열기·지우기(`None` = 커서).
+    BookmarkToggle,
+    BookmarksToggle,
+    BookmarkStep(i8),
+    BookmarkOpen(Option<usize>),
+    BookmarkRemove(Option<usize>),
+    BookmarksClose,
+    /// 파일 관리 설정 창(보관함 4곳·편집기 등록) 열기·닫기(M8b).
+    FileSettingsToggle,
+    FileSettingsClose,
+    /// 외부 편집기 `n`번(0부터)으로 열기.
+    OpenEditor(u8),
+    /// 클립보드(M8): 이미지·보이는 그대로·파일·경로 복사, 클립보드 이미지 열기, 보이는 그대로 저장(이름은 대화상자에서 정한
+    /// 뒤 `SaveVisibleTo`).
+    CopyImage,
+    CopyVisible,
+    CopyFile,
+    CopyPath,
+    PasteOpen,
+    SaveVisible,
+    SaveVisibleTo {
+        path: PathBuf,
+        replace: bool,
+    },
 }
 
 impl Command {
@@ -267,6 +305,38 @@ impl Command {
             Self::ToggleWatch => "list.watch",
             Self::ToggleThumbDiskCache => "ui.thumb_cache",
             Self::ClearThumbCache => "ui.thumb_cache_clear",
+            Self::Rename => "file.rename",
+            Self::RenameApply(_) => "file.rename_apply",
+            Self::RenameCancel => "file.rename_cancel",
+            Self::DeletePermanent => "file.delete_permanent",
+            Self::DeletePermanentConfirm => "file.delete_permanent_confirm",
+            Self::LibrarySend(0) => "file.library_1",
+            Self::LibrarySend(1) => "file.library_2",
+            Self::LibrarySend(2) => "file.library_3",
+            Self::LibrarySend(_) => "file.library_4",
+            Self::ToggleGroupFiles => "list.group_files",
+            Self::CancelFileOp => "file.op_cancel",
+            Self::BookmarkToggle => "bookmark.toggle",
+            Self::BookmarksToggle => "bookmark.window",
+            Self::BookmarkStep(d) if *d < 0 => "bookmark.up",
+            Self::BookmarkStep(_) => "bookmark.down",
+            Self::BookmarkOpen(_) => "bookmark.open",
+            Self::BookmarkRemove(_) => "bookmark.remove",
+            Self::BookmarksClose => "bookmark.close",
+            Self::FileSettingsToggle => "file.settings",
+            Self::FileSettingsClose => "file.settings_close",
+            Self::OpenEditor(0) => "file.editor_1",
+            Self::OpenEditor(1) => "file.editor_2",
+            Self::OpenEditor(2) => "file.editor_3",
+            Self::OpenEditor(3) => "file.editor_4",
+            Self::OpenEditor(_) => "file.editor_5",
+            Self::CopyImage => "clip.image",
+            Self::CopyVisible => "clip.visible",
+            Self::CopyFile => "clip.file",
+            Self::CopyPath => "clip.path",
+            Self::PasteOpen => "clip.paste_open",
+            Self::SaveVisible => "file.save_visible",
+            Self::SaveVisibleTo { .. } => "file.save_visible_to",
         })
     }
 }
@@ -308,6 +378,37 @@ pub enum Effect {
     ClearThumbCache,
     /// 앱에서 지운(휴지통으로 보낸) 사진의 썸네일을 메모리·디스크 캐시에서 지운다(지운 파일의 지문으로 찾는다).
     ForgetThumb { id: SourceId, stamp: FileStamp },
+    /// 목록의 구성(이름·개수)이 바뀌었다: 목록에서 파생한 상태(썸네일 요구 서명 등)를 버리고 다시 만든다. 이름 바꾸기·옮기기·
+    /// 지우기·묶기 전환처럼 길이·양끝이 그대로여도 항목이 달라질 수 있는 변경에서 나온다(M6 H-1). `Viewer::list_revision`도
+    /// 같은 때 올라간다.
+    ListChanged,
+    /// 계획을 작업 스레드에서 실행하고(`FileOpTask`) 끝나면 `Viewer::on_fileop_done(id, 결과)`를 부른다.
+    RunFileOp { id: u64, plan: Plan },
+    /// 돌고 있는 파일 작업 `id`를 취소한다(결과는 그래도 `on_fileop_done`으로 온다).
+    CancelFileOp(u64),
+    /// 북마크 목록(`Viewer::bookmarks`)을 설정 폴더에 저장한다.
+    SaveBookmarks,
+    /// 보관함 `n`번(0부터)이 비어 있다: 폴더 대화상자를 띄우고 고르면 `Viewer::set_library_dir`.
+    PickLibraryFolder(usize),
+    /// 외부 편집기를 실행한다(`editor::prepare_launch`로 다시 확인·준비한 뒤 `Command::new(exe).args(args)`).
+    LaunchEditor {
+        editor: EditorEntry,
+        target: Option<EditTarget>,
+    },
+    /// 이미지를 클립보드에 넣는다.
+    CopyImage(Arc<ClipImage>),
+    /// 파일 목록을 클립보드에 넣는다(OS 파일 복사).
+    CopyFiles(Vec<PathBuf>),
+    /// 클립보드의 비트맵을 읽어(`ClipImage::from_clipboard`) 임시 파일로 열게 한다(#A4).
+    ReadClipboardImage,
+    /// 저장 대화상자를 띄운다(`suggested` = 제안 이름). 고르면 `Command::SaveVisibleTo`.
+    ShowSaveDialog { suggested: String },
+    /// 이미지를 파일로 저장한다(`clipboard::save_image`, 작업 스레드).
+    SaveImage {
+        image: Arc<ClipImage>,
+        path: PathBuf,
+        replace: bool,
+    },
 }
 
 /// 키.
@@ -404,6 +505,64 @@ fn can_delete(v: &Viewer) -> bool {
 }
 fn delete_pending(v: &Viewer) -> bool {
     v.pending_delete().is_some()
+}
+// 완전 삭제 확인이 떠 있으면 Enter는 취소다(기본 선택 = 취소): 휴지통 확인(Enter)만 `trash_pending`이다.
+fn trash_pending(v: &Viewer) -> bool {
+    v.pending_delete().is_some_and(|c| !c.permanent)
+}
+fn permanent_pending(v: &Viewer) -> bool {
+    v.pending_delete().is_some_and(|c| c.permanent)
+}
+fn can_delete_permanent(v: &Viewer) -> bool {
+    v.can_delete_permanent()
+}
+fn can_rename(v: &Viewer) -> bool {
+    v.can_rename()
+}
+fn rename_is_open(v: &Viewer) -> bool {
+    v.rename_dialog().is_some()
+}
+fn can_send(v: &Viewer) -> bool {
+    v.can_send_file()
+}
+fn fileop_running(v: &Viewer) -> bool {
+    v.fileop_running()
+}
+fn can_bookmark(v: &Viewer) -> bool {
+    v.can_bookmark()
+}
+fn bookmarks_toggle_ok(v: &Viewer) -> bool {
+    !v.picker_open() && !v.help_open() && !v.meta_open()
+}
+fn file_settings_is_open(v: &Viewer) -> bool {
+    v.file_settings_open()
+}
+fn file_settings_toggle_ok(v: &Viewer) -> bool {
+    !v.picker_open() && !v.help_open() && !v.meta_open() && v.bookmark_cursor().is_none()
+}
+fn bookmarks_open(v: &Viewer) -> bool {
+    v.bookmark_cursor().is_some()
+}
+fn bookmarks_have_items(v: &Viewer) -> bool {
+    v.bookmark_cursor().is_some() && !v.bookmarks().is_empty()
+}
+fn editor_slot_0(v: &Viewer) -> bool {
+    v.editor_configured(0)
+}
+fn editor_slot_1(v: &Viewer) -> bool {
+    v.editor_configured(1)
+}
+fn editor_slot_2(v: &Viewer) -> bool {
+    v.editor_configured(2)
+}
+fn editor_slot_3(v: &Viewer) -> bool {
+    v.editor_configured(3)
+}
+fn editor_slot_4(v: &Viewer) -> bool {
+    v.editor_configured(4)
+}
+fn can_copy_visible(v: &Viewer) -> bool {
+    v.image().is_some() && !v.webtoon_active() && !v.spread_active()
 }
 fn in_fullscreen(v: &Viewer) -> bool {
     v.fullscreen().is_active() && v.pending_delete().is_none()
@@ -592,6 +751,78 @@ pub static COMMANDS: &[CommandDef] = &[
         picker_is_open,
         false,
         Command::PickerMove(PickerStep::End)
+    ),
+    row!(
+        "file.rename_cancel",
+        CmdRenameCancel,
+        &[plain(Key::Escape)],
+        rename_is_open,
+        false,
+        Command::RenameCancel
+    ),
+    row!(
+        "file.rename_apply",
+        CmdRenameApply,
+        &[],
+        rename_is_open,
+        false,
+        Command::RenameApply(String::new())
+    ),
+    row!(
+        "bookmark.close",
+        CmdBookmarksClose,
+        &[plain(Key::Escape)],
+        bookmarks_open,
+        false,
+        Command::BookmarksClose
+    ),
+    row!(
+        "file.settings_close",
+        CmdFileSettingsClose,
+        &[plain(Key::Escape)],
+        file_settings_is_open,
+        false,
+        Command::FileSettingsClose
+    ),
+    row!(
+        "bookmark.open",
+        CmdBookmarkOpen,
+        &[plain(Key::Enter)],
+        bookmarks_have_items,
+        false,
+        Command::BookmarkOpen(None)
+    ),
+    row!(
+        "bookmark.up",
+        CmdBookmarkUp,
+        &[plain(Key::Up)],
+        bookmarks_open,
+        false,
+        Command::BookmarkStep(-1)
+    ),
+    row!(
+        "bookmark.down",
+        CmdBookmarkDown,
+        &[plain(Key::Down)],
+        bookmarks_open,
+        false,
+        Command::BookmarkStep(1)
+    ),
+    row!(
+        "bookmark.remove",
+        CmdBookmarkRemove,
+        &[plain(Key::Delete)],
+        bookmarks_have_items,
+        false,
+        Command::BookmarkRemove(None)
+    ),
+    row!(
+        "file.op_cancel",
+        CmdCancelFileOp,
+        &[plain(Key::Escape)],
+        fileop_running,
+        false,
+        Command::CancelFileOp
     ),
     row!(
         "ui.picker",
@@ -1292,14 +1523,14 @@ pub static COMMANDS: &[CommandDef] = &[
         "file.delete_confirm",
         CmdDeleteConfirm,
         &[plain(Key::Enter)],
-        delete_pending,
+        trash_pending,
         false,
         Command::DeleteConfirm
     ),
     row!(
         "file.delete_cancel",
         CmdDeleteCancel,
-        &[plain(Key::Escape)],
+        &[plain(Key::Escape), plain(Key::Enter)],
         delete_pending,
         false,
         Command::DeleteCancel
@@ -1455,6 +1686,193 @@ pub static COMMANDS: &[CommandDef] = &[
         has_animation,
         false,
         Command::AnimLast
+    ),
+    row!(
+        "file.rename",
+        CmdRename,
+        &[plain(Key::F(2))],
+        can_rename,
+        false,
+        Command::Rename
+    ),
+    row!(
+        "file.delete_permanent",
+        CmdDeletePermanent,
+        &[with(Key::Delete, false, true, false)],
+        can_delete_permanent,
+        false,
+        Command::DeletePermanent
+    ),
+    row!(
+        "file.delete_permanent_confirm",
+        CmdDeletePermanentConfirm,
+        &[with(Key::Enter, false, true, false)],
+        permanent_pending,
+        false,
+        Command::DeletePermanentConfirm
+    ),
+    row!(
+        "file.library_1",
+        CmdLibrary1,
+        &[with(Key::Char('1'), true, true, false)],
+        can_send,
+        false,
+        Command::LibrarySend(0)
+    ),
+    row!(
+        "file.library_2",
+        CmdLibrary2,
+        &[with(Key::Char('2'), true, true, false)],
+        can_send,
+        false,
+        Command::LibrarySend(1)
+    ),
+    row!(
+        "file.library_3",
+        CmdLibrary3,
+        &[with(Key::Char('3'), true, true, false)],
+        can_send,
+        false,
+        Command::LibrarySend(2)
+    ),
+    row!(
+        "file.library_4",
+        CmdLibrary4,
+        &[with(Key::Char('4'), true, true, false)],
+        can_send,
+        false,
+        Command::LibrarySend(3)
+    ),
+    row!(
+        "list.group_files",
+        CmdGroupFiles,
+        &[with(Key::Char('g'), false, true, true)],
+        always,
+        false,
+        Command::ToggleGroupFiles
+    ),
+    row!(
+        "bookmark.toggle",
+        CmdBookmarkToggle,
+        &[chord('d', true, false)],
+        can_bookmark,
+        false,
+        Command::BookmarkToggle
+    ),
+    row!(
+        "bookmark.window",
+        CmdBookmarks,
+        &[chord('b', true, true)],
+        bookmarks_toggle_ok,
+        false,
+        Command::BookmarksToggle
+    ),
+    row!(
+        "file.settings",
+        CmdFileSettings,
+        &[chord('f', true, true)],
+        file_settings_toggle_ok,
+        false,
+        Command::FileSettingsToggle
+    ),
+    row!(
+        "file.editor_1",
+        CmdEditor1,
+        &[with(Key::Char('1'), false, true, true)],
+        editor_slot_0,
+        false,
+        Command::OpenEditor(0)
+    ),
+    row!(
+        "file.editor_2",
+        CmdEditor2,
+        &[with(Key::Char('2'), false, true, true)],
+        editor_slot_1,
+        false,
+        Command::OpenEditor(1)
+    ),
+    row!(
+        "file.editor_3",
+        CmdEditor3,
+        &[with(Key::Char('3'), false, true, true)],
+        editor_slot_2,
+        false,
+        Command::OpenEditor(2)
+    ),
+    row!(
+        "file.editor_4",
+        CmdEditor4,
+        &[with(Key::Char('4'), false, true, true)],
+        editor_slot_3,
+        false,
+        Command::OpenEditor(3)
+    ),
+    row!(
+        "file.editor_5",
+        CmdEditor5,
+        &[with(Key::Char('5'), false, true, true)],
+        editor_slot_4,
+        false,
+        Command::OpenEditor(4)
+    ),
+    row!(
+        "clip.image",
+        CmdCopyImage,
+        &[chord('c', true, false)],
+        has_image,
+        false,
+        Command::CopyImage
+    ),
+    row!(
+        "clip.visible",
+        CmdCopyVisible,
+        &[chord('c', true, true)],
+        can_copy_visible,
+        false,
+        Command::CopyVisible
+    ),
+    row!(
+        "clip.file",
+        CmdCopyFile,
+        &[with(Key::Char('c'), false, true, true)],
+        has_file,
+        false,
+        Command::CopyFile
+    ),
+    row!(
+        "clip.path",
+        CmdCopyPath,
+        &[with(Key::Char('c'), true, false, true)],
+        can_bookmark,
+        false,
+        Command::CopyPath
+    ),
+    row!(
+        "clip.paste_open",
+        CmdPasteOpen,
+        &[chord('v', true, false)],
+        always,
+        false,
+        Command::PasteOpen
+    ),
+    row!(
+        "file.save_visible",
+        CmdSaveVisible,
+        &[chord('s', true, true)],
+        can_copy_visible,
+        false,
+        Command::SaveVisible
+    ),
+    row!(
+        "file.save_visible_to",
+        CmdSaveVisibleTo,
+        &[],
+        can_copy_visible,
+        false,
+        Command::SaveVisibleTo {
+            path: PathBuf::new(),
+            replace: false
+        }
     ),
 ];
 

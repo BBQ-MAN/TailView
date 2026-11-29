@@ -32,5 +32,8 @@
 | 13a | M6a 코어(썸네일·디스크 캐시·폴링 감시·비동기 스캔·폴더/무작위/파일 관리자 정렬·이월) | tdd-guide(sonnet) | done | 코어 +115 시험. D-83~D-88. 감시는 notify 대신 폴링(D-84). 7z 파일 수 훅 없음 재확인(D-87) |
 | 13b | M6b UI(띠·선택창·감시 연결·--bench-thumbs) | tdd-guide(sonnet) | done | 스크린샷 5장. D-89~D-93. P8 콜드 159 ms·적중 10 ms |
 | 13c | M6 평가·리뷰·수정 | sonnet | done | 1회차 FAIL(verify 시험 시간 초과, 제곱 시간) → 수정 2회차 → 재평가 PASS 8.2. 보안 리뷰 MED 5 수정, Rust 리뷰 HIGH 1(같은 길이 목록 변경 시 칸 영구 Loading)·MED 수정 3회차. D-94~D-99. 이월은 D-98·D-99. M6 상태 awaiting-device(실기기 M6-01~16) |
+| 14a | M8a 코어(fileops 원자적 쓰기·이름 검증·복사/이동·북마크·편집기·클립보드 모델·묶기) | tdd-guide(sonnet) | done | 코어 +143 시험. D-100~D-110. 새 의존성 없음(arboard는 UI 전용) |
+| 14b | M8b UI(이름 바꾸기·완전 삭제·보관함·북마크·편집기·클립보드·저장) | tdd-guide(sonnet) | done | 스크린샷 5장. D-111~D-113. arboard =3.7.0 |
+| 14c | M8 평가·보안 리뷰·수정 | sonnet | done | 평가 1회차 PASS 8.0, 보안 리뷰 HIGH 1(완전 삭제 Shift+Enter 우회)·MED 5 수정 2회차 반영, verify 통과(직접 확인). D-114(이월). 수정 뒤 재평가는 하지 않음. M8 상태 awaiting-device(실기기 M8-01~17) |
 
 ## 메모

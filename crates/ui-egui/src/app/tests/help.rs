@@ -9,11 +9,12 @@ const NONE: egui::Modifiers = egui::Modifiers::NONE;
 fn settle(h: &mut Harness) {
     let mut last = usize::MAX;
     let mut same = 0;
-    for _ in 0..80 {
+    // 표가 길어질수록(M8: 145행) 줄이 프레임마다 조금씩 늘어난다: 글자 수가 여러 프레임 그대로일 때까지 돈다.
+    for _ in 0..200 {
         h.frame();
         if h.texts.len() == last {
             same += 1;
-            if same >= 4 {
+            if same >= 12 {
                 return;
             }
         } else {
@@ -35,7 +36,7 @@ fn primary() -> &'static str {
 fn f1_opens_the_help_and_it_lists_every_command_of_the_table_in_korean() {
     let mut h = Harness::new(Lang::Ko, Args::default());
     // 표 전체가 한 화면에 그려지도록 창을 크게 한다(작은 창에서는 스크롤).
-    h.size = egui::vec2(1400.0, 4000.0);
+    h.size = egui::vec2(1400.0, 8000.0);
     h.frame();
     assert!(!h.has_text("도움말 — 단축키"));
     h.frame_events(tap(egui::Key::F1, NONE));
@@ -75,13 +76,16 @@ fn f1_opens_the_help_and_it_lists_every_command_of_the_table_in_korean() {
 #[test]
 fn the_english_help_is_built_from_the_same_table() {
     let mut h = Harness::new(Lang::En, Args::default());
-    h.size = egui::vec2(1400.0, 4000.0);
+    h.size = egui::vec2(1400.0, 8000.0);
     h.frame_events(tap(egui::Key::F1, NONE));
     settle(&mut h);
     assert!(h.has_text("Help — shortcuts"), "{:?}", h.texts);
-    for row in help_rows(Lang::En, primary()) {
-        assert!(h.has_text(row.label), "{}", row.label);
-    }
+    let missing: Vec<_> = help_rows(Lang::En, primary())
+        .into_iter()
+        .filter(|r| !h.has_text(r.label))
+        .map(|r| r.label)
+        .collect();
+    assert!(missing.is_empty(), "{} missing: {missing:?}", missing.len());
     assert!(h.has_text(&format!("{}+O", primary())), "{:?}", h.texts);
 }
 

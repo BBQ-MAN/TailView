@@ -486,6 +486,14 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
         assert!(
             [
                 "version",
+                "group_files",
+                "library_1",
+                "library_2",
+                "library_3",
+                "library_4",
+                "library_mode",
+                "group_priority",
+                "editor",
                 "stretch_small",
                 "pause_at_fit",
                 "center_large",
@@ -956,4 +964,75 @@ fn the_spread_options_are_saved_loaded_default_off_and_bad_values_fall_back_item
     );
     let got = Settings::parse(&t).view;
     assert!(!got.spread && got.rtl && !got.cover_alone, "{got:?}");
+}
+
+#[test]
+fn file_management_settings_round_trip_and_default_to_safe_values() {
+    use crate::editor::EditorEntry;
+    let d = Settings::default();
+    assert!(!d.view.group_files && !d.files.library_move);
+    assert!(d.files.library.iter().all(Option::is_none) && d.files.editors.is_empty());
+    let mut s = Settings::default();
+    s.files.library = [
+        Some("/사진/보관 1".into()),
+        None,
+        Some("/b".into()),
+        Some("/d d".into()),
+    ];
+    s.files.library_move = true;
+    s.files.group_priority = vec!["png".into(), "jpg".into(), "cr2".into()];
+    s.files.editors = vec![
+        EditorEntry {
+            name: "그림판 Pro".into(),
+            exe: "/usr/bin/ed".into(),
+            args: "--open {file}".into(),
+        },
+        EditorEntry {
+            name: "인자 없음".into(),
+            exe: "/usr/bin/ed2".into(),
+            args: String::new(),
+        },
+    ];
+    s.view.group_files = true;
+    let back = Settings::parse(&s.to_text());
+    assert_eq!(back.files, s.files);
+    assert!(back.view.group_files);
+    assert_eq!(back, s);
+}
+
+#[test]
+fn hostile_file_management_values_are_dropped_or_capped() {
+    let mut t = format!("version = {SETTINGS_VERSION}\n");
+    t.push_str("library_1 = relative/dir\nlibrary_2 = /ok\nlibrary_3 =\nlibrary_9 = /x\n");
+    t.push_str("library_mode = sideways\ngroup_priority = ../x, /y\n");
+    for i in 0..20 {
+        t.push_str(&format!("editor = e{i}\t/bin/e{i}\t{{file}}\n"));
+    }
+    t.push_str("editor = no-tab-fields\neditor = \t/bin/x\t\n");
+    let s = Settings::parse(&t);
+    assert_eq!(s.files.library[0], None, "상대 경로는 버린다");
+    assert_eq!(
+        s.files.library[1].as_deref(),
+        Some(std::path::Path::new("/ok"))
+    );
+    assert!(!s.files.library_move);
+    assert_eq!(
+        s.files.group_priority,
+        Settings::default().files.group_priority,
+        "쓸 수 없는 우선순위는 기본값"
+    );
+    assert_eq!(s.files.editors.len(), crate::editor::MAX_EDITORS);
+}
+
+#[test]
+fn another_windows_change_of_the_file_settings_is_merged_when_we_did_not_touch_them() {
+    let base = Settings::default();
+    let mut disk = base.clone();
+    disk.files.library[0] = Some("/lib".into());
+    let mut mine = base.clone();
+    mine.merge_external(&base, &disk);
+    assert_eq!(
+        mine.files.library[0].as_deref(),
+        Some(std::path::Path::new("/lib"))
+    );
 }

@@ -36,10 +36,15 @@ impl Default for SystemTrash {
 }
 
 /// 휴지통 오류를 화면용 종류로. 원문(경로가 섞일 수 있다)은 버리고 종류만 남긴다.
+///
+/// `Os`·`Unknown`은 휴지통이 없는 위치(네트워크·외장 볼륨)에서 나는 모양이라 `NoTrash`로
+/// 보고 코어가 "완전 삭제로 다시 묻기"를 낸다(D-103). 같은 모양의 다른 실패도 이쪽으로 오지만 그래도 확인(기본 취소)을
+/// 다시 거치고 영구 삭제로 **대신하지는** 않는다. 위치별 확인은 실기기 항목(체크리스트 M8-14).
 pub fn trash_error_kind(e: &trash::Error) -> ErrorKind {
     match e {
         trash::Error::CouldNotAccess { .. } => ErrorKind::PermissionDenied,
         trash::Error::TargetedRoot => ErrorKind::BadPath,
+        trash::Error::Os { .. } | trash::Error::Unknown { .. } => ErrorKind::NoTrash,
         _ => ErrorKind::Io,
     }
 }
@@ -344,6 +349,19 @@ mod tests {
         assert_eq!(
             k(trash::Error::Unknown {
                 description: "/secret/path boom".into()
+            }),
+            ErrorKind::NoTrash
+        );
+        assert_eq!(
+            k(trash::Error::Os {
+                code: 1,
+                description: "/secret/path".into()
+            }),
+            ErrorKind::NoTrash
+        );
+        assert_eq!(
+            k(trash::Error::CanonicalizePath {
+                original: "/secret/path".into()
             }),
             ErrorKind::Io
         );

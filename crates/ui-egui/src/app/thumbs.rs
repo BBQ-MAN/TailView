@@ -77,6 +77,8 @@ pub(super) struct ThumbUi {
     /// 마지막으로 스크롤이 따라간 (격자인가, 목록 위치): 바뀔 때만 따라간다(손으로 스크롤한 뒤에는 붙잡지 않는다).
     followed: Option<(bool, usize)>,
     sent: Option<Sent>,
+    /// 서비스에 요구를 실제로 보낸 횟수(서명이 같아 건너뛴 것은 세지 않는다, 시험이 읽는다).
+    pub(super) sends: u64,
     /// 마지막으로 그린 패널 높이(줌 컨트롤이 그만큼 비켜선다). 안 보이면 0.
     pub(super) height: f32,
     pub(super) shown: Shown,
@@ -96,6 +98,7 @@ impl ThumbUi {
             scroll: 0.0,
             followed: None,
             sent: None,
+            sends: 0,
             height: 0.0,
             shown: Shown::default(),
             peak_textures: 0,
@@ -187,6 +190,12 @@ impl ThumbUi {
         self.sent = None;
     }
 
+    /// 시험: 이 소스의 텍스처가 풀에 있는가.
+    #[cfg(test)]
+    pub(super) fn has_texture(&self, id: &SourceId) -> bool {
+        self.pool.contains_key(id)
+    }
+
     /// 패널이 안 보인다: 요구를 비우고(진행 중 작업 취소) 텍스처를 놓는다. 메모리·디스크 캐시는 남는다.
     pub(super) fn hide(&mut self) {
         if self.sent.take().is_some()
@@ -239,6 +248,7 @@ impl ThumbUi {
             generation: 0,
         });
         self.sent = Some(sig);
+        self.sends += 1;
     }
 
     /// 이 소스의 텍스처(같은 썸네일이면 올려 둔 것). 올릴 수 없는 모양이면 `None`(그리는 쪽이 실패 칸으로 그린다).

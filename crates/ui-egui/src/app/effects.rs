@@ -50,6 +50,22 @@ impl ViewerApp {
                 Effect::OpenPath(path) => self.open_path(path),
                 Effect::ClearThumbCache => self.clear_thumb_cache(),
                 Effect::ForgetThumb { id, stamp } => self.thumbs.forget(&id, &stamp),
+                // 목록의 구성이 바뀌었다: 목록에서 파생한 썸네일 요구 서명을 버려 다음 프레임에 다시 요구한다(M6 H-1).
+                Effect::ListChanged => self.thumbs.list_changed(),
+                Effect::RunFileOp { id, plan } => self.start_fileop(id, plan),
+                Effect::CancelFileOp(id) => self.cancel_fileop(id),
+                Effect::SaveBookmarks => self.save_bookmarks(),
+                Effect::PickLibraryFolder(slot) => self.pending_pick = Some((slot, true)),
+                Effect::LaunchEditor { editor, target } => self.launch_editor(editor, target),
+                Effect::CopyImage(image) => self.copy_image_to_clipboard(&image),
+                Effect::CopyFiles(files) => self.copy_files_to_clipboard(&files),
+                Effect::ReadClipboardImage => self.paste_open(),
+                Effect::ShowSaveDialog { suggested } => self.pending_save = Some(suggested),
+                Effect::SaveImage {
+                    image,
+                    path,
+                    replace,
+                } => self.save_image_bg(image, path, replace),
                 Effect::FindSibling {
                     from,
                     forward,
@@ -68,7 +84,12 @@ impl ViewerApp {
                         .viewer
                         .set_notice(Notice::LaunchFailed(ErrorKind::Internal)),
                 },
-                Effect::CopyText(text) => self.copy_text(text),
+                Effect::CopyText(text) => {
+                    self.copy_text(text);
+                    if self.clip_kind == Some(tailview_core::ClipKind::Path) {
+                        self.viewer.note_copied(tailview_core::ClipKind::Path);
+                    }
+                }
                 Effect::OpenUrl(url) => match system::open_url_spec(&url) {
                     Some(spec) => self.launch(&spec),
                     None => self

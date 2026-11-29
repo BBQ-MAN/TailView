@@ -93,9 +93,16 @@ fn every_command_executes_with_and_without_an_image() {
                         | "list.sort_file_manager"
                         | "list.sort_reverse"
                         | "file.drop"
+                        | "file.settings"
                         | "ui.help"
                         | "ui.help_close"
                         | "meta.window"
+                        | "file.rename"
+                        | "file.delete_permanent"
+                        | "bookmark.window"
+                        | "clip.image"
+                        | "clip.visible"
+                        | "file.save_visible_to"
                 ),
             "{} 효과 없음",
             d.id.as_str()
@@ -260,6 +267,41 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::ToggleWatch,
         Command::ToggleThumbDiskCache,
         Command::ClearThumbCache,
+        Command::Rename,
+        Command::RenameApply(String::new()),
+        Command::RenameCancel,
+        Command::DeletePermanent,
+        Command::DeletePermanentConfirm,
+        Command::LibrarySend(0),
+        Command::LibrarySend(1),
+        Command::LibrarySend(2),
+        Command::LibrarySend(3),
+        Command::ToggleGroupFiles,
+        Command::CancelFileOp,
+        Command::BookmarkToggle,
+        Command::BookmarksToggle,
+        Command::BookmarkStep(-1),
+        Command::BookmarkStep(1),
+        Command::BookmarkOpen(None),
+        Command::BookmarkRemove(None),
+        Command::BookmarksClose,
+        Command::FileSettingsToggle,
+        Command::FileSettingsClose,
+        Command::OpenEditor(0),
+        Command::OpenEditor(1),
+        Command::OpenEditor(2),
+        Command::OpenEditor(3),
+        Command::OpenEditor(4),
+        Command::CopyImage,
+        Command::CopyVisible,
+        Command::CopyFile,
+        Command::CopyPath,
+        Command::PasteOpen,
+        Command::SaveVisible,
+        Command::SaveVisibleTo {
+            path: "x.png".into(),
+            replace: false,
+        },
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
@@ -575,12 +617,22 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     // 스페이스는 재생·정지 → 한 페이지 스크롤 → 다음 사진(Shift는 이전 방향) 순서다.
     // M5: PageUp·PageDown은 웹툰에서만 스크롤이고(`webtoon.page_*`가 `nav.*`보다 앞) 한 장 보기에서는 이전·다음 사진 그대로다.
     // M6b: 파일 선택창이 열려 있을 때만 켜지는 행(`picker.*`)이 방향키·Home/End·Enter·Esc 앞에 붙어 공유 키가 5개 늘었다.
-    assert_eq!(shared.len(), 12, "{shared:?}");
-    assert!(names.contains(&vec!["picker.up", "view.pan_up"]));
-    assert!(names.contains(&vec!["picker.down", "view.pan_down"]));
+    // M8: Ctrl+C(사진 정보 창이 열려 있을 때만 `meta.copy`, 아니면 이미지 복사), Delete(북마크 창이 열려 있을 때만 북마크 지우기),
+    // 북마크 목록·이름 바꾸기·작업 취소가 Esc·Enter·방향키 공유 목록에 붙어 14개가 되었다.
+    assert_eq!(shared.len(), 14, "{shared:?}");
+    assert!(names.contains(&vec!["meta.copy", "clip.image"]));
+    assert!(names.contains(&vec!["bookmark.remove", "file.delete"]));
+    assert!(names.contains(&vec!["picker.up", "bookmark.up", "view.pan_up"]));
+    assert!(names.contains(&vec!["picker.down", "bookmark.down", "view.pan_down"]));
     assert!(names.contains(&vec!["picker.home", "nav.first"]));
     assert!(names.contains(&vec!["picker.end", "nav.last"]));
-    assert!(names.contains(&vec!["picker.open", "file.delete_confirm"]));
+    // 완전 삭제 확인에서는 `file.delete_confirm`이 꺼져 Enter가 취소로 간다(기본 선택 = 취소).
+    assert!(names.contains(&vec![
+        "picker.open",
+        "bookmark.open",
+        "file.delete_confirm",
+        "file.delete_cancel"
+    ]));
     assert!(names.contains(&vec!["webtoon.page_down", "nav.next"]));
     assert!(names.contains(&vec!["webtoon.page_up", "nav.prev"]));
     assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
@@ -600,6 +652,10 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     assert!(names.contains(&vec![
         "ui.help_close",
         "picker.close",
+        "file.rename_cancel",
+        "bookmark.close",
+        "file.settings_close",
+        "file.op_cancel",
         "meta.close",
         "ui.dismiss_error",
         "file.delete_cancel",
@@ -759,5 +815,40 @@ fn the_help_opens_with_f1_or_question_mark_closes_with_esc_first_and_freezes_the
     // 도움말 명령은 원격으로 부를 수 없다.
     assert!(
         remote_command("ui.help", None).is_err() && remote_command("ui.help_close", None).is_err()
+    );
+}
+
+/// 원격으로 부를 수 있는 명령의 집합이 **정확히** 이것이어야 한다: 새 명령이 실수로 원격 허용이 되면(파일을 바꾸는 M8 명령 포함)
+/// 이 시험이 깨진다(보안 리뷰: `contains` 대신 `assert_eq`).
+#[test]
+fn the_remote_allowed_set_is_exactly_open_navigation_and_view_commands() {
+    let mut got: Vec<&str> = COMMANDS
+        .iter()
+        .filter(|d| d.remote_allowed)
+        .map(|d| d.id.as_str())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            "file.open",
+            "nav.first",
+            "nav.last",
+            "nav.next",
+            "nav.next10",
+            "nav.prev",
+            "nav.prev10",
+            "view.actual",
+            "view.fit",
+            "view.fit_height",
+            "view.fit_width",
+            "view.flip_h",
+            "view.flip_v",
+            "view.reset_view",
+            "view.rotate_ccw",
+            "view.rotate_cw",
+            "view.zoom_in",
+            "view.zoom_out",
+        ]
     );
 }

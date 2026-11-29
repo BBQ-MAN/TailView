@@ -212,6 +212,37 @@ impl FileList {
         self.current()
     }
 
+    /// 항목 `old`를 `new`로 바꾼다(이름 바꾸기). 정렬을 다시 하고 현재 위치는 항목을 따라간다(`old`가 현재였으면 `new`).
+    /// 목록에 `old`가 없으면 `false`.
+    pub fn rename_entry(&mut self, old: &SourceId, new: Entry) -> bool {
+        let Some(i) = self.index_of(old) else {
+            return false;
+        };
+        let keep = self.current().map(|e| {
+            if &e.id == old {
+                new.id.clone()
+            } else {
+                e.id.clone()
+            }
+        });
+        if let Some(slot) = self.entries.get_mut(i) {
+            *slot = new;
+        }
+        self.resort(keep);
+        true
+    }
+
+    /// 항목 하나를 빼되 현재 항목은 그대로 둔다(현재를 뺀 것이면 `remove_current`를 쓴다). 뺐으면 `true`.
+    pub fn remove_id(&mut self, id: &SourceId) -> bool {
+        let Some(i) = self.index_of(id) else {
+            return false;
+        };
+        let keep = self.current().map(|e| e.id.clone()).filter(|c| c != id);
+        self.entries.remove(i);
+        self.current = keep.and_then(|k| self.index_of(&k));
+        true
+    }
+
     /// 파일의 지문을 새것으로(디코드 때 읽은 값).
     pub fn update_stamp(&mut self, id: &SourceId, stamp: FileStamp) {
         if let Some(e) = self.entries.iter_mut().find(|e| &e.id == id) {

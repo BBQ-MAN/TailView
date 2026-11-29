@@ -3,14 +3,19 @@
 
 pub mod animation;
 pub mod archive;
+pub mod bookmark;
 pub mod cache;
 pub mod cancel;
+pub mod clipboard;
 pub mod collection;
 pub mod command;
 pub mod decode;
 pub mod delete;
+pub mod editor;
 pub mod error;
+pub mod fileops;
 pub mod fullscreen;
+pub mod group;
 pub mod help;
 pub mod i18n;
 pub mod launch;
@@ -37,8 +42,10 @@ pub use archive::{
     ReadCtx, archive_hint, archive_list, archive_read, forget_archives, generated_file_name,
     relabel_entries,
 };
+pub use bookmark::{Bookmark, Bookmarks};
 pub use cache::{CacheKey, ImageCache, Kind, MemoryBudget, Reservation, ReserveError};
 pub use cancel::CancelToken;
+pub use clipboard::{ClipImage, SaveFormat, render_visible, save_image, visible_region};
 pub use collection::{
     Collection, Entry, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey, ScanHook,
     ScanOptions, ScanTask, SiblingKind, Sort, SortKey, entries_from_paths, find_sibling,
@@ -49,8 +56,14 @@ pub use command::{
 };
 pub use decode::{DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Plan, decode, plan};
 pub use delete::{ConfirmDelete, DeleteTarget, FileIdentity, Trasher};
+pub use editor::{EditTarget, EditorEntry, Prepared, TempArea, prepare_launch, validate_editor};
 pub use error::{ErrorKind, ViewerError};
+pub use fileops::{
+    Collision, FileOpTask, FileSettings, OpKind, Plan as FilePlan, Progress, Report, Step,
+    TransferOp, validate_file_name,
+};
 pub use fullscreen::{CURSOR_HIDE_AFTER, Fullscreen};
+pub use group::{GroupConfig, members_on_disk, representatives};
 pub use help::{HelpRow, format_chord, help_rows};
 pub use i18n::{Lang, MsgKey, text, tr};
 pub use launch::new_window_args;
@@ -60,7 +73,7 @@ pub use meta::{
     AiPrompt, ExifInfo, GpsPosition, MetaEntry, MetaFormat, MetaNote, MetaReport, MetaService,
     MetaState, MetaTab, PromptKind, ThumbPreview, XmpInfo, exif_parse, png_text_parse, xmp_parse,
 };
-pub use notice::Notice;
+pub use notice::{ClipKind, Notice};
 pub use orientation::Orientation;
 pub use pixels::{
     AnimationHandle, ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat, Transfer,
@@ -81,9 +94,9 @@ pub use thumb::{
     ThumbPriority, ThumbService, ThumbStats, ThumbStatus, make_thumb,
 };
 pub use view::{
-    Anchor, AnimStatus, BACKGROUNDS, PickerStep, Placement, RANDOM_HISTORY_MAX, Rect,
-    RescanOutcome, Vec2, ViewMode, ViewOptions, ViewState, Viewer, Viewport, WEBTOON_MAX_PAGES,
-    WebtoonPage, ZoomMode, source_label,
+    Anchor, AnimStatus, BACKGROUNDS, CONFIRM_ARM_FRAMES, PickerStep, Placement, RANDOM_HISTORY_MAX,
+    Rect, RenameDialog, RenameError, RescanOutcome, Vec2, ViewMode, ViewOptions, ViewState, Viewer,
+    Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode, source_label,
 };
 pub use watch::{FolderWatcher, Probe, Signature, WatchConfig, WatchTarget, fs_signature};
 

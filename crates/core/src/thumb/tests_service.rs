@@ -617,7 +617,10 @@ fn finishing_decodes_does_not_rescan_the_whole_demand() {
     assert!(s.demand_passes <= 2, "{s:?}");
 }
 
+/// 시간 의존이라 부하에서 흔들린다(M8 평가 MED 4): 결정적 단언은 바로 위 `finishing_decodes_does_not_rescan…`(훑기 횟수)가 맡고,
+/// 이 시험은 수동 벤치다: `cargo test -p tailview-core -- --ignored the_time_to_fail`.
 #[test]
+#[ignore = "시간 의존 벤치(결정적 단언은 finishing_decodes_does_not_rescan_the_whole_demand)"]
 fn the_time_to_fail_a_demand_grows_linearly_with_its_size() {
     // 규모 단언: 2배 → 3배 미만(제곱이면 약 4배). 부하에 흔들리지 않게 세 번 중 가장 빠른 값을 쓴다.
     let best = |n: usize| (0..3).map(|_| fail_all(n).0).min().unwrap_or_default();

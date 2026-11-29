@@ -129,6 +129,7 @@ impl Viewer {
             .filter(|e| e.path().is_none_or(|p| !self.deleted.contains_key(p)))
             .cloned()
             .collect();
+        let entries = self.grouped(entries);
         self.list.replace(entries, keep);
         self.lone = false;
         self.refresh_focus();
@@ -188,7 +189,11 @@ impl Viewer {
     /// - 보던 파일은 유지한다. 사라졌으면 이웃으로 옮기고 알린다(이웃이 없으면 닫는다).
     /// - 지문이 바뀐 파일은 디코드 캐시·웹툰 기록·재생을 버리고, 보던 파일이면 새 세대로 다시 디코드한다.
     pub fn on_rescan_entries(&mut self, entries: Vec<Entry>, truncated: bool) -> RescanOutcome {
+        let entries = self.grouped(entries);
         let report = self.list.apply_rescan(entries, truncated);
+        if !report.is_noop() {
+            self.fm.list_rev += 1;
+        }
         if report.is_noop() {
             return RescanOutcome {
                 effects: Vec::new(),

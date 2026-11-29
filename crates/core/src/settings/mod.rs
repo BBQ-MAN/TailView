@@ -60,6 +60,8 @@ pub struct Settings {
     /// 보기 옵션(M3 2차). `dark_mode`·`background`는 위 필드가 맡고 여기 같은 이름의 값은 항상 기본값이다
     /// (`view_options`·`set_view_options`가 합친다).
     pub view: ViewOptions,
+    /// 파일 관리(M8): 보관함·묶기 우선순위·외부 편집기.
+    pub files: crate::fileops::FileSettings,
 }
 
 impl Default for Settings {
@@ -80,6 +82,7 @@ impl Default for Settings {
             last_seen: Vec::new(),
             window: None,
             view: ViewOptions::default(),
+            files: crate::fileops::FileSettings::default(),
         }
     }
 }
@@ -229,6 +232,7 @@ impl Settings {
             ("watch_folder", &mut s.view.watch_folder),
             ("thumb_disk_cache", &mut s.view.thumb_disk_cache),
             ("thumb_strip", &mut s.view.thumb_strip),
+            ("group_files", &mut s.view.group_files),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
@@ -262,6 +266,7 @@ impl Settings {
                 .min_by_key(|p| p.abs_diff(v))
                 .unwrap_or(100);
         }
+        s.parse_files(&pairs);
         // 기록은 끄면 읽어도 버린다(끈 사용자의 낡은 파일에서도 경로가 되살아나지 않는다).
         if s.recent_enabled {
             for (k, v) in &pairs {
@@ -317,6 +322,7 @@ impl Settings {
         );
         take(&mut self.window, &base.window, &disk.window);
         take(&mut self.view, &base.view, &disk.view);
+        take(&mut self.files, &base.files, &disk.files);
         if self.recent == base.recent {
             self.recent.clone_from(&disk.recent);
         } else {
@@ -385,6 +391,7 @@ impl Settings {
             ("watch_folder", v.watch_folder),
             ("thumb_disk_cache", v.thumb_disk_cache),
             ("thumb_strip", v.thumb_strip),
+            ("group_files", v.group_files),
         ] {
             line(key, on.to_string());
         }
@@ -398,6 +405,7 @@ impl Settings {
         line("webtoon_gap", v.webtoon_gap.to_string());
         line("webtoon_width", v.webtoon_width.to_string());
         line("name_encoding", v.name_encoding.as_str().to_owned());
+        self.files_text(&mut out);
         if self.recent_enabled {
             let history = self
                 .recent
@@ -422,6 +430,67 @@ impl Settings {
             }
         }
         out
+    }
+
+    /// 파일 관리 설정을 읽는다. 값은 쓰기 전에 다시 확인하므로 여기서는 모양만 본다(절대 경로·길이·줄 안전).
+    fn parse_files(&mut self, pairs: &[(&str, &str)]) {
+        use crate::editor::{EditorEntry, MAX_EDITORS};
+        let f = &mut self.files;
+        for (i, slot) in f.library.iter_mut().enumerate() {
+            let key = format!("library_{}", i + 1);
+            let dir = pairs.iter().rev().find(|(k, _)| *k == key).map(|(_, v)| *v);
+            *slot = dir
+                .filter(|v| line_safe(v) && Path::new(v).is_absolute())
+                .map(PathBuf::from);
+        }
+        let get = |key: &str| pairs.iter().rev().find(|(k, _)| *k == key).map(|(_, v)| *v);
+        f.library_move = get("library_mode") == Some("move");
+        let prio = get("group_priority").map(crate::group::parse_priority);
+        if let Some(p) = prio.filter(|p| !p.is_empty()) {
+            f.group_priority = p;
+        }
+        for (k, v) in pairs {
+            if *k != "editor" || f.editors.len() >= MAX_EDITORS {
+                continue;
+            }
+            let mut it = v.splitn(3, '\t');
+            // 끝의 빈 인자는 값 다듬기(`trim`)에서 사라질 수 있다.
+            if let (Some(name), Some(exe)) = (it.next(), it.next())
+                && line_safe(name)
+                && line_safe(exe)
+            {
+                f.editors.push(EditorEntry {
+                    name: name.to_owned(),
+                    exe: PathBuf::from(exe),
+                    args: it.next().unwrap_or("").to_owned(),
+                });
+            }
+        }
+    }
+
+    /// 파일 관리 설정 줄들(적을 수 없는 값은 건너뛴다).
+    fn files_text(&self, out: &mut String) {
+        let f = &self.files;
+        for (i, dir) in f.library.iter().enumerate() {
+            if let Some(t) = dir.as_deref().and_then(path_text) {
+                out.push_str(&format!("library_{} = {t}\n", i + 1));
+            }
+        }
+        out.push_str(&format!(
+            "library_mode = {}\n",
+            if f.library_move { "move" } else { "copy" }
+        ));
+        out.push_str(&format!(
+            "group_priority = {}\n",
+            f.group_priority.join(",")
+        ));
+        for e in f.editors.iter().take(crate::editor::MAX_EDITORS) {
+            let exe = path_text(&e.exe);
+            let args_ok = !e.args.chars().any(char::is_control);
+            if let Some(exe) = exe.filter(|_| line_safe(&e.name) && args_ok) {
+                out.push_str(&format!("editor = {}\t{exe}\t{}\n", e.name, e.args));
+            }
+        }
     }
 
     /// 뷰어에 꽂을 보기 옵션(다크 모드·배경은 이 구조체의 필드에서).

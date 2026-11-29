@@ -90,6 +90,8 @@ pub struct ViewOptions {
     pub thumb_disk_cache: bool,
     /// 창 아래 썸네일 띠를 보인다(M6b, 기본 꺼짐).
     pub thumb_strip: bool,
+    /// RAW+JPG 같은 짝을 묶어 대표 한 장만 목록에 보인다(M8 #K4, 기본 꺼짐).
+    pub group_files: bool,
 }
 
 impl ViewOptions {
@@ -133,6 +135,7 @@ impl Default for ViewOptions {
             watch_folder: true,
             thumb_disk_cache: true,
             thumb_strip: false,
+            group_files: false,
         }
     }
 }
