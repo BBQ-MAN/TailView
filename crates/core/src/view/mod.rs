@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod adjust;
 mod anim;
 mod detail;
 mod fileops;
@@ -30,6 +31,7 @@ mod thumbs;
 mod webtoon;
 mod webtoon_view;
 
+pub use adjust::{AdjustAxis, AlphaMode, Channel, UpscaleFilter, ViewAdjust};
 pub use anim::{AnimStatus, WEBTOON_ANIM_SLOTS};
 pub use fileops::{CONFIRM_ARM_FRAMES, RenameDialog, RenameError};
 pub use folders::RescanOutcome;
@@ -202,6 +204,8 @@ pub struct Viewer {
     default_zoom: ZoomMode,
     /// 도움말 화면이 떠 있는가.
     help_open: bool,
+    /// 보기 처리 창(M11)이 열려 있는가(세션 값).
+    adjust_open: bool,
     /// 사진 정보 창·탭·메타 서비스(`meta_view.rs`).
     meta: meta_view::MetaUi,
     /// 마지막으로 `tick_animation`에 받은 시각(재생 명령이 쓴다).
@@ -276,6 +280,7 @@ impl Viewer {
             demand_dirty: false,
             default_zoom: ZoomMode::Fit,
             help_open: false,
+            adjust_open: false,
             meta: meta_view::MetaUi::default(),
             options: ViewOptions::default(),
             fit_hold: None,
@@ -309,6 +314,11 @@ impl Viewer {
     pub fn image(&self) -> Option<&Arc<DecodedImage>> {
         self.image.as_ref()
     }
+    /// 보기 처리 창이 떠 있는가.
+    pub fn adjust_open(&self) -> bool {
+        self.adjust_open
+    }
+
     /// 도움말 화면이 떠 있는가.
     pub fn help_open(&self) -> bool {
         self.help_open
@@ -662,6 +672,7 @@ impl Viewer {
             | Command::SaveVisibleTo { .. }) => return self.files_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
+            Command::AdjustWindowToggle => self.adjust_open = !self.adjust_open,
             Command::OpenDialog => return vec![Effect::ShowOpenDialog],
             Command::Quit => return vec![Effect::Quit],
             Command::Close => return self.close(),
@@ -670,6 +681,14 @@ impl Viewer {
             | Command::ToggleDark
             | Command::CycleBackground
             | Command::ToggleChecker
+            | Command::CycleAlpha
+            | Command::CycleUpscale
+            | Command::AdjustInvert
+            | Command::AdjustGrayscale
+            | Command::AdjustSepia
+            | Command::AdjustChannel(_)
+            | Command::AdjustNudge(..)
+            | Command::AdjustReset
             | Command::ToggleZoomControls
             | Command::ToggleScrollbars
             | Command::ToggleTitleInfo
@@ -777,6 +796,8 @@ impl Viewer {
     }
 }
 
+#[cfg(test)]
+mod adjust_tests;
 #[cfg(test)]
 mod anim_tests;
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! 슬롯 하나가 이미지 한 장의 GPU 상태(`ImageRenderer`)를 가진다: 한 장 보기 = 슬롯 1개, 두 쪽 보기 = 2개,
 //! 웹툰 = 보이는 장 수만큼(최대 `SLOT_COUNT`). 슬롯은 처음 쓸 때 만든다(파이프라인은 슬롯 0과 나눠 쓴다).
 
-use super::{ImageRenderer, Place, UploadError, rect_to_ndc};
+use super::{Fx, ImageRenderer, Place, UploadError, rect_to_ndc};
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor, wgpu};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -118,6 +118,8 @@ pub struct ImageCallback {
     pub rect: Rect,
     pub canvas: egui::Vec2,
     pub orientation: Orientation,
+    /// 보기 처리·확대 필터·알파 무시(그릴 때 적용, 텍스처는 원본 그대로).
+    pub fx: Fx,
     /// 처음 그려진 시각(벤치용).
     pub first_paint: Arc<OnceLock<Instant>>,
     /// 그릴 때마다 갱신하는 마지막 그리기 기록(벤치용).
@@ -172,6 +174,7 @@ impl ImageCallback {
         else {
             return;
         };
+        r.set_fx(self.fx);
         let (pixels, in_place) = match &self.source {
             // 올라간 텍스처를 그대로 쓴다(위치만 맞춘다).
             Source::Keep => {

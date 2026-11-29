@@ -97,6 +97,9 @@ fn every_command_executes_with_and_without_an_image() {
                         | "ui.help"
                         | "ui.help_close"
                         | "meta.window"
+                        | "adjust.window"
+                        | "adjust.reset"
+                        | "adjust.channel_all"
                         | "file.rename"
                         | "file.delete_permanent"
                         | "bookmark.window"
@@ -236,6 +239,23 @@ fn every_command_variant_maps_to_a_table_row() {
         Command::ToggleDark,
         Command::CycleBackground,
         Command::ToggleChecker,
+        Command::CycleAlpha,
+        Command::CycleUpscale,
+        Command::AdjustInvert,
+        Command::AdjustGrayscale,
+        Command::AdjustSepia,
+        Command::AdjustChannel(crate::view::Channel::All),
+        Command::AdjustChannel(crate::view::Channel::R),
+        Command::AdjustChannel(crate::view::Channel::G),
+        Command::AdjustChannel(crate::view::Channel::B),
+        Command::AdjustNudge(crate::view::AdjustAxis::Brightness, 1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Brightness, -1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Contrast, 1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Contrast, -1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Gamma, 1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Gamma, -1),
+        Command::AdjustReset,
+        Command::AdjustWindowToggle,
         Command::ToggleSpread,
         Command::ToggleSpreadRtl,
         Command::ToggleCoverAlone,
@@ -851,4 +871,55 @@ fn the_remote_allowed_set_is_exactly_open_navigation_and_view_commands() {
             "view.zoom_out",
         ]
     );
+}
+
+#[test]
+fn display_adjustment_keys_do_not_share_a_chord_with_any_other_command() {
+    let km = Keymap::default_keymap();
+    let mine: Vec<_> = COMMANDS
+        .iter()
+        .filter(|d| {
+            d.id.as_str().starts_with("adjust.")
+                || matches!(d.id.as_str(), "ui.alpha" | "ui.upscale")
+        })
+        .collect();
+    assert_eq!(mine.len(), 17, "보기 처리 명령 수");
+    for d in mine {
+        assert!(!d.keys.is_empty(), "{}", d.id.as_str());
+        assert!(
+            !d.remote_allowed,
+            "{}: 보기 처리는 원격 불가",
+            d.id.as_str()
+        );
+        for k in d.keys {
+            for mode in [ViewMode::Single, ViewMode::Spread, ViewMode::Webtoon] {
+                assert_eq!(
+                    km.bound(mode, *k),
+                    vec![d.id],
+                    "{} {k:?} {mode:?}",
+                    d.id.as_str()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn display_adjustment_commands_are_found_by_id_and_refused_by_the_control_channel() {
+    for id in [
+        "adjust.invert",
+        "adjust.window",
+        "adjust.reset",
+        "ui.alpha",
+        "ui.upscale",
+        "adjust.channel_b",
+        "adjust.gamma_down",
+    ] {
+        assert!(find_command(id).is_some(), "{id}");
+        assert_eq!(
+            remote_command(id, None),
+            Err(RemoteError::NotAllowed),
+            "{id}"
+        );
+    }
 }

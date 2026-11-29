@@ -155,6 +155,8 @@ pub struct DecodeOptions {
     /// `Level::Screen`에서 한 변의 최대(UI가 텍스처 한도를 넘긴다).
     pub screen_max_side: u32,
     pub cancel: CancelToken,
+    /// ICC 색 변환 정책(M11, D-165). 기본은 sRGB로.
+    pub color: crate::color::ColorPolicy,
 }
 
 impl Default for DecodeOptions {
@@ -164,6 +166,7 @@ impl Default for DecodeOptions {
             level: Level::Full,
             screen_max_side: 8192,
             cancel: CancelToken::default(),
+            color: crate::color::ColorPolicy::default(),
         }
     }
 }
@@ -961,13 +964,27 @@ impl ImageDecoder {
         let transfer = Transfer::Srgb;
         let bytes = to_rgba(buf8, channels)?;
         opts.cancel.check()?;
+        let mut pixels = PixelBuffer {
+            format: PixelFormat::Rgba8,
+            width: plan.out_width,
+            height: plan.out_height,
+            bytes,
+        };
+        // 색 관리(D-165): ICC가 있고 sRGB가 아니면 여기서 한 번 바꾼다. 바뀌었거나 사실상 sRGB면 프로파일은 더 쓸 일이 없다.
+        let applied = crate::color::to_target(
+            &mut pixels,
+            icc.as_deref(),
+            channels,
+            transfer,
+            &opts.color,
+            &opts.cancel,
+        )?;
+        let icc = match applied {
+            crate::color::Applied::Skipped => icc,
+            _ => None,
+        };
         Ok(DecodedImage {
-            frames: Frames::Still(PixelBuffer {
-                format: PixelFormat::Rgba8,
-                width: plan.out_width,
-                height: plan.out_height,
-                bytes,
-            }),
+            frames: Frames::Still(pixels),
             width: plan.out_width,
             height: plan.out_height,
             source_width: info.width,

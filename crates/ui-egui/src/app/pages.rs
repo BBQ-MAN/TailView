@@ -119,6 +119,11 @@ pub(super) fn assign_slots(
 }
 
 impl ViewerApp {
+    /// 지금 보기 처리(그릴 때 적용: 텍스처·섬네일·복사·저장은 원본 픽셀, D-162).
+    fn fx(&self) -> crate::renderer::Fx {
+        crate::renderer::Fx::from_options(self.viewer.options())
+    }
+
     /// 이 이미지의 GPU 예약 바이트: 텍스처 전체, 타일로 올리면 동시에 올라가 있을 칸 수(`reserved_tiles`)만큼.
     fn gpu_bytes_for(&self, image: &DecodedImage) -> u64 {
         let rect = self.ctx.content_rect();
@@ -300,6 +305,7 @@ impl ViewerApp {
                 rect: p.rect,
                 canvas: rect.size(),
                 orientation: p.orientation,
+                fx: self.fx(),
                 first_paint: Arc::clone(&tex.first_paint),
                 paints: Arc::clone(&tex.paints),
                 failure: Arc::clone(&self.upload_failure),

@@ -8,7 +8,7 @@ pub const TILE_SIDE: u32 = 2048;
 /// GPU에 남겨 두는 타일 수의 상한(보이는 타일은 늘 올라가 있다).
 pub const MAX_RESIDENT_TILES: usize = 8;
 
-pub(super) const PARAMS_SIZE: u64 = 48;
+pub(super) const PARAMS_SIZE: u64 = 96;
 
 /// 화면(표시) 점 → 텍스처 좌표 행렬 `[a, b, c, d]`: `uv = 0.5 + (a·dx + b·dy, c·dx + d·dy)`.
 /// `Orientation::apply`(원본 → 화면)의 역행렬(직교 행렬이라 전치)이다.
@@ -38,12 +38,14 @@ pub(super) fn params_bytes(
     rect: [f32; 4],
     orient: [f32; 4],
     uvbox: [f32; 4],
+    fx: &[[f32; 4]; 3],
 ) -> [u8; PARAMS_SIZE as usize] {
     let mut out = [0u8; PARAMS_SIZE as usize];
     let bytes = rect
         .into_iter()
         .chain(orient)
         .chain(uvbox)
+        .chain(fx.iter().flatten().copied())
         .flat_map(f32::to_ne_bytes);
     for (dst, b) in out.iter_mut().zip(bytes) {
         *dst = b;

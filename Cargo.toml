@@ -28,6 +28,8 @@ jxl-oxide-common = "=1.0.0"
 jxl-color = "=0.11.0"
 jxl-grid = "=0.6.2"
 jxr = "=0.5.2"
+# M11(D-165): ICC 색 변환. 이미 jxl-oxide 경유로 Cargo.lock에 있던 같은 판을 직접 의존으로 올린다(기능 그대로 = 기본, 패키지 한 벌). 라이선스 BSD-3-Clause OR Apache-2.0.
+moxcms = "=0.8.1"
 # M9c(D-119): 정지 AVIF. 기본 기능 `binary`(lodepng 실행 파일용)는 끈다. avif-parse는 같은 저장소의 하위 크레이트(이미 avif-decode 전이 의존, Cargo.lock 그대로):
 # 컨테이너 선검사가 AV1 순서 머리의 최대 프레임 크기를 읽는 데 쓴다(`AV1Metadata`). x86_64 빌드는 nasm 필요(D-152).
 avif-decode = { version = "=3.0.0", default-features = false }

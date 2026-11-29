@@ -464,7 +464,7 @@ fn display_toggles_flip_and_flip_back() {
     let o = *v.options();
     assert_eq!(o.zoom_controls, !d.zoom_controls);
     assert_eq!(o.scrollbars, !d.scrollbars);
-    assert_eq!(o.checker, !d.checker);
+    assert_ne!(o.alpha, d.alpha);
     assert_eq!(o.dark_mode, !d.dark_mode);
     assert_eq!(o.title_details, !d.title_details);
     for c in [
@@ -628,4 +628,54 @@ fn no_two_commands_share_a_chord_unless_they_are_the_documented_pairs() {
             seen.push((*k, d.id.as_str()));
         }
     }
+}
+
+#[test]
+fn adjust_commands_change_only_the_view_adjust_and_reset_restores_it() {
+    let mut v = Viewer::new();
+    for c in [
+        Command::AdjustInvert,
+        Command::AdjustGrayscale,
+        Command::AdjustSepia,
+        Command::AdjustChannel(crate::view::Channel::G),
+        Command::AdjustNudge(crate::view::AdjustAxis::Brightness, 1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Contrast, -1),
+        Command::AdjustNudge(crate::view::AdjustAxis::Gamma, 1),
+    ] {
+        v.execute(c);
+    }
+    let a = v.options().adjust;
+    assert!(a.invert && a.grayscale && a.sepia);
+    assert_eq!((a.brightness, a.contrast, a.gamma_step), (10, -10, 1));
+    assert_eq!(a.channel, crate::view::Channel::G);
+    v.execute(Command::AdjustReset);
+    assert!(v.options().adjust.is_identity());
+    assert_eq!(v.options().upscale, ViewOptions::default().upscale);
+}
+
+#[test]
+fn alpha_and_upscale_cycle_back_to_the_start_and_the_window_toggles() {
+    let mut v = Viewer::new();
+    let (a0, u0) = (v.options().alpha, v.options().upscale);
+    for _ in 0..4 {
+        v.execute(Command::CycleAlpha);
+    }
+    for _ in 0..3 {
+        v.execute(Command::CycleUpscale);
+    }
+    assert_eq!((v.options().alpha, v.options().upscale), (a0, u0));
+    assert!(!v.adjust_open());
+    v.execute(Command::AdjustWindowToggle);
+    assert!(v.adjust_open());
+    v.execute(Command::AdjustWindowToggle);
+    assert!(!v.adjust_open());
+}
+
+#[test]
+fn toggle_checker_goes_between_checker_and_background_from_any_mode() {
+    let mut v = Viewer::new();
+    v.execute(Command::ToggleChecker);
+    assert_eq!(v.options().alpha, crate::view::AlphaMode::Checker);
+    v.execute(Command::ToggleChecker);
+    assert_eq!(v.options().alpha, crate::view::AlphaMode::Background);
 }

@@ -8,6 +8,7 @@ pub mod cache;
 pub mod cancel;
 pub mod clipboard;
 pub mod collection;
+pub mod color;
 pub mod command;
 pub mod decode;
 pub mod delete;
@@ -52,6 +53,7 @@ pub use collection::{
     ScanOptions, ScanTask, SiblingKind, Sort, SortKey, entries_from_paths, find_sibling,
     is_image_path, sort_entries,
 };
+pub use color::{Applied, ColorMode, ColorPolicy, DisplayProfileSource};
 pub use command::{
     COMMANDS, Command, CommandId, Effect, Key, KeyChord, Keymap, Mods, RemoteError, remote_command,
 };
@@ -98,9 +100,10 @@ pub use thumb::{
     ThumbPriority, ThumbService, ThumbStats, ThumbStatus, make_thumb,
 };
 pub use view::{
-    Anchor, AnimStatus, BACKGROUNDS, CONFIRM_ARM_FRAMES, PickerStep, Placement, RANDOM_HISTORY_MAX,
-    Rect, RenameDialog, RenameError, RescanOutcome, Vec2, ViewMode, ViewOptions, ViewState, Viewer,
-    Viewport, WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode, source_label,
+    AdjustAxis, AlphaMode, Anchor, AnimStatus, BACKGROUNDS, CONFIRM_ARM_FRAMES, Channel,
+    PickerStep, Placement, RANDOM_HISTORY_MAX, Rect, RenameDialog, RenameError, RescanOutcome,
+    UpscaleFilter, Vec2, ViewAdjust, ViewMode, ViewOptions, ViewState, Viewer, Viewport,
+    WEBTOON_MAX_PAGES, WebtoonPage, ZoomMode, source_label,
 };
 pub use watch::{FolderWatcher, Probe, Signature, WatchConfig, WatchTarget, fs_signature};
 

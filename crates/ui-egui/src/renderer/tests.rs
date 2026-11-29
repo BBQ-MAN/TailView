@@ -69,15 +69,19 @@ fn empty_or_invalid_canvas_gives_zero_rect() {
 }
 
 #[test]
-fn params_are_two_vec4_in_native_order() {
+fn params_are_six_vec4_in_native_order() {
     let b = params_bytes(
         [1.0, 2.0, 3.0, 4.0],
         [5.0, 6.0, 7.0, 8.0],
         [9.0, 10.0, 11.0, 12.0],
+        &Fx::default().uniform(),
     );
     assert_eq!(b.get(..4), Some(&1.0f32.to_ne_bytes()[..]));
     assert_eq!(b.get(28..32), Some(&8.0f32.to_ne_bytes()[..]));
-    assert_eq!(b.get(44..), Some(&12.0f32.to_ne_bytes()[..]));
+    assert_eq!(b.get(44..48), Some(&12.0f32.to_ne_bytes()[..]));
+    // 보기 처리 세 칸(fx0~fx2)이 뒤따른다: 기본 fx2.x = 선형(1.0).
+    assert_eq!(b.get(80..84), Some(&1.0f32.to_ne_bytes()[..]));
+    assert_eq!(b.len(), 96);
 }
 
 // ---- GPU 없이는 건너뛰는 오프스크린 렌더 시험 -------------------------------------------------
@@ -425,6 +429,7 @@ fn callback(id: u64, image: Arc<DecodedImage>, failure: &UploadFailure) -> Image
         rect: rect(0.0, 0.0, 10.0, 10.0),
         canvas: egui::vec2(10.0, 10.0),
         orientation: Orientation::Normal,
+        fx: Fx::default(),
         first_paint: Arc::new(OnceLock::new()),
         paints: Arc::default(),
         failure: Arc::clone(failure),
@@ -1123,3 +1128,5 @@ fn many_slots_draw_in_one_pass_each_at_its_own_rect() {
     assert_eq!(at(1, 0), Some(vec![255, 0, 0]));
     assert_eq!(at(1, 3), Some(vec![0, 0, 255]));
 }
+
+mod fx_tests;

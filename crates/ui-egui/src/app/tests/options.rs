@@ -73,9 +73,15 @@ fn the_checkerboard_and_scrollbars_draw_without_disturbing_the_image() {
     let base = h.callbacks;
     press(&mut h, egui::Key::G, NONE);
     press(&mut h, egui::Key::B, ALT);
-    assert!(h.app.viewer().options().checker && h.app.viewer().options().scrollbars);
+    assert!(
+        h.app.viewer().options().alpha == tailview_core::AlphaMode::Checker
+            && h.app.viewer().options().scrollbars
+    );
     assert_eq!(h.callbacks, base, "그림 그리기 콜백은 그대로 한 번");
-    assert!(h.app.settings().view.checker && h.app.settings().view.scrollbars);
+    assert!(
+        h.app.settings().view.alpha == tailview_core::AlphaMode::Checker
+            && h.app.settings().view.scrollbars
+    );
 }
 
 #[test]

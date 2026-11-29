@@ -62,6 +62,8 @@ pub struct ServiceConfig {
     pub watchdog_tick: Duration,
     /// 멈춘 작업자가 이 수를 넘으면 새 디코드를 거부한다.
     pub max_stuck: usize,
+    /// ICC 색 변환 정책(M11, 시작할 때 설정에서; 바꾸면 다시 시작해야 적용된다, D-168).
+    pub color: crate::color::ColorPolicy,
 }
 
 impl Default for ServiceConfig {
@@ -73,6 +75,7 @@ impl Default for ServiceConfig {
             stack_bytes: 16 * 1024 * 1024,
             watchdog_tick: Duration::from_millis(50),
             max_stuck: 2,
+            color: crate::color::ColorPolicy::default(),
         }
     }
 }
@@ -292,6 +295,7 @@ impl Inner {
             level: *level,
             screen_max_side: job.screen_max_side,
             cancel: job.cancel.clone(),
+            color: self.cfg.color.clone(),
         };
         // 압축 항목을 풀 때도 같은 취소 표지·시간 상한이 걸린다(풀림량 합계는 읽기 하나마다 처음부터).
         let read_ctx = ReadCtx::new(job.cancel.clone(), deadline);

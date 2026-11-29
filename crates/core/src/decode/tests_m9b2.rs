@@ -337,9 +337,37 @@ fn jxl_decodes_exact_pixels_for_every_sample_kind() {
     assert_eq!(px(&g, 5, 3), [v, v, v, 255]);
     let a = dec(JXL_RGBA_8X4);
     assert_eq!(px(&a, 6, 2), [180, 120, 100, 160]);
-    // 16비트는 윗바이트: v * 257 >> 8 == v.
+    // 16비트는 윗바이트: v * 257 >> 8 == v. 이 파일은 선형 sRGB(`Rgb_Relative_D65_Srgb_Linear`) ICC를 달고 있어, 색 변환을 끄면
+    // 표본 그대로(이전 동작: 선형 값을 sRGB인 양 보였다)이고, 기본(sRGB로 변환, D-165)은 감마 부호화한 값이다.
+    let off = DecodeOptions {
+        color: crate::color::ColorPolicy {
+            mode: crate::color::ColorMode::Off,
+            display: None,
+        },
+        ..opts()
+    };
+    let raw = decode(JXL_RGB16_8X4, &off).unwrap();
+    assert_eq!(px(&raw, 7, 3), [210, 180, 100, 255]);
+    assert!(raw.color.icc.is_some());
     let w = dec(JXL_RGB16_8X4);
-    assert_eq!(px(&w, 7, 3), [210, 180, 100, 255]);
+    let enc = |v: f64| {
+        let l = v / 255.0;
+        ((if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        }) * 255.0)
+            .round() as u8
+    };
+    assert!(
+        near(px(&w, 7, 3), [enc(210.0), enc(180.0), enc(100.0), 255], 1),
+        "{:?}",
+        px(&w, 7, 3)
+    );
+    assert!(
+        w.color.icc.is_none(),
+        "쓴 프로파일은 버린다: JXL은 디코더가 변환하지 않고 우리가 한 번만 바꾼다(이중 변환 없음)"
+    );
 }
 
 #[test]

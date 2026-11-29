@@ -2,6 +2,9 @@
 //! #D4 줌 컨트롤·스크롤바·#D5 제목 정보·#D6 다크 모드·배경·투명 격자). 값은 `ViewOptions`(설정과 오가는 값)이고
 //! 계산·명령은 `Viewer`가 한다. 그리는 일은 UI가 한다.
 
+use super::adjust::{
+    ADJUST_NUDGE, AdjustAxis, AlphaMode, SHARPEN_RANGE, UpscaleFilter, ViewAdjust,
+};
 use super::{MAX_PERCENT, MIN_PERCENT, Vec2, ViewState, Viewer, ZoomMode};
 use crate::archive::NameEncoding;
 use crate::command::Effect;
@@ -32,6 +35,15 @@ pub const WEBTOON_WIDTH_RANGE: (u16, u16) = (10, 400);
 pub const CHECKER_LIGHT: [u8; 3] = [204, 204, 204];
 pub const CHECKER_DARK: [u8; 3] = [153, 153, 153];
 
+/// 키 한 번에 옮기는 단계(감마는 1, 밝기·대비는 `ADJUST_NUDGE`).
+fn nudge_step(axis: AdjustAxis) -> i8 {
+    if axis == AdjustAxis::Gamma {
+        1
+    } else {
+        ADJUST_NUDGE
+    }
+}
+
 /// "꽉 차게" 배율에서 멈춘 뒤 같은 방향으로 이만큼(곱) 더 굴려야 지나간다(휠 눈금이 작아도 한 번 걸린다).
 const FIT_HOLD_FACTOR: f32 = 1.2;
 /// 한 페이지 이동은 창 높이의 이 비율.
@@ -53,8 +65,19 @@ pub struct ViewOptions {
     pub dark_mode: bool,
     /// #D6 배경색(없으면 다크 모드 기본색).
     pub background: Option<[u8; 3]>,
-    /// #D6 투명 이미지 뒤에 격자를 깐다.
-    pub checker: bool,
+    /// #D6·E5 투명 이미지 뒤 처리(배경이 비침·격자·단색·알파 무시).
+    pub alpha: AlphaMode,
+    /// `AlphaMode::Solid`의 색.
+    pub alpha_solid: [u8; 3],
+    /// M11 보기 처리(E2·E3, 세션 값: `remember_adjust`가 켜져 있을 때만 설정 파일에 저장).
+    pub adjust: ViewAdjust,
+    /// 보기 처리를 다음 실행에도 기억한다(기본 꺼짐: 다음 실행에서 이미지가 이상하게 보이는 일 방지).
+    pub remember_adjust: bool,
+    /// E1 확대 필터와 선명도 단계(`SHARPEN_RANGE`).
+    pub upscale: UpscaleFilter,
+    pub sharpen: u8,
+    /// 색 관리(M11 B): 디코드할 때 ICC를 어디로 바꿀지.
+    pub color_mode: crate::color::ColorMode,
     pub checker_light: [u8; 3],
     pub checker_dark: [u8; 3],
     /// #D4 줌 컨트롤(버튼과 배율)과 스크롤바 표시.
@@ -95,6 +118,13 @@ pub struct ViewOptions {
 }
 
 impl ViewOptions {
+    /// 화면에 보기 처리(색 조정·확대 필터·알파 무시)가 걸려 있는가(상태 줄 표식용). 투명 배경 선택은 포함하지 않는다.
+    pub fn adjust_active(&self) -> bool {
+        !self.adjust.is_identity()
+            || self.upscale != UpscaleFilter::Linear
+            || self.alpha == AlphaMode::Ignore
+    }
+
     /// 옵션이 가리키는 보기 방식(웹툰이 두 쪽 보기보다 앞선다).
     pub fn view_mode(&self) -> super::ViewMode {
         if self.webtoon {
@@ -115,7 +145,13 @@ impl Default for ViewOptions {
             center_large: true,
             dark_mode: true,
             background: None,
-            checker: false,
+            alpha: AlphaMode::Background,
+            alpha_solid: [255, 255, 255],
+            adjust: ViewAdjust::default(),
+            remember_adjust: false,
+            upscale: UpscaleFilter::Linear,
+            sharpen: 2,
+            color_mode: crate::color::ColorMode::Srgb,
             checker_light: CHECKER_LIGHT,
             checker_dark: CHECKER_DARK,
             zoom_controls: false,
@@ -217,6 +253,8 @@ impl Viewer {
             options.wheel_percent = 100;
         }
         options.borderless = false; // 테두리 숨김은 저장하지 않는다
+        options.adjust = options.adjust.clamp();
+        options.sharpen = options.sharpen.clamp(SHARPEN_RANGE.0, SHARPEN_RANGE.1);
         options.webtoon_gap = options.webtoon_gap.min(WEBTOON_GAP_MAX);
         options.webtoon_width = options
             .webtoon_width
@@ -264,7 +302,23 @@ impl Viewer {
                 let next = at.map_or(0, |i| (i + 1) % BACKGROUNDS.len());
                 o.background = BACKGROUNDS.get(next).copied().flatten();
             }
-            C::ToggleChecker => o.checker = !o.checker,
+            C::ToggleChecker => {
+                o.alpha = if o.alpha == AlphaMode::Checker {
+                    AlphaMode::Background
+                } else {
+                    AlphaMode::Checker
+                };
+            }
+            C::CycleAlpha => o.alpha = o.alpha.next(),
+            C::CycleUpscale => o.upscale = o.upscale.next(),
+            C::AdjustInvert => o.adjust.invert = !o.adjust.invert,
+            C::AdjustGrayscale => o.adjust.grayscale = !o.adjust.grayscale,
+            C::AdjustSepia => o.adjust.sepia = !o.adjust.sepia,
+            C::AdjustChannel(c) => o.adjust.channel = c,
+            C::AdjustNudge(axis, sign) => {
+                o.adjust.nudge(axis, sign.saturating_mul(nudge_step(axis)))
+            }
+            C::AdjustReset => o.adjust = ViewAdjust::default(),
             C::ToggleZoomControls => o.zoom_controls = !o.zoom_controls,
             C::ToggleScrollbars => o.scrollbars = !o.scrollbars,
             C::ToggleTitleInfo => o.title_details = !o.title_details,

@@ -2,6 +2,7 @@
 //! `DecodeService`가 작업 스레드에서 하며, 이미지는 `ImageRenderer` 페인트 콜백이 그린다.
 //! 화면에 보이는 모든 글자는 코어 문구 표(`MsgKey`)에서 온다.
 
+mod adjust;
 #[cfg(feature = "control")]
 mod bench;
 mod canvas;
@@ -194,6 +195,8 @@ pub struct ViewerApp {
     window_size: Option<(u32, u32)>,
     /// 도움말 목록의 마지막 세로 스크롤 위치(시험용 관찰값).
     help_scroll: f32,
+    /// 모니터 프로파일 파일을 마지막으로 확인한 결과(창에서 고를 때만 읽는다. 없으면 아직 확인 안 함).
+    display_profile_ok: Option<bool>,
     /// 사진 정보 창(`meta.rs`)의 UI 상태: 검색어, 복사 알림 시각, 내장 썸네일 텍스처, 시작 때 열 탭(스크린샷), 지난 프레임에 열려 있었는가.
     meta: meta::MetaPanel,
     /// 마지막으로 egui에 적용한 다크 모드(옵션이 바뀌면 다시 적용한다).
@@ -236,6 +239,7 @@ impl ViewerApp {
         let service = DecodeService::new(
             ServiceConfig {
                 limits: settings.limits(),
+                color: color_policy(&settings),
                 ..ServiceConfig::default()
             },
             Arc::clone(&budget),
@@ -327,6 +331,7 @@ impl ViewerApp {
             settings_failures: 0,
             window_size: None,
             help_scroll: 0.0,
+            display_profile_ok: None,
             meta: meta::MetaPanel::default(),
             applied_dark,
             #[cfg(feature = "control")]
@@ -629,6 +634,7 @@ impl ViewerApp {
                 Some("delete") => Some(Command::DeletePermanent),
                 Some("bookmarks") => Some(Command::BookmarksToggle),
                 Some("settings") => Some(Command::FileSettingsToggle),
+                Some("adjust") => Some(Command::AdjustWindowToggle),
                 Some("error") => Some(Command::LibrarySend(0)),
                 _ => None,
             };
@@ -681,6 +687,7 @@ impl ViewerApp {
         }
         self.zoom_controls(ctx);
         self.help_overlay(ctx);
+        self.adjust_window(ctx);
         self.meta_overlay(ctx);
         self.files_overlays(ctx);
         self.sync_window(ctx);
@@ -844,3 +851,13 @@ pub fn from_creation(
 
 #[cfg(test)]
 mod tests;
+
+/// 설정에서 디코드 색 정책을 만든다(`Display`일 때만 프로파일 파일을 읽는다. 못 쓰는 파일이면 프로파일 없음 = sRGB로).
+fn color_policy(settings: &Settings) -> tailview_core::ColorPolicy {
+    let mode = settings.view.color_mode;
+    let display = (mode == tailview_core::ColorMode::Display)
+        .then_some(settings.display_profile.as_deref())
+        .flatten()
+        .and_then(tailview_core::color::load_display_profile);
+    tailview_core::ColorPolicy { mode, display }
+}

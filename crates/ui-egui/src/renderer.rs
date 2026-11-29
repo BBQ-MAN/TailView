@@ -1,12 +1,14 @@
 //! 이미지 렌더러(architecture.md C1): egui 텍스처가 아니라 자체 wgpu 파이프라인·WGSL을 egui_wgpu 페인트
 //! 콜백으로 그린다. 텍스처는 `Rgba8Unorm`(sRGB 값 그대로), 방향·뒤집기는 정점 셰이더에서, 직선 알파는 픽셀 셰이더에서
-//! 곱한다. 보간은 선형.
+//! 곱한다. 보간은 선형(기본). 보기 처리·확대 필터·알파 무시(M11)는 픽셀 셰이더 유니폼(`Fx`)으로 그릴 때 적용한다:
+//! 텍스처에는 원본 픽셀이 그대로 있어 필터를 바꿔도 다시 올리지 않는다(D-163).
 //!
 //! TileGrid(M3, D-40): 이미지는 한 변 `tile_side`(기본 2048, 장치 한도 − 2 이하)의 타일로 나눠 올린다. 화면에
 //! 보이는 타일만 올리고(`MAX_RESIDENT_TILES`개까지 남긴다), 한 장에 들어가는 작은 이미지는 타일 하나(덧댐 없음)다.
 //! 여러 타일이면 이웃 픽셀 1칸을 덧대 보간이 타일 경계에서도 한 장짜리와 같게 한다.
 
 mod callback;
+mod fx;
 mod tiles;
 
 pub use callback::{
@@ -19,6 +21,7 @@ pub use tiles::{
 };
 
 use eframe::egui_wgpu::wgpu;
+pub use fx::Fx;
 use tailview_core::{ErrorKind, Orientation, PixelBuffer, PixelFormat, ViewerError};
 use tiles::{PARAMS_SIZE, on_screen, params_bytes, tile_pixels};
 
@@ -30,6 +33,11 @@ struct Params {
     orient: vec4<f32>,
     // 타일 좌표(0~1) → 텍스처 좌표: uv = offset + t * scale (덧댄 타일은 안쪽만 쓴다).
     uvbox: vec4<f32>,
+    // 보기 처리(M11): fx0 = (채널 0~3, 반전, 흑백, 세피아), fx1 = (감마 지수, 밝기, 대비, 채도),
+    // fx2 = (확대 필터 0 최근접·1 선형·2 선명, 선명도 양, 알파 무시, 보기 처리 켜짐).
+    fx0: vec4<f32>,
+    fx1: vec4<f32>,
+    fx2: vec4<f32>,
 };
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
@@ -62,17 +70,90 @@ fn linear_from_gamma(s: vec3<f32>) -> vec3<f32> {
     return select(higher, lower, cutoff);
 }
 
+const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
+
+fn sat1(v: vec3<f32>) -> vec3<f32> {
+    return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// 보기 처리(core `ViewAdjust::apply_rgb`와 같은 식·같은 순서): 직선 알파의 sRGB 값에 적용한다.
+fn adjust(c0: vec3<f32>) -> vec3<f32> {
+    var c = sat1(c0);
+    let ch = i32(p.fx0.x + 0.5);
+    if (ch == 1) {
+        c = vec3<f32>(c.r);
+    } else if (ch == 2) {
+        c = vec3<f32>(c.g);
+    } else if (ch == 3) {
+        c = vec3<f32>(c.b);
+    }
+    if (p.fx0.z > 0.5) {
+        c = vec3<f32>(dot(c, LUMA));
+    }
+    if (p.fx0.w > 0.5) {
+        c = sat1(vec3<f32>(
+            dot(c, vec3<f32>(0.393, 0.769, 0.189)),
+            dot(c, vec3<f32>(0.349, 0.686, 0.168)),
+            dot(c, vec3<f32>(0.272, 0.534, 0.131)),
+        ));
+    }
+    let l = dot(c, LUMA);
+    c = sat1(vec3<f32>(l) + (c - vec3<f32>(l)) * p.fx1.w);
+    c = sat1(c + vec3<f32>(p.fx1.y));
+    c = sat1((c - vec3<f32>(0.5)) * p.fx1.z + vec3<f32>(0.5));
+    c = pow(c, vec3<f32>(p.fx1.x));
+    if (p.fx0.y > 0.5) {
+        c = vec3<f32>(1.0) - c;
+    }
+    return sat1(c);
+}
+
+fn linear_at(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(tex, samp, uv, 0.0);
+}
+
+// 확대 필터. 선명하게는 선형 + 언샤프 마스크(±0.5 텍셀 네 탭: 덧댄 타일의 보간 범위 안이라 타일 경계에서도 한 장짜리와 같다).
+fn fetch(uv: vec2<f32>) -> vec4<f32> {
+    let mode = p.fx2.x;
+    if (mode < 0.5) {
+        let d = vec2<f32>(textureDimensions(tex));
+        let xy = clamp(vec2<i32>(floor(uv * d)), vec2<i32>(0), vec2<i32>(d) - vec2<i32>(1));
+        return textureLoad(tex, xy, 0);
+    }
+    let c = linear_at(uv);
+    if (mode < 1.5) {
+        return c;
+    }
+    let h = 0.5 / vec2<f32>(textureDimensions(tex));
+    let blur = 0.25 * (
+        linear_at(uv + vec2<f32>(h.x, 0.0)) + linear_at(uv - vec2<f32>(h.x, 0.0))
+        + linear_at(uv + vec2<f32>(0.0, h.y)) + linear_at(uv - vec2<f32>(0.0, h.y))
+    );
+    return vec4<f32>(sat1(c.rgb + p.fx2.y * (c.rgb - blur.rgb)), c.a);
+}
+
+fn shade(uv: vec2<f32>) -> vec4<f32> {
+    var t = fetch(uv);
+    if (p.fx2.w > 0.5) {
+        t = vec4<f32>(adjust(t.rgb), t.a);
+    }
+    if (p.fx2.z > 0.5) {
+        t.a = 1.0;
+    }
+    return t;
+}
+
 // 직선 알파 → 곱한 알파. 프레임버퍼가 감마(Unorm)인 보통의 경우: sRGB 값을 그대로 쓴다.
 @fragment
 fn fs_gamma(in: VsOut) -> @location(0) vec4<f32> {
-    let t = textureSample(tex, samp, in.uv);
+    let t = shade(in.uv);
     return vec4<f32>(t.rgb * t.a, t.a);
 }
 
 // 프레임버퍼가 sRGB 형식이면 하드웨어가 인코딩하므로 선형으로 바꿔 쓴다.
 @fragment
 fn fs_linear(in: VsOut) -> @location(0) vec4<f32> {
-    let t = textureSample(tex, samp, in.uv);
+    let t = shade(in.uv);
     return vec4<f32>(linear_from_gamma(t.rgb) * t.a, t.a);
 }
 "#;
@@ -114,6 +195,8 @@ pub struct ImageRenderer {
     image: Option<GpuImage>,
     /// 호출 번호.
     stamp: u64,
+    /// 보기 처리(그릴 때마다 타일 매개변수에 쓴다).
+    fx: Fx,
 }
 
 /// 올리기를 거절한 이유.
@@ -168,6 +251,11 @@ fn valid_buffer(p: &PixelBuffer) -> bool {
 }
 
 impl ImageRenderer {
+    /// 보기 처리를 바꾼다(다음 `prepare_image`·`set_params`가 타일 매개변수에 쓴다).
+    pub fn set_fx(&mut self, fx: Fx) {
+        self.fx = fx;
+    }
+
     /// 올라간 텍스처를 놓는다(이미지를 닫았을 때).
     pub fn clear(&mut self) {
         self.image = None;
@@ -183,6 +271,7 @@ impl ImageRenderer {
             tile_side: self.tile_side,
             image: None,
             stamp: 0,
+            fx: Fx::default(),
         }
     }
 
@@ -234,7 +323,7 @@ impl ImageRenderer {
                 ),
                 entry(
                     2,
-                    wgpu::ShaderStages::VERTEX,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -298,6 +387,7 @@ impl ImageRenderer {
             tile_side: TILE_SIDE.min(max_side.saturating_sub(2)),
             image: None,
             stamp: 0,
+            fx: Fx::default(),
         }
     }
 
@@ -440,7 +530,11 @@ impl ImageRenderer {
             } else {
                 [0.0, 0.0, 1.0, 1.0]
             };
-            queue.write_buffer(&tile.params, 0, &params_bytes(ndc, uv_matrix(o), uvbox));
+            queue.write_buffer(
+                &tile.params,
+                0,
+                &params_bytes(ndc, uv_matrix(o), uvbox, &self.fx.uniform()),
+            );
             g.visible.push(idx);
         }
         // 안 보이는 타일은 상한을 넘으면 오래된 것부터 내보낸다(보이는 것은 남긴다).
@@ -544,6 +638,7 @@ impl ImageRenderer {
         rect_ndc: [f32; 4],
         orientation: Orientation,
     ) {
+        let fx = self.fx;
         let Some(g) = self.image.as_mut() else { return };
         let size = g.size;
         let grid = tile_grid(size.0, size.1, g.tile_side);
@@ -566,7 +661,7 @@ impl ImageRenderer {
             queue.write_buffer(
                 &tile.params,
                 0,
-                &params_bytes(ndc, uv_matrix(orientation), uvbox),
+                &params_bytes(ndc, uv_matrix(orientation), uvbox, &fx.uniform()),
             );
             g.visible.push(i);
         }

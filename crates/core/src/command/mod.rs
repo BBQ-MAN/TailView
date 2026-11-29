@@ -6,6 +6,7 @@ use crate::editor::{EditTarget, EditorEntry};
 use crate::fileops::Plan;
 use crate::i18n::MsgKey;
 use crate::source::{FileStamp, SourceId};
+use crate::view::adjust::{AdjustAxis, Channel};
 use crate::view::{Anchor, PickerStep, Vec2, ViewMode, Viewer};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -119,6 +120,17 @@ pub enum Command {
     ToggleDark,
     CycleBackground,
     ToggleChecker,
+    /// 보기 처리(M11, 모두 원격 불가): 알파 처리·확대 필터 순환, 반전·흑백·세피아, 채널 보기, 밝기·대비·감마 단계(부호는
+    /// 올리기 +1·내리기 -1), 초기화, 보기 처리 창.
+    CycleAlpha,
+    CycleUpscale,
+    AdjustInvert,
+    AdjustGrayscale,
+    AdjustSepia,
+    AdjustChannel(crate::view::adjust::Channel),
+    AdjustNudge(crate::view::adjust::AdjustAxis, i8),
+    AdjustReset,
+    AdjustWindowToggle,
     /// 두 쪽 보기(M4b, 모두 원격 불가): 켜고 끄기, 오른쪽→왼쪽, 표지 따로, 한 장씩 밀기(짝 어긋남 보정).
     ToggleSpread,
     ToggleSpreadRtl,
@@ -274,6 +286,23 @@ impl Command {
             Self::ToggleDark => "ui.dark_mode",
             Self::CycleBackground => "ui.background",
             Self::ToggleChecker => "ui.checker",
+            Self::CycleAlpha => "ui.alpha",
+            Self::CycleUpscale => "ui.upscale",
+            Self::AdjustInvert => "adjust.invert",
+            Self::AdjustGrayscale => "adjust.grayscale",
+            Self::AdjustSepia => "adjust.sepia",
+            Self::AdjustChannel(Channel::All) => "adjust.channel_all",
+            Self::AdjustChannel(Channel::R) => "adjust.channel_r",
+            Self::AdjustChannel(Channel::G) => "adjust.channel_g",
+            Self::AdjustChannel(Channel::B) => "adjust.channel_b",
+            Self::AdjustNudge(AdjustAxis::Brightness, 1..) => "adjust.brightness_up",
+            Self::AdjustNudge(AdjustAxis::Brightness, _) => "adjust.brightness_down",
+            Self::AdjustNudge(AdjustAxis::Contrast, 1..) => "adjust.contrast_up",
+            Self::AdjustNudge(AdjustAxis::Contrast, _) => "adjust.contrast_down",
+            Self::AdjustNudge(AdjustAxis::Gamma, 1..) => "adjust.gamma_up",
+            Self::AdjustNudge(AdjustAxis::Gamma, _) => "adjust.gamma_down",
+            Self::AdjustReset => "adjust.reset",
+            Self::AdjustWindowToggle => "adjust.window",
             Self::ToggleSpread => "view.spread",
             Self::ToggleSpreadRtl => "view.spread_rtl",
             Self::ToggleCoverAlone => "view.spread_cover",
@@ -1353,6 +1382,142 @@ pub static COMMANDS: &[CommandDef] = &[
         always,
         false,
         Command::ToggleChecker
+    ),
+    row!(
+        "ui.alpha",
+        CmdAlpha,
+        &[chord('k', false, true)],
+        always,
+        false,
+        Command::CycleAlpha
+    ),
+    row!(
+        "ui.upscale",
+        CmdUpscale,
+        &[chord('u', false, true)],
+        always,
+        false,
+        Command::CycleUpscale
+    ),
+    row!(
+        "adjust.window",
+        CmdAdjustWindow,
+        &[chord('a', false, false)],
+        always,
+        false,
+        Command::AdjustWindowToggle
+    ),
+    row!(
+        "adjust.invert",
+        CmdAdjustInvert,
+        &[chord('a', false, true)],
+        always,
+        false,
+        Command::AdjustInvert
+    ),
+    row!(
+        "adjust.grayscale",
+        CmdAdjustGrayscale,
+        &[chord('y', false, true)],
+        always,
+        false,
+        Command::AdjustGrayscale
+    ),
+    row!(
+        "adjust.sepia",
+        CmdAdjustSepia,
+        &[chord('e', false, true)],
+        always,
+        false,
+        Command::AdjustSepia
+    ),
+    row!(
+        "adjust.channel_all",
+        CmdChannelAll,
+        &[chord('0', false, true)],
+        always,
+        false,
+        Command::AdjustChannel(Channel::All)
+    ),
+    row!(
+        "adjust.channel_r",
+        CmdChannelR,
+        &[chord('7', false, false)],
+        always,
+        false,
+        Command::AdjustChannel(Channel::R)
+    ),
+    row!(
+        "adjust.channel_g",
+        CmdChannelG,
+        &[chord('8', false, false)],
+        always,
+        false,
+        Command::AdjustChannel(Channel::G)
+    ),
+    row!(
+        "adjust.channel_b",
+        CmdChannelB,
+        &[chord('9', false, false)],
+        always,
+        false,
+        Command::AdjustChannel(Channel::B)
+    ),
+    row!(
+        "adjust.brightness_up",
+        CmdBrightnessUp,
+        &[chord('2', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Brightness, 1)
+    ),
+    row!(
+        "adjust.brightness_down",
+        CmdBrightnessDown,
+        &[chord('1', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Brightness, -1)
+    ),
+    row!(
+        "adjust.contrast_up",
+        CmdContrastUp,
+        &[chord('4', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Contrast, 1)
+    ),
+    row!(
+        "adjust.contrast_down",
+        CmdContrastDown,
+        &[chord('3', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Contrast, -1)
+    ),
+    row!(
+        "adjust.gamma_up",
+        CmdGammaUp,
+        &[chord('6', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Gamma, 1)
+    ),
+    row!(
+        "adjust.gamma_down",
+        CmdGammaDown,
+        &[chord('5', false, false)],
+        always,
+        false,
+        Command::AdjustNudge(AdjustAxis::Gamma, -1)
+    ),
+    row!(
+        "adjust.reset",
+        CmdAdjustReset,
+        &[chord('a', true, true)],
+        always,
+        false,
+        Command::AdjustReset
     ),
     row!(
         "nav.next",

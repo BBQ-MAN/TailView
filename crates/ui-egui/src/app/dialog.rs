@@ -195,9 +195,19 @@ impl ViewerApp {
         }
     }
 
+    /// 상태 줄 글(파일 이름·"3 / 120"·정렬). 보기 처리 중이면 글로 알린다(색만으로 알리지 않는다).
+    pub(super) fn status_text(&self) -> Option<String> {
+        let mut line = self.viewer.status_line(self.lang)?;
+        if self.viewer.options().adjust_active() {
+            line.push_str(" · ");
+            line.push_str(text(self.lang, MsgKey::StatusAdjusted));
+        }
+        Some(line)
+    }
+
     /// 이미지 위 왼쪽 아래의 상태 줄(파일 이름·"3 / 120"·정렬). 반투명 바탕 위 흰 글씨.
     pub(super) fn status_overlay(&self, painter: &egui::Painter, canvas: egui::Rect) {
-        let Some(line) = self.viewer.status_line(self.lang) else {
+        let Some(line) = self.status_text() else {
             return;
         };
         let galley = painter.layout_no_wrap(line, egui::FontId::proportional(14.0), Color32::WHITE);

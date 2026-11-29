@@ -3,7 +3,7 @@
 
 use super::ViewerApp;
 use eframe::egui::{self, Color32};
-use tailview_core::{Command, MsgKey, text, tr};
+use tailview_core::{AlphaMode, Command, MsgKey, text, tr};
 
 /// 격자 한 칸(논리 픽셀). 칸이 너무 많아지면 키운다.
 const CHECKER_CELL: f32 = 16.0;
@@ -48,8 +48,18 @@ impl ViewerApp {
     pub(super) fn paint_checker(&self, painter: &egui::Painter, image_rect: egui::Rect) {
         let o = self.viewer.options();
         let visible = image_rect.intersect(painter.clip_rect());
-        if !o.checker || !visible.is_positive() {
+        if !visible.is_positive() {
             return;
+        }
+        match o.alpha {
+            AlphaMode::Checker => {}
+            // 단색: 그림 자리 전체에 한 가지 색을 깐다(투명한 곳에 이 색이 비친다).
+            AlphaMode::Solid => {
+                painter.rect_filled(visible, 0.0, rgb(o.alpha_solid));
+                return;
+            }
+            // 알파 무시는 셰이더가 알파를 1로 그린다. 배경이 비치지 않으니 깔 것이 없다.
+            AlphaMode::Background | AlphaMode::Ignore => return,
         }
         let mut cell = CHECKER_CELL;
         while (visible.width() / cell).ceil() * (visible.height() / cell).ceil() > CHECKER_MAX_CELLS

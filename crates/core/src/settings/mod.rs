@@ -11,9 +11,13 @@ pub use store::{
 };
 
 use crate::collection::{Sort, SortKey};
+use crate::color::ColorMode;
 use crate::i18n::Lang;
 use crate::limits::{ABSOLUTE_BUFFER_CAP, Limits};
-use crate::view::{ViewOptions, WHEEL_PERCENTS, ZoomMode};
+use crate::view::adjust::SHARPEN_RANGE;
+use crate::view::{
+    AlphaMode, Channel, UpscaleFilter, ViewAdjust, ViewOptions, WHEEL_PERCENTS, ZoomMode,
+};
 use std::path::{Path, PathBuf};
 
 const MIB: u64 = 1024 * 1024;
@@ -62,6 +66,8 @@ pub struct Settings {
     pub view: ViewOptions,
     /// 파일 관리(M8): 보관함·묶기 우선순위·외부 편집기.
     pub files: crate::fileops::FileSettings,
+    /// 모니터 색공간 변환(`ColorMode::Display`)에 쓸 ICC 파일(M11 B3). 읽을 때는 모양만 본다. 내용 검증은 쓰는 곳(`color::load_display_profile`).
+    pub display_profile: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -83,8 +89,32 @@ impl Default for Settings {
             window: None,
             view: ViewOptions::default(),
             files: crate::fileops::FileSettings::default(),
+            display_profile: None,
         }
     }
+}
+
+/// 정수 설정 값(음수 가능). 범위는 `ViewAdjust::clamp`가 깎는다.
+fn parse_step(v: Option<&str>) -> i8 {
+    let n = v.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+    n.clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8
+}
+
+fn parse_adjust<'a>(get: &impl Fn(&str) -> Option<&'a str>) -> ViewAdjust {
+    let flag = |key: &str| get(key).and_then(parse_bool).unwrap_or(false);
+    ViewAdjust {
+        invert: flag("adjust_invert"),
+        grayscale: flag("adjust_grayscale"),
+        sepia: flag("adjust_sepia"),
+        gamma_step: parse_step(get("adjust_gamma")),
+        brightness: parse_step(get("adjust_brightness")),
+        contrast: parse_step(get("adjust_contrast")),
+        saturation: parse_step(get("adjust_saturation")),
+        channel: get("adjust_channel")
+            .and_then(Channel::parse)
+            .unwrap_or_default(),
+    }
+    .clamp()
 }
 
 fn zoom_name(z: ZoomMode) -> &'static str {
@@ -219,7 +249,6 @@ impl Settings {
             ("stretch_small", &mut s.view.stretch_small),
             ("pause_at_fit", &mut s.view.pause_at_fit),
             ("center_large", &mut s.view.center_large),
-            ("checker", &mut s.view.checker),
             ("zoom_controls", &mut s.view.zoom_controls),
             ("scrollbars", &mut s.view.scrollbars),
             ("title_details", &mut s.view.title_details),
@@ -233,10 +262,35 @@ impl Settings {
             ("thumb_disk_cache", &mut s.view.thumb_disk_cache),
             ("thumb_strip", &mut s.view.thumb_strip),
             ("group_files", &mut s.view.group_files),
+            ("remember_adjust", &mut s.view.remember_adjust),
         ] {
             if let Some(b) = get(key).and_then(parse_bool) {
                 *slot = b;
             }
+        }
+        // 투명 처리: 옛 파일의 `checker = true`는 격자, 새 `alpha_mode`가 있으면 그것이 이긴다.
+        if get("checker").and_then(parse_bool) == Some(true) {
+            s.view.alpha = AlphaMode::Checker;
+        }
+        if let Some(m) = get("alpha_mode").and_then(AlphaMode::parse) {
+            s.view.alpha = m;
+        }
+        if let Some(c) = get("alpha_solid").and_then(parse_color) {
+            s.view.alpha_solid = c;
+        }
+        if let Some(f) = get("upscale").and_then(UpscaleFilter::parse) {
+            s.view.upscale = f;
+        }
+        if let Some(v) = num("sharpen") {
+            let (lo, hi) = SHARPEN_RANGE;
+            s.view.sharpen = u8::try_from(v).unwrap_or(u8::MAX).clamp(lo, hi);
+        }
+        if let Some(m) = get("color_mode").and_then(ColorMode::parse) {
+            s.view.color_mode = m;
+        }
+        // 보기 처리는 "기억" 옵션이 켜진 파일에서만 읽는다(꺼져 있으면 파일에 값이 있어도 무시: 세션 값).
+        if s.view.remember_adjust {
+            s.view.adjust = parse_adjust(&get);
         }
         if let Some(c) = get("checker_light").and_then(parse_color) {
             s.view.checker_light = c;
@@ -266,6 +320,9 @@ impl Settings {
                 .min_by_key(|p| p.abs_diff(v))
                 .unwrap_or(100);
         }
+        s.display_profile = get("display_profile")
+            .filter(|v| line_safe(v) && Path::new(v).is_absolute())
+            .map(PathBuf::from);
         s.parse_files(&pairs);
         // 기록은 끄면 읽어도 버린다(끈 사용자의 낡은 파일에서도 경로가 되살아나지 않는다).
         if s.recent_enabled {
@@ -323,6 +380,11 @@ impl Settings {
         take(&mut self.window, &base.window, &disk.window);
         take(&mut self.view, &base.view, &disk.view);
         take(&mut self.files, &base.files, &disk.files);
+        take(
+            &mut self.display_profile,
+            &base.display_profile,
+            &disk.display_profile,
+        );
         if self.recent == base.recent {
             self.recent.clone_from(&disk.recent);
         } else {
@@ -378,7 +440,6 @@ impl Settings {
             ("stretch_small", v.stretch_small),
             ("pause_at_fit", v.pause_at_fit),
             ("center_large", v.center_large),
-            ("checker", v.checker),
             ("zoom_controls", v.zoom_controls),
             ("scrollbars", v.scrollbars),
             ("title_details", v.title_details),
@@ -392,6 +453,7 @@ impl Settings {
             ("thumb_disk_cache", v.thumb_disk_cache),
             ("thumb_strip", v.thumb_strip),
             ("group_files", v.group_files),
+            ("remember_adjust", v.remember_adjust),
         ] {
             line(key, on.to_string());
         }
@@ -401,10 +463,30 @@ impl Settings {
         ] {
             line(key, format!("#{r:02x}{g:02x}{b:02x}"));
         }
+        line("alpha_mode", v.alpha.as_str().to_owned());
+        let [r, g, b] = v.alpha_solid;
+        line("alpha_solid", format!("#{r:02x}{g:02x}{b:02x}"));
+        line("upscale", v.upscale.as_str().to_owned());
+        line("sharpen", v.sharpen.to_string());
+        line("color_mode", v.color_mode.as_str().to_owned());
+        if v.remember_adjust {
+            let a = &v.adjust;
+            line("adjust_invert", a.invert.to_string());
+            line("adjust_grayscale", a.grayscale.to_string());
+            line("adjust_sepia", a.sepia.to_string());
+            line("adjust_gamma", a.gamma_step.to_string());
+            line("adjust_brightness", a.brightness.to_string());
+            line("adjust_contrast", a.contrast.to_string());
+            line("adjust_saturation", a.saturation.to_string());
+            line("adjust_channel", a.channel.as_str().to_owned());
+        }
         line("wheel_percent", v.wheel_percent.to_string());
         line("webtoon_gap", v.webtoon_gap.to_string());
         line("webtoon_width", v.webtoon_width.to_string());
         line("name_encoding", v.name_encoding.as_str().to_owned());
+        if let Some(t) = self.display_profile.as_deref().and_then(path_text) {
+            line("display_profile", t.to_owned());
+        }
         self.files_text(&mut out);
         if self.recent_enabled {
             let history = self
@@ -514,6 +596,12 @@ impl Settings {
             dark_mode: unused.dark_mode,
             background: unused.background,
             borderless: false,
+            // 보기 처리는 세션 값: "기억"을 켠 때만 저장한다(D-164).
+            adjust: if o.remember_adjust {
+                o.adjust
+            } else {
+                ViewAdjust::default()
+            },
             ..*o
         };
         before != (self.dark_mode, self.background, self.view)

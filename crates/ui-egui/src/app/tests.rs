@@ -241,6 +241,7 @@ impl Harness {
 }
 
 mod a11y;
+mod adjust;
 mod anim;
 mod archive;
 #[cfg(feature = "control")]

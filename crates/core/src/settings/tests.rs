@@ -497,7 +497,21 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "stretch_small",
                 "pause_at_fit",
                 "center_large",
-                "checker",
+                "alpha_mode",
+                "display_profile",
+                "alpha_solid",
+                "upscale",
+                "sharpen",
+                "color_mode",
+                "remember_adjust",
+                "adjust_invert",
+                "adjust_grayscale",
+                "adjust_sepia",
+                "adjust_gamma",
+                "adjust_brightness",
+                "adjust_contrast",
+                "adjust_saturation",
+                "adjust_channel",
                 "checker_light",
                 "checker_dark",
                 "zoom_controls",
@@ -550,7 +564,7 @@ fn view_options_round_trip_through_the_text_form() {
         stretch_small: true,
         pause_at_fit: false,
         center_large: false,
-        checker: true,
+        alpha: crate::view::AlphaMode::Checker,
         checker_light: [250, 251, 252],
         checker_dark: [10, 11, 12],
         zoom_controls: true,
@@ -1035,4 +1049,106 @@ fn another_windows_change_of_the_file_settings_is_merged_when_we_did_not_touch_t
         mine.files.library[0].as_deref(),
         Some(std::path::Path::new("/lib"))
     );
+}
+
+#[test]
+fn old_settings_files_with_checker_still_open_as_the_checker_alpha_mode() {
+    let on = Settings::parse("version = 1\nchecker = true\n");
+    assert_eq!(on.view.alpha, crate::view::AlphaMode::Checker);
+    let off = Settings::parse("version = 1\nchecker = false\n");
+    assert_eq!(off.view.alpha, crate::view::AlphaMode::Background);
+    // 새 키가 있으면 그것이 이긴다. 모르는 값은 무시.
+    let both = Settings::parse("version = 1\nchecker = true\nalpha_mode = ignore\n");
+    assert_eq!(both.view.alpha, crate::view::AlphaMode::Ignore);
+    let bad = Settings::parse("version = 1\nalpha_mode = ???\n");
+    assert_eq!(bad.view.alpha, crate::view::AlphaMode::Background);
+}
+
+#[test]
+fn view_adjust_is_a_session_value_unless_remembered() {
+    let mut s = Settings::default();
+    let o = crate::view::ViewOptions {
+        adjust: crate::view::ViewAdjust {
+            invert: true,
+            brightness: 30,
+            ..Default::default()
+        },
+        ..s.view_options()
+    };
+    s.set_view_options(&o);
+    assert!(!s.set_view_options(&o));
+    assert!(
+        s.view_options().adjust.is_identity(),
+        "기본은 저장하지 않는다"
+    );
+    assert!(!s.to_text().contains("adjust_"));
+    // "기억"을 켜면 저장되고 왕복한다.
+    let kept = crate::view::ViewOptions {
+        remember_adjust: true,
+        ..o
+    };
+    s.set_view_options(&kept);
+    let back = Settings::parse(&s.to_text());
+    assert_eq!(back.view_options(), kept);
+}
+
+#[test]
+fn adjust_values_in_a_file_are_ignored_unless_remember_is_on_and_always_clamped() {
+    let ignored = Settings::parse("version = 1\nadjust_invert = true\nadjust_brightness = 50\n");
+    assert!(ignored.view.adjust.is_identity());
+    let wild = Settings::parse(
+        "version = 1\nremember_adjust = true\nadjust_brightness = 99999999999999\n\
+         adjust_contrast = -500\nadjust_gamma = nan\nadjust_saturation = 1e9\nadjust_channel = purple\n\
+         adjust_invert = maybe\nadjust_sepia = on\n",
+    );
+    let a = wild.view.adjust;
+    assert_eq!(
+        (a.brightness, a.contrast, a.gamma_step, a.saturation),
+        (100, -100, 0, 0)
+    );
+    assert_eq!(a.channel, crate::view::Channel::All);
+    assert!(!a.invert && a.sepia);
+}
+
+#[test]
+fn upscale_sharpen_and_color_mode_round_trip_and_clamp() {
+    let mut s = Settings::default();
+    let o = crate::view::ViewOptions {
+        upscale: crate::view::UpscaleFilter::Sharp,
+        sharpen: 4,
+        alpha_solid: [1, 2, 3],
+        color_mode: crate::color::ColorMode::Display,
+        ..s.view_options()
+    };
+    s.set_view_options(&o);
+    assert_eq!(Settings::parse(&s.to_text()).view_options(), o);
+    let wild = Settings::parse("version = 1\nsharpen = 9999\nupscale = x\ncolor_mode = ?\n");
+    assert_eq!(wild.view.sharpen, 5);
+    assert_eq!(wild.view.upscale, crate::view::UpscaleFilter::Linear);
+    assert_eq!(wild.view.color_mode, crate::color::ColorMode::Srgb);
+    assert_eq!(
+        Settings::parse("version = 1\nsharpen = 0\n").view.sharpen,
+        1
+    );
+}
+
+#[test]
+fn the_display_profile_path_round_trips_only_when_absolute_and_line_safe() {
+    let s = Settings {
+        display_profile: Some(PathBuf::from("/icc/my monitor.icc")),
+        ..Settings::default()
+    };
+    assert_eq!(
+        Settings::parse(&s.to_text()).display_profile,
+        s.display_profile
+    );
+    for bad in [
+        "display_profile = relative.icc",
+        "display_profile = ",
+        "display_profile = /a\u{0}b",
+    ] {
+        let p = Settings::parse(&format!("version = 1\n{bad}\n"));
+        assert_eq!(p.display_profile, None, "{bad}");
+    }
+    assert!(!Settings::default().to_text().contains("display_profile"));
 }

@@ -1178,3 +1178,80 @@ fn confirm_armed_is_false_unless_a_permanent_confirmation_is_open() {
     f.arm();
     assert!(!f.v.confirm_armed(), "휴지통 확인은 무장 대상이 아니다");
 }
+
+// ---- 보기 처리는 파일·섬네일·복사·저장에 반영하지 않는다(M11, D-162) ----
+
+#[test]
+fn view_adjustments_never_reach_copy_save_or_thumbnails() {
+    use crate::view::{AdjustAxis, AlphaMode, Channel, UpscaleFilter};
+    let mut f = fx(&["pic.png"], "pic.png");
+    show(&mut f, "pic.png", 8, 6, (80.0, 60.0));
+    let image = f.v.image().cloned().unwrap();
+    let thumb_before = crate::make_thumb(&image, 64).unwrap();
+    let copy = |f: &mut Fx, c: Command| -> Vec<u8> {
+        let eff = f.run(c);
+        let [Effect::CopyImage(img)] = eff.as_slice() else {
+            panic!("{eff:?}")
+        };
+        (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| img.pixel(x, y).unwrap())
+            .collect()
+    };
+    let plain_copy = copy(&mut f, Command::CopyImage);
+    let plain_visible = copy(&mut f, Command::CopyVisible);
+    // 가능한 모든 보기 처리를 켠다.
+    for c in [
+        Command::AdjustInvert,
+        Command::AdjustGrayscale,
+        Command::AdjustSepia,
+        Command::AdjustChannel(Channel::R),
+        Command::AdjustNudge(AdjustAxis::Brightness, 1),
+        Command::AdjustNudge(AdjustAxis::Contrast, 1),
+        Command::AdjustNudge(AdjustAxis::Gamma, -1),
+        Command::CycleUpscale,
+        Command::CycleUpscale,
+    ] {
+        f.run(c);
+    }
+    let o = f.v.options();
+    assert!(o.adjust_active() && o.upscale == UpscaleFilter::Nearest);
+    for _ in 0..3 {
+        f.run(Command::CycleAlpha);
+    }
+    assert_eq!(f.v.options().alpha, AlphaMode::Ignore);
+    assert_eq!(
+        copy(&mut f, Command::CopyImage),
+        plain_copy,
+        "복사는 원본 픽셀"
+    );
+    assert_eq!(
+        copy(&mut f, Command::CopyVisible),
+        plain_visible,
+        "보이는 대로 복사도 원본 픽셀"
+    );
+    // 저장도 원본 픽셀이다.
+    let out = f.path("out.png");
+    let eff = f.run(Command::SaveVisibleTo {
+        path: out.clone(),
+        replace: false,
+    });
+    let [
+        Effect::SaveImage {
+            image: saved,
+            path,
+            replace,
+        },
+    ] = eff.as_slice()
+    else {
+        panic!("{eff:?}")
+    };
+    crate::clipboard::save_image(saved, path, *replace).unwrap();
+    let written = image::open(&out).unwrap().to_rgba8();
+    let want: Vec<u8> = plain_visible.clone();
+    assert_eq!(written.as_raw(), &want);
+    // 섬네일은 디코드 결과만으로 만들어진다(보기 옵션을 받지 않는다).
+    assert_eq!(crate::make_thumb(&image, 64).unwrap(), thumb_before);
+    // 디코드 결과의 픽셀 자체도 그대로.
+    assert_eq!(f.v.image().unwrap().still(), image.still());
+}
