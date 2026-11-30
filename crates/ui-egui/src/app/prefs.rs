@@ -72,6 +72,14 @@ impl ViewerApp {
             self.settings.files = self.viewer.file_settings().clone();
             self.mark_dirty(now);
         }
+        // 슬라이드쇼 설정(간격·반복·순서·애니메이션 대기·진행 막대)은 **사용자가 바꾼 필드만** 옮긴다(명령줄이 덮은 값은 그 필드를
+        // 사용자가 직접 바꾸기 전까지 저장하지 않는다).
+        let show = *self.viewer.slideshow().settings();
+        if show != self.show_seen {
+            self.settings.slideshow = self.settings.slideshow.with_changes(&self.show_seen, &show);
+            self.show_seen = show;
+            self.mark_dirty(now);
+        }
         let sort = self.viewer.list().sort();
         if sort != self.settings.sort {
             self.settings.sort = sort;

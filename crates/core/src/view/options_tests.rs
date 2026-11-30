@@ -618,8 +618,11 @@ fn no_two_commands_share_a_chord_unless_they_are_the_documented_pairs() {
     for d in COMMANDS {
         for k in d.keys {
             if let Some((_, other)) = seen.iter().find(|(c, _)| c == k) {
+                // M14: 숫자 키 1~9는 슬라이드쇼가 재생 중일 때만 간격(초) 선택(`show.interval_*`)이 먼저 가져간다.
+                let slideshow_digit = d.id.as_str().starts_with("show.interval_")
+                    || other.starts_with("show.interval_");
                 assert!(
-                    allowed.contains(&k.key),
+                    allowed.contains(&k.key) || slideshow_digit,
                     "{} 와 {other} 가 같은 키({:?})",
                     d.id.as_str(),
                     k

@@ -81,6 +81,8 @@ fn every_command_executes_with_and_without_an_image() {
             || v.source().is_none();
         assert!(
             changed
+                // 슬라이드쇼 명령은 보기 상태가 아니라 슬라이드쇼 상태를 바꾼다(전용 시험이 확인한다).
+                || d.id.as_str().starts_with("show.")
                 || matches!(
                     d.id.as_str(),
                     "view.fit"
@@ -148,9 +150,9 @@ fn view_commands_are_disabled_without_an_image_but_open_is_always_enabled() {
     assert!(close.is_some_and(|f| !f(&empty) && f(&full)));
 }
 
-#[test]
-fn every_command_variant_maps_to_a_table_row() {
-    let all = [
+/// 인자가 있는 변형까지 포함한 모든 `Command`의 대표값(키오스크 허용 목록 전수 시험이 같이 쓴다).
+pub(crate) fn every_command() -> Vec<Command> {
+    vec![
         Command::Open("a".into()),
         Command::OpenDialog,
         Command::Close,
@@ -325,7 +327,30 @@ fn every_command_variant_maps_to_a_table_row() {
         },
         Command::ConvertOpen,
         Command::ConvertClose,
-    ];
+        Command::ToggleSlideshow,
+        Command::SlideshowPause,
+        Command::SlideshowIntervalUp,
+        Command::SlideshowIntervalDown,
+        Command::SlideshowInterval(1),
+        Command::SlideshowInterval(2),
+        Command::SlideshowInterval(3),
+        Command::SlideshowInterval(4),
+        Command::SlideshowInterval(5),
+        Command::SlideshowInterval(6),
+        Command::SlideshowInterval(7),
+        Command::SlideshowInterval(8),
+        Command::SlideshowInterval(9),
+        Command::ToggleSlideshowLoop,
+        Command::ToggleSlideshowOrder,
+        Command::ToggleSlideshowProgress,
+        Command::ToggleSlideshowAnimWait,
+        Command::KioskQuit,
+    ]
+}
+
+#[test]
+fn every_command_variant_maps_to_a_table_row() {
+    let all = every_command();
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
     }
@@ -642,7 +667,26 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     // M6b: 파일 선택창이 열려 있을 때만 켜지는 행(`picker.*`)이 방향키·Home/End·Enter·Esc 앞에 붙어 공유 키가 5개 늘었다.
     // M8: Ctrl+C(사진 정보 창이 열려 있을 때만 `meta.copy`, 아니면 이미지 복사), Delete(북마크 창이 열려 있을 때만 북마크 지우기),
     // 북마크 목록·이름 바꾸기·작업 취소가 Esc·Enter·방향키 공유 목록에 붙어 14개가 되었다.
-    assert_eq!(shared.len(), 14, "{shared:?}");
+    // M14: 슬라이드쇼가 재생 중일 때만 켜지는 `show.pause`가 Space 앞에, `show.interval_1~9`가 숫자 키 1~9(보기 처리 단계 키) 앞에 붙어
+    // 공유 키가 9개 늘었다(14 → 23).
+    assert_eq!(shared.len(), 23, "{shared:?}");
+    for (n, adjust) in [
+        ('1', "adjust.brightness_down"),
+        ('2', "adjust.brightness_up"),
+        ('3', "adjust.contrast_down"),
+        ('4', "adjust.contrast_up"),
+        ('5', "adjust.gamma_down"),
+        ('6', "adjust.gamma_up"),
+        ('7', "adjust.channel_r"),
+        ('8', "adjust.channel_g"),
+        ('9', "adjust.channel_b"),
+    ] {
+        let interval = format!("show.interval_{n}");
+        assert!(
+            names.iter().any(|v| *v == vec![interval.as_str(), adjust]),
+            "{n}"
+        );
+    }
     assert!(names.contains(&vec!["meta.copy", "clip.image"]));
     assert!(names.contains(&vec!["bookmark.remove", "file.delete"]));
     assert!(names.contains(&vec!["picker.up", "bookmark.up", "view.pan_up"]));
@@ -658,7 +702,12 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
     ]));
     assert!(names.contains(&vec!["webtoon.page_down", "nav.next"]));
     assert!(names.contains(&vec!["webtoon.page_up", "nav.prev"]));
-    assert!(names.contains(&vec!["anim.toggle", "view.page_down", "nav.next"]));
+    assert!(names.contains(&vec![
+        "show.pause",
+        "anim.toggle",
+        "view.page_down",
+        "nav.next"
+    ]));
     assert!(names.contains(&vec!["view.page_up", "nav.prev"]));
     assert!(names.contains(&vec![
         "picker.left",
@@ -897,12 +946,14 @@ fn display_adjustment_keys_do_not_share_a_chord_with_any_other_command() {
         );
         for k in d.keys {
             for mode in [ViewMode::Single, ViewMode::Spread, ViewMode::Webtoon] {
-                assert_eq!(
-                    km.bound(mode, *k),
-                    vec![d.id],
-                    "{} {k:?} {mode:?}",
-                    d.id.as_str()
-                );
+                // 숫자 키는 슬라이드쇼가 재생 중일 때만 간격(초) 선택이 먼저 가져간다(M14, `show.interval_*`는 재생 중에만 켜진다).
+                let rest: Vec<_> = km
+                    .bound(mode, *k)
+                    .iter()
+                    .copied()
+                    .filter(|id| !id.as_str().starts_with("show.interval_"))
+                    .collect();
+                assert_eq!(rest, vec![d.id], "{} {k:?} {mode:?}", d.id.as_str());
             }
         }
     }

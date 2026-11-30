@@ -16,6 +16,10 @@ pub struct Args {
     pub open: Option<PathBuf>,
     /// 알 수 없는 `--` 옵션(stderr에 알리고 무시한다).
     pub unknown: Vec<String>,
+    /// 슬라이드쇼·키오스크 옵션(M14).
+    pub show: ShowArgs,
+    /// 사용법 오류(있으면 창을 열지 않고 종료 코드 2로 끝낸다).
+    pub usage_error: Option<UsageError>,
     /// `--control`: 제어 채널을 켠다.
     #[cfg(feature = "control")]
     pub control: bool,
@@ -68,6 +72,8 @@ impl Default for Args {
         Self {
             open: None,
             unknown: Vec::new(),
+            show: ShowArgs::default(),
+            usage_error: None,
             control: false,
             bench_open: None,
             bench_empty: false,
@@ -84,6 +90,100 @@ impl Default for Args {
             ui_shot: None,
         }
     }
+}
+
+/// 슬라이드쇼·키오스크 명령줄 옵션(M14). 설정 파일을 바꾸지 않는 이번 실행만의 값이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShowArgs {
+    /// `--slideshow`: 첫 이미지가 뜨면 슬라이드쇼를 시작한다.
+    pub slideshow: bool,
+    /// `--kiosk`: 전체 화면·자동 시작·커서 숨김·컨트롤 없음·대부분의 명령 막힘(전시용). 설정 파일은 읽기만 하고 쓰지 않는다.
+    pub kiosk: bool,
+    /// `--interval <초>`: 0.1초 단위로 반올림한 값(0.1~600).
+    pub interval_tenths: Option<u16>,
+    /// `--random`: 무작위 순서.
+    pub random: bool,
+    /// `--no-loop`: 끝에서 멈춘다(반복하지 않는다).
+    pub no_loop: bool,
+}
+
+impl ShowArgs {
+    /// 슬라이드쇼를 시작할 실행인가.
+    pub fn autostart(&self) -> bool {
+        self.slideshow || self.kiosk
+    }
+
+    /// 저장된 설정 위에 이번 실행의 옵션을 얹는다(저장하지 않는다).
+    pub fn apply(
+        &self,
+        base: tailview_core::slideshow::SlideshowSettings,
+    ) -> tailview_core::slideshow::SlideshowSettings {
+        tailview_core::slideshow::SlideshowSettings {
+            interval_tenths: self.interval_tenths.unwrap_or(base.interval_tenths),
+            looping: base.looping && !self.no_loop,
+            order: if self.random {
+                tailview_core::slideshow::Order::Random
+            } else {
+                base.order
+            },
+            ..base
+        }
+    }
+}
+
+/// 명령줄 사용법 오류. 사용자가 적은 값은 화면에 낼 때 제어 문자를 이스케이프한다(`usage_message`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UsageError {
+    /// `--interval` 뒤에 값이 없다.
+    IntervalMissing,
+    /// 숫자가 아니거나 0.1~600초 밖이다(적은 값 그대로).
+    IntervalBad(String),
+    /// 이 옵션은 `--slideshow`나 `--kiosk`와 함께일 때만 뜻이 있다.
+    Requires(&'static str),
+    /// `--kiosk`에 보여 줄 경로가 없다.
+    KioskNeedsPath,
+}
+
+/// 화면·터미널에 내도 안전하게: 제어 문자·방향 바꿈 문자를 `\x1b`·`\u{202e}` 꼴로 바꾼다.
+pub fn escape_control(text: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control()
+                || ('\u{200e}'..='\u{200f}').contains(&c)
+                || ('\u{202a}'..='\u{202e}').contains(&c)
+                || ('\u{2066}'..='\u{2069}').contains(&c) =>
+            {
+                if (c as u32) < 0x100 {
+                    let _ = write!(out, "\\x{:02x}", c as u32);
+                } else {
+                    let _ = write!(out, "\\u{{{:x}}}", c as u32);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 사용법 오류를 사람이 읽는 두 줄(오류 + 사용법)로.
+pub fn usage_message(lang: Lang, error: &UsageError) -> String {
+    use tailview_core::{MsgKey, text, tr};
+    let first = match error {
+        UsageError::IntervalMissing => text(lang, MsgKey::UsageIntervalMissing).to_owned(),
+        UsageError::IntervalBad(v) => tr(
+            lang,
+            MsgKey::UsageIntervalBad,
+            &[("value", &escape_control(v))],
+        ),
+        UsageError::Requires(flag) => tr(lang, MsgKey::UsageRequires, &[("flag", flag)]),
+        UsageError::KioskNeedsPath => text(lang, MsgKey::UsageKioskPath).to_owned(),
+    };
+    format!("tailview: {first}\n{}", text(lang, MsgKey::UsageLine))
 }
 
 impl Args {
@@ -163,6 +263,8 @@ enum Awaiting {
 pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     let mut out = Args::default();
     let mut only_paths = false;
+    // `--interval` 바로 다음 인자가 그 값이다.
+    let mut want_interval = false;
     // 값을 받는 벤치 옵션 바로 다음 인자가 그 값이다(잘못된 숫자는 기본값을 둔다).
     #[cfg(feature = "control")]
     let mut awaiting: Option<Awaiting> = None;
@@ -199,9 +301,31 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             }
             continue;
         }
+        if std::mem::take(&mut want_interval) {
+            // 숫자(0.1~600초)가 아니면 깎지 않고 사용법 오류다.
+            let secs = arg
+                .to_str()
+                .and_then(|t| t.trim().parse::<f64>().ok())
+                .filter(|v| tailview_core::slideshow::secs_in_range(*v));
+            match secs {
+                Some(v) => {
+                    out.show.interval_tenths = Some(tailview_core::slideshow::tenths_from_secs(v))
+                }
+                None => {
+                    out.usage_error
+                        .get_or_insert(UsageError::IntervalBad(arg.to_string_lossy().into_owned()));
+                }
+            }
+            continue;
+        }
         let flag = if only_paths { None } else { arg.to_str() };
         match flag {
             Some("--") => only_paths = true,
+            Some("--slideshow") => out.show.slideshow = true,
+            Some("--kiosk") => out.show.kiosk = true,
+            Some("--random") => out.show.random = true,
+            Some("--no-loop") => out.show.no_loop = true,
+            Some("--interval") => want_interval = true,
             #[cfg(feature = "control")]
             Some("--control") => out.control = true,
             #[cfg(feature = "control")]
@@ -237,6 +361,24 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
                 }
             }
         }
+    }
+    if want_interval {
+        out.usage_error.get_or_insert(UsageError::IntervalMissing);
+    }
+    // 옵션끼리의 충돌: 슬라이드쇼 옵션은 `--slideshow`·`--kiosk` 없이는 뜻이 없고, 키오스크는 보여 줄 경로가 있어야 한다.
+    if !out.show.autostart() {
+        for (given, flag) in [
+            (out.show.interval_tenths.is_some(), "--interval"),
+            (out.show.random, "--random"),
+            (out.show.no_loop, "--no-loop"),
+        ] {
+            if given {
+                out.usage_error.get_or_insert(UsageError::Requires(flag));
+            }
+        }
+    }
+    if out.show.kiosk && out.open.is_none() {
+        out.usage_error.get_or_insert(UsageError::KioskNeedsPath);
     }
     out
 }
@@ -835,5 +977,164 @@ mod tests {
             run_with_timeout(Path::new("/definitely/not/here"), &[], timeout),
             None
         );
+    }
+
+    // ---- 슬라이드쇼·키오스크(M14) ----
+
+    #[test]
+    fn slideshow_options_combine_and_the_interval_snaps_to_tenths() {
+        let a = args(&[
+            "--slideshow",
+            "--interval",
+            "2.54",
+            "--random",
+            "--no-loop",
+            "/pics",
+        ]);
+        assert_eq!(a.usage_error, None);
+        assert_eq!(a.open, Some(PathBuf::from("/pics")));
+        assert_eq!(
+            a.show,
+            ShowArgs {
+                slideshow: true,
+                kiosk: false,
+                interval_tenths: Some(25),
+                random: true,
+                no_loop: true,
+            }
+        );
+        let k = args(&["--kiosk", "/pics"]);
+        assert_eq!(k.usage_error, None);
+        assert!(k.show.kiosk && k.show.autostart());
+        // 옵션 순서와 경로 위치는 상관없다. `--interval` 값 0.1과 600은 경계로 통과한다.
+        let b = args(&["/pics", "--interval", "0.1", "--kiosk"]);
+        assert_eq!(
+            (b.usage_error.clone(), b.show.interval_tenths),
+            (None, Some(1))
+        );
+        assert_eq!(
+            args(&["--slideshow", "--interval", "600"])
+                .show
+                .interval_tenths,
+            Some(6000)
+        );
+        // `--interval`을 두 번 적으면 오류 없이 마지막 값을 쓴다(셸 별칭 위에 덧붙이는 흔한 관례. D-221에 기록). 뒤쪽이 틀리면 오류다.
+        let twice = args(&["--slideshow", "--interval", "3", "--interval", "4"]);
+        assert_eq!(
+            (twice.usage_error, twice.show.interval_tenths),
+            (None, Some(40))
+        );
+        let bad_last = args(&["--slideshow", "--interval", "3", "--interval", "0"]);
+        assert_eq!(
+            bad_last.usage_error,
+            Some(UsageError::IntervalBad("0".to_owned()))
+        );
+        // 슬라이드쇼 옵션이 없으면 기본 동작 그대로다.
+        let none = args(&["/pics"]);
+        assert_eq!(none.show, ShowArgs::default());
+        assert!(!none.show.autostart() && none.usage_error.is_none());
+    }
+
+    #[test]
+    fn out_of_range_or_unparsable_intervals_are_usage_errors_not_clamped() {
+        for bad in [
+            "0", "0.05", "-1", "600.1", "1e9", "abc", "", "NaN", "inf", "3초",
+        ] {
+            let a = args(&["--slideshow", "--interval", bad]);
+            assert_eq!(
+                a.usage_error,
+                Some(UsageError::IntervalBad(bad.to_owned())),
+                "{bad:?}"
+            );
+            assert_eq!(a.show.interval_tenths, None);
+        }
+        assert_eq!(
+            args(&["--slideshow", "--interval"]).usage_error,
+            Some(UsageError::IntervalMissing)
+        );
+        // 값 자리에 옵션이 오면 그것은 값으로 읽혀 오류다(조용히 삼키지 않는다).
+        assert_eq!(
+            args(&["--slideshow", "--interval", "--kiosk", "/p"]).usage_error,
+            Some(UsageError::IntervalBad("--kiosk".to_owned()))
+        );
+    }
+
+    #[test]
+    fn options_that_need_a_slideshow_conflict_without_one_and_the_kiosk_needs_a_path() {
+        assert_eq!(
+            args(&["--interval", "5"]).usage_error,
+            Some(UsageError::Requires("--interval"))
+        );
+        assert_eq!(
+            args(&["--random"]).usage_error,
+            Some(UsageError::Requires("--random"))
+        );
+        assert_eq!(
+            args(&["--no-loop", "/p"]).usage_error,
+            Some(UsageError::Requires("--no-loop"))
+        );
+        assert_eq!(
+            args(&["--kiosk"]).usage_error,
+            Some(UsageError::KioskNeedsPath)
+        );
+        assert_eq!(
+            args(&["--kiosk", "--random"]).usage_error,
+            Some(UsageError::KioskNeedsPath)
+        );
+        // `--` 뒤는 모두 경로다: 옵션처럼 보여도 옵션이 아니다.
+        let a = args(&["--", "--kiosk"]);
+        assert_eq!(a.usage_error, None);
+        assert_eq!(a.open, Some(PathBuf::from("--kiosk")));
+        assert!(!a.show.kiosk);
+    }
+
+    #[test]
+    fn the_run_options_ride_on_top_of_the_saved_settings_without_changing_them() {
+        use tailview_core::slideshow::{Order, SlideshowSettings};
+        let saved = SlideshowSettings {
+            interval_tenths: 50,
+            looping: true,
+            order: Order::Sequential,
+            wait_anim: false,
+            show_progress: false,
+        };
+        let none = ShowArgs::default().apply(saved);
+        assert_eq!(none, saved);
+        let a = args(&["--slideshow", "--interval", "1.5", "--random", "--no-loop"]).show;
+        let got = a.apply(saved);
+        assert_eq!(
+            got,
+            SlideshowSettings {
+                interval_tenths: 15,
+                looping: false,
+                order: Order::Random,
+                ..saved
+            }
+        );
+        // 저장된 반복 끄기를 명령줄이 켜지는 않는다(`--no-loop`만 있고 `--loop`는 없다).
+        let off = SlideshowSettings {
+            looping: false,
+            ..saved
+        };
+        assert!(!ShowArgs::default().apply(off).looping);
+    }
+
+    #[test]
+    fn usage_messages_are_translated_escape_control_characters_and_end_with_the_usage_line() {
+        let e = UsageError::IntervalBad("\u{1b}[31m\u{202e}x\u{7}\n".to_owned());
+        for lang in [Lang::Ko, Lang::En] {
+            let m = usage_message(lang, &e);
+            assert!(!m.chars().any(|c| c.is_control() && c != '\n'), "{m:?}");
+            assert_eq!(m.matches('\n').count(), 1, "오류 줄 + 사용법 줄: {m:?}");
+            assert!(m.contains("\\x1b[31m\\u{202e}x\\x07\\n"), "{m:?}");
+            assert!(m.contains("--interval"));
+        }
+        assert!(usage_message(Lang::Ko, &UsageError::KioskNeedsPath).contains("사용법:"));
+        assert!(
+            usage_message(Lang::En, &UsageError::Requires("--random"))
+                .contains("--random must be used with")
+        );
+        assert_eq!(escape_control("a\tb"), "a\\tb");
+        assert_eq!(escape_control("평범한 이름.png"), "평범한 이름.png");
     }
 }

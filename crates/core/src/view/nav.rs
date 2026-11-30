@@ -114,6 +114,7 @@ impl Viewer {
         let mut line = self.list_status_line(lang)?;
         for extra in [
             self.animation_text(lang),
+            self.slideshow_text(lang),
             self.scanning
                 .map(|n| tr(lang, MsgKey::Scanning, &[("count", &n.to_string())])),
             // D-83(D-72 결정): 웹툰에서 현재 장이 아닌 장의 열기 실패는 상태 줄에 개수로 알린다.

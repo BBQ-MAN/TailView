@@ -67,6 +67,12 @@ impl Viewer {
             .map(|a| &a.state)
     }
 
+    /// 슬라이드쇼용: 리드가 재생할 수 있는 애니메이션이면 `Some(한 바퀴를 끝냈거나 멈췄는가)`, 아니면 `None`.
+    pub(super) fn lead_cycle_done(&self) -> Option<bool> {
+        let a = self.lead_anim().filter(|a| a.active)?;
+        Some(a.playback.passes() >= 1 || !a.playback.is_playing())
+    }
+
     /// 리드(현재) 쪽의 재생 상태.
     fn lead_anim(&self) -> Option<&AnimState> {
         self.slot_of(self.source.as_ref())

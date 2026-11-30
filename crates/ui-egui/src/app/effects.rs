@@ -215,6 +215,14 @@ impl ViewerApp {
     /// 놓은 파일들. 하나(일반)는 열기(폴더면 첫 이미지), 여럿이거나 Shift면 작업 스레드에서 항목으로 만들어
     /// `Command::Drop`으로 새 목록(`append`=false) 또는 현재 목록에 추가(Shift)한다.
     pub(super) fn handle_drop(&mut self, paths: Vec<PathBuf>, shift: bool) {
+        // 키오스크에서는 끌어다 놓기를 받지 않는다(열 파일을 읽기 전에 막는다. 같은 허용 목록: `Viewer::kiosk_allows`).
+        let probe = Command::Drop {
+            entries: Vec::new(),
+            append: shift,
+        };
+        if !self.viewer.kiosk_allows(&probe) {
+            return;
+        }
         if let ([only], false) = (paths.as_slice(), shift) {
             return self.open_path(only.clone());
         }

@@ -73,6 +73,8 @@ pub struct Settings {
     pub convert_presets: Vec<crate::convert::ResizePreset>,
     /// 일괄 변환 대화상자의 마지막 옵션(M13b). 원본 삭제·덮어쓰기는 기억하지 않는다(늘 안전한 값에서 시작).
     pub convert_last: crate::convert::ConvertOptions,
+    /// 슬라이드쇼 기본값(M14): 간격·반복·순서·애니메이션 대기·진행 막대. 읽을 때 간격은 범위로 깎는다.
+    pub slideshow: crate::slideshow::SlideshowSettings,
 }
 
 impl Default for Settings {
@@ -97,6 +99,7 @@ impl Default for Settings {
             display_profile: None,
             convert_presets: Vec::new(),
             convert_last: crate::convert::ConvertOptions::new(crate::convert::OutFormat::Png),
+            slideshow: crate::slideshow::SlideshowSettings::default(),
         }
     }
 }
@@ -330,6 +333,7 @@ impl Settings {
         s.display_profile = get("display_profile")
             .filter(|v| line_safe(v) && Path::new(v).is_absolute())
             .map(PathBuf::from);
+        s.slideshow = crate::slideshow::SlideshowSettings::parse(&get);
         s.parse_files(&pairs);
         s.parse_presets(&pairs);
         s.parse_convert_last(&pairs);
@@ -388,6 +392,7 @@ impl Settings {
         );
         take(&mut self.window, &base.window, &disk.window);
         take(&mut self.view, &base.view, &disk.view);
+        take(&mut self.slideshow, &base.slideshow, &disk.slideshow);
         take(&mut self.files, &base.files, &disk.files);
         take(
             &mut self.convert_last,
@@ -506,6 +511,8 @@ impl Settings {
         if let Some(t) = self.display_profile.as_deref().and_then(path_text) {
             line("display_profile", t.to_owned());
         }
+        self.slideshow
+            .write(&mut |k, v| out.push_str(&format!("{k} = {v}\n")));
         self.files_text(&mut out);
         self.presets_text(&mut out);
         self.convert_last_text(&mut out);

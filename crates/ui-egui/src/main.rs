@@ -6,7 +6,9 @@ use std::process::ExitCode;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use tailview_core::Lang;
-use tailview_ui::cli::{parse_args, session_settings, start_lang_with};
+use tailview_ui::cli::{
+    escape_control, parse_args, session_settings, start_lang, start_lang_with, usage_message,
+};
 use tailview_ui::crash::{run_guarded, silence_panic_messages};
 use tailview_ui::{app, window_title};
 
@@ -25,8 +27,14 @@ fn main() -> ExitCode {
     silence_panic_messages();
     let start = Instant::now();
     let args = parse_args(std::env::args_os().skip(1));
+    // 사용법 오류(--interval 값·옵션 충돌 등)는 창을 열지 않고 종료 코드 2로 끝낸다. 사용자가 적은 값은 제어 문자를 이스케이프해 낸다.
+    if let Some(error) = &args.usage_error {
+        let (lang, _) = start_lang();
+        eprintln!("{}", usage_message(lang, error));
+        return ExitCode::from(2);
+    }
     for option in &args.unknown {
-        eprintln!("tailview: unknown option {option}");
+        eprintln!("tailview: unknown option {}", escape_control(option));
     }
     // 설정은 한 번 읽는다(없거나 망가졌으면 기본값). 경로는 어디에도 찍지 않는다. `--control`·벤치는 사용자 설정을
     // 읽지도 쓰지도 않는다(`TAILVIEW_SETTINGS_DIR`가 있으면 그 폴더만). 쓸 수 없는 파일은 덮어쓰지 않는다.
@@ -52,6 +60,10 @@ fn run(
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(&title)
         .with_inner_size([w as f32, h as f32]);
+    // 키오스크는 처음부터 전체 화면·테두리 없음(창이 떴다가 바뀌는 깜박임이 없게).
+    if args.show.kiosk {
+        viewport = viewport.with_fullscreen(true).with_decorations(false);
+    }
     // 창 아이콘(assets/icon-256.png, scripts/make-icons.sh가 원본에서 만든다). 못 읽어도 기본 아이콘으로 계속한다.
     if let Ok(icon) =
         eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png"))

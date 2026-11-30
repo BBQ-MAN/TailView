@@ -6,6 +6,7 @@
       control_client.py thumbs <포트> <토큰파일> <경로> <출력.png> <filled|mixed>   (썸네일: 열고 패널이 `filled`=보이는 칸이 모두 그려짐 / `mixed`=그려진 칸·만드는 중인 칸·실패 칸이 함께 보일 때 찍는다)
       control_client.py files <포트> <토큰파일> <경로> <출력.png> <rename|delete_permanent|bookmarks|settings|none>   (파일 관리 창: 앱을 `--ui`로 띄운다)
       control_client.py convert <포트> <토큰파일> <사진> <출력.png> <options|result|running> <작업 폴더>   (일괄 변환 대화상자: 앱을 `--ui convert`로 띄운다)
+      control_client.py show <포트> <토큰파일> <출력.png> <playing|kiosk> <초>   (슬라이드쇼: 앱을 `--slideshow`/`--kiosk`로 띄워 둔다. 재생이 시작되고 <초> 지난 뒤 찍는다. kiosk면 `file.open`이 거부되는지도 본다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -271,7 +272,33 @@ def convert(port, token_file, path, out, mode, work):
     sys.exit(__doc__)
 
 
+def show(port, token_file, out, mode, seconds):
+    ch = Channel(port, token_file)
+    deadline = time.time() + 30
+    while True:
+        st = ch.call({"cmd": "state"})["state"]
+        sl = st["slideshow"]
+        if sl["state"] == "playing" and st["has_image"] and st["position"] and st["position"][1] >= 2:
+            break
+        if time.time() > deadline:
+            sys.exit(f"슬라이드쇼가 시작되지 않음: {st}")
+        time.sleep(0.05)
+    if mode == "kiosk":
+        # 허용 목록 밖의 명령은 제어 채널에서도 거부된다.
+        for cmd in ({"cmd": "file.open", "arg": "/etc/hosts"}, {"cmd": "view.zoom_in"}, {"cmd": "file.close"}):
+            r = ch.call(cmd)
+            print(json.dumps({"cmd": cmd["cmd"], "reply": r}, ensure_ascii=False))
+            if r.get("ok"):
+                sys.exit(f"키오스크가 {cmd}를 막지 않음")
+    time.sleep(float(seconds))
+    r = ch.shot(out, delay=0.2)
+    st = ch.call({"cmd": "state"})["state"]
+    print(json.dumps({"png": out, "size": [r["width"], r["height"]], "slideshow": st["slideshow"], "file": st["file"]}, ensure_ascii=False))
+
+
 def main():
+    if len(sys.argv) == 7 and sys.argv[1] == "show":
+        return show(*sys.argv[2:7])
     if len(sys.argv) == 8 and sys.argv[1] == "convert":
         return convert(*sys.argv[2:8])
     if len(sys.argv) == 7 and sys.argv[1] == "files":

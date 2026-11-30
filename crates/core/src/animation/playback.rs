@@ -59,6 +59,10 @@ impl Playback {
     pub fn is_finished(&self) -> bool {
         !self.playing && self.passes > 0 && self.index + 1 >= self.count() && self.loops_done()
     }
+    /// 끝까지 지나간 횟수(슬라이드쇼가 "한 바퀴 끝남"을 안다).
+    pub fn passes(&self) -> u32 {
+        self.passes
+    }
     /// 다음 프레임으로 넘어갈 때(멈췄으면 `None`). UI가 이때 다시 그리게 예약한다.
     pub fn due(&self) -> Option<Instant> {
         self.playing.then_some(self.due)

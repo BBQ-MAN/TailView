@@ -283,6 +283,7 @@ mod meta;
 mod nav;
 mod options;
 mod prefs;
+mod show;
 mod spread;
 mod thumbs;
 mod watch;

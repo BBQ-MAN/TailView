@@ -152,6 +152,27 @@ impl ViewerApp {
         })
     }
 
+    /// 슬라이드쇼·키오스크 상태(읽기 전용).
+    fn slideshow_state_json(&self) -> Value {
+        let v = &self.viewer;
+        let show = v.slideshow();
+        let cfg = show.settings();
+        json!({
+            "state": format!("{:?}", show.run_state()).to_lowercase(),
+            "armed": show.is_armed(),
+            "interval_tenths": cfg.interval_tenths,
+            "looping": cfg.looping,
+            "order": format!("{:?}", cfg.order).to_lowercase(),
+            "wait_anim": cfg.wait_anim,
+            "show_progress": cfg.show_progress,
+            "progress": v.slideshow_progress(),
+            "text": v.slideshow_text(self.lang),
+            "kiosk": v.kiosk_active(),
+            "fullscreen": v.fullscreen().is_active(),
+            "awake": self.keeping_awake(),
+        })
+    }
+
     /// 상태 요약(제어 채널 `state`).
     pub(super) fn state_json(&self) -> Value {
         let v = &self.viewer;
@@ -178,6 +199,8 @@ impl ViewerApp {
             "files": self.files_state_json(),
             // 일괄 변환 대화상자(M13b): 열림·단계·진행·칸 값·결과. 읽기 전용(칸 채우기·시작·취소는 별도 요청).
             "convert": self.convert_state_json(),
+            // 슬라이드쇼·키오스크(M14): 상태·설정·진행·상태 문구·화면 보호기 막기. 읽기 전용(슬라이드쇼 명령은 원격 불가).
+            "slideshow": self.slideshow_state_json(),
             "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
             // 웹툰(M5b): 스크롤 위치(논리 px)·줄 전체 길이(추정 포함)·이미지를 쥔 장 수. 웹툰이 아니면 null.
             "webtoon": v.webtoon_scroll().map(|(y, total)| json!({ "y": y, "total": total, "resident": v.webtoon_resident() })),
@@ -204,6 +227,17 @@ impl ViewerApp {
         })
     }
 
+    /// 키오스크가 이 요청을 거부하는가: 명령은 코어의 허용 목록(`Viewer::kiosk_allows`) 하나가 정하고, 일괄 변환 요청은 모두 막는다.
+    pub(super) fn kiosk_refuses(&self, request: &Request) -> bool {
+        match request {
+            Request::Execute(command) => !self.viewer.kiosk_allows(command),
+            Request::ConvertSet(_) | Request::ConvertStart | Request::ConvertCancel => {
+                self.viewer.kiosk_active()
+            }
+            Request::State | Request::Screenshot => false,
+        }
+    }
+
     /// 쌓인 요청을 처리한다.
     pub(super) fn poll_control(&mut self, ctx: &egui::Context) {
         let mut calls = Vec::new();
@@ -218,6 +252,10 @@ impl ViewerApp {
         }
         for call in calls {
             match call.request {
+                // 키오스크: 제어 채널도 같은 허용 목록을 지난다(`file.open`·일괄 변환 포함).
+                ref request if self.kiosk_refuses(request) => {
+                    let _ = call.reply.send(Reply::Rejected("kiosk"));
+                }
                 Request::Execute(Command::Open(path)) => {
                     self.open_path(path);
                     let _ = call.reply.send(Reply::Done);

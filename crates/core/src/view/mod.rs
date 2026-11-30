@@ -25,6 +25,7 @@ mod meta_view;
 mod nav;
 mod options;
 mod random;
+mod show;
 pub mod spread;
 mod spread_view;
 mod thumbs;
@@ -236,6 +237,9 @@ pub struct Viewer {
     picker: Option<thumbs::Picker>,
     /// 파일 관리(M8)의 상태: 설정·이름 바꾸기 창·북마크·돌고 있는 작업(`fileops.rs`).
     fm: fileops::FileState,
+    /// 슬라이드쇼(M14)의 타이머·설정(`show.rs`)과 키오스크 모드(세션 한정).
+    show: crate::slideshow::Slideshow,
+    kiosk: bool,
 }
 
 impl Default for Viewer {
@@ -297,6 +301,8 @@ impl Viewer {
             default_sort: crate::collection::Sort::default(),
             picker: None,
             fm: fileops::FileState::default(),
+            show: crate::slideshow::Slideshow::new(crate::slideshow::SlideshowSettings::default()),
+            kiosk: false,
         }
     }
 
@@ -573,7 +579,28 @@ impl Viewer {
 
     /// 명령을 실행하고 UI·OS가 할 일을 돌려준다. 보기 명령은 이미지가 없으면 아무 일도 하지 않는다.
     /// 삭제 확인이 떠 있는 동안에는 확인·취소(와 열기·닫기·끝내기)만 받는다.
+    /// 키오스크면 허용 목록(`slideshow::kiosk::allows`) 밖의 명령은 아무 일도 하지 않는다: 키·메뉴·제어 채널·끌어 놓기가 모두
+    /// 이 지점을 지나므로 UI에서 숨기기만 하는 것이 아니다. 앱 안에서 스스로 시작하는 일(처음 열기·재시도)은 `execute_trusted`.
     pub fn execute(&mut self, command: Command) -> Vec<Effect> {
+        if !self.kiosk_allows(&command) {
+            return Vec::new();
+        }
+        self.run_command(command)
+    }
+
+    /// 앱이 스스로 하는 일(명령줄이 가리킨 것 열기·빈 폴더 재시도·시작 때 전체 화면)을 위한 실행: 키오스크 허용 목록을 거치지 않는다.
+    /// 사용자 입력 경로에서는 부르지 않는다. 임의의 명령을 우회시키지 못하게 `Open`·`Drop`·`ToggleFullscreen`만 받는다.
+    pub fn execute_trusted(&mut self, command: Command) -> Vec<Effect> {
+        if !matches!(
+            command,
+            Command::Open(_) | Command::Drop { .. } | Command::ToggleFullscreen
+        ) {
+            return Vec::new();
+        }
+        self.run_command(command)
+    }
+
+    fn run_command(&mut self, command: Command) -> Vec<Effect> {
         let effects = self.execute_command(command);
         self.webtoon_refresh();
         effects
@@ -695,6 +722,16 @@ impl Viewer {
             | Command::PasteOpen
             | Command::SaveVisible
             | Command::SaveVisibleTo { .. }) => return self.files_execute(c),
+            c @ (Command::ToggleSlideshow
+            | Command::SlideshowPause
+            | Command::SlideshowIntervalUp
+            | Command::SlideshowIntervalDown
+            | Command::SlideshowInterval(_)
+            | Command::ToggleSlideshowLoop
+            | Command::ToggleSlideshowOrder
+            | Command::ToggleSlideshowProgress
+            | Command::ToggleSlideshowAnimWait
+            | Command::KioskQuit) => return self.show_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
             Command::ConvertOpen => self.convert_open = true,
@@ -843,6 +880,8 @@ mod meta_tests;
 mod nav_tests;
 #[cfg(test)]
 mod options_tests;
+#[cfg(test)]
+mod show_tests;
 #[cfg(test)]
 mod spread_anim_tests;
 #[cfg(test)]

@@ -22,6 +22,7 @@ mod help;
 mod meta;
 mod pages;
 mod prefs;
+mod show;
 mod thumbs;
 mod watch;
 mod webtoon;
@@ -31,6 +32,7 @@ use crate::clip::{ClipboardPort, SystemClipboard};
 use crate::renderer::{self, SLOT_COUNT, UploadFailure, take_failure};
 use crate::system::{self, LaunchSpec};
 use eframe::egui::{self, Color32};
+pub use show::KeepAwakeStarter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -153,6 +155,18 @@ pub struct ViewerApp {
     pending_editor_pick: bool,
     /// 마지막으로 본 `Viewer::list_revision`.
     seen_list_rev: u64,
+    /// 슬라이드쇼 설정 중 마지막으로 설정(`settings.slideshow`)에 옮긴 값(명령줄이 덮은 값은 바꿀 때까지 저장하지 않는다).
+    show_seen: tailview_core::slideshow::SlideshowSettings,
+    /// 키오스크 실행 상태(종료 키·재시도 시계). 키오스크인지는 코어 `Viewer::kiosk_active`가 유일한 진실이다.
+    kiosk: show::KioskState,
+    /// 재생 중 화면 보호기를 막는 함수(제품 경로만 꽂는다)와 막고 있는 동안의 값.
+    pub keep_awake_start: Option<KeepAwakeStarter>,
+    keep_awake: Option<tailview_core::convert::KeepAwake>,
+    /// 시험의 슬라이드쇼 시계는 만든 때(`show_base`)에서 시험이 흘린 만큼(`skew`)만 간다: 실제 시간이 새어 들지 않아 부하에도 결정적이다.
+    #[cfg(test)]
+    show_base: Instant,
+    #[cfg(test)]
+    skew: Duration,
     /// `--ui`: 이미지가 뜨면 한 번 열 창(스크린샷용).
     #[cfg(feature = "control")]
     ui_shot: Option<String>,
@@ -242,6 +256,9 @@ impl ViewerApp {
         settings: Settings,
         settings_dir: Option<PathBuf>,
     ) -> Self {
+        // 키오스크는 세션 한정: 설정 파일을 쓰지 않는다(저장 폴더 없음 = 설정·북마크·섬네일 디스크 캐시·최근 기록 모두 저장 안 함).
+        let show_args = args.show.clone();
+        let settings_dir = if show_args.kiosk { None } else { settings_dir };
         let wake_ctx = ctx.clone();
         let waker: Waker = Arc::new(move || wake_ctx.request_repaint());
         // 서비스와 뷰어(캐시·GPU 바이트)가 같은 예산을 쓴다.
@@ -273,7 +290,24 @@ impl ViewerApp {
         viewer.set_sort(settings.sort);
         // "폴더 이동 시 정렬 유지"를 끈 경우 다음 폴더가 이 정렬로 열린다(시작 때의 설정 값; 이후 손으로 고른 정렬이 아니다).
         viewer.set_default_sort(settings.sort);
-        viewer.set_options(settings.view_options());
+        let mut options = settings.view_options();
+        if show_args.kiosk {
+            // 컨트롤 바·섬네일 띠·스크롤바·요약 없음, 웹툰·두 쪽 보기 없음(슬라이드쇼를 못 돌린다), 새 파일이 생기면 반영(폴더 감시).
+            options.zoom_controls = false;
+            options.thumb_strip = false;
+            options.scrollbars = false;
+            options.meta_summary = false;
+            options.webtoon = false;
+            options.spread = false;
+            options.watch_folder = true;
+            viewer.set_kiosk(true);
+        }
+        viewer.set_options(options);
+        let show_settings = show_args.apply(settings.slideshow);
+        viewer.set_slideshow_settings(show_settings);
+        if show_args.autostart() {
+            viewer.slideshow_arm();
+        }
         viewer.set_file_settings(settings.files.clone());
         viewer.set_limits(settings.limits());
         // 복사·저장이 `Display` 모드의 모니터 색공간 픽셀을 sRGB로 되돌리게 한다(D-197).
@@ -323,6 +357,14 @@ impl ViewerApp {
             pending_save: None,
             pending_editor_pick: false,
             seen_list_rev: 0,
+            show_seen: show_settings,
+            kiosk: show::KioskState::default(),
+            keep_awake_start: None,
+            keep_awake: None,
+            #[cfg(test)]
+            show_base: Instant::now(),
+            #[cfg(test)]
+            skew: Duration::ZERO,
             #[cfg(feature = "control")]
             ui_shot: None,
             launcher: Arc::new(system::spawn),
@@ -382,8 +424,16 @@ impl ViewerApp {
             app.open_picker = args.picker;
             app.ui_shot = args.ui_shot.clone();
         }
+        if show_args.kiosk {
+            // 창이 뜨면 전체 화면·테두리 없음(앱이 스스로 하는 일이라 허용 목록을 거치지 않는다). 커서는 항상 숨긴다.
+            let effects = app.viewer.execute_trusted(Command::ToggleFullscreen);
+            app.apply(effects);
+            app.apply(vec![tailview_core::Effect::SetDecorations(false)]);
+            app.kiosk.root.clone_from(&initial);
+        }
+        // 앱이 스스로 하는 처음 열기: 키오스크 허용 목록을 거치지 않는다.
         if let Some(path) = initial {
-            app.open_path(path);
+            app.open_path_trusted(path);
         }
         app
     }
@@ -435,6 +485,15 @@ impl ViewerApp {
     /// 파일 또는 폴더를 연다. 폴더면 첫 이미지 하나(코어 `find_first_image`).
     /// 거부 경로(UNC·장치)는 파일 시스템을 만지기 전에 첫 줄에서 막고, 나머지 판별은 해석 스레드가 한다.
     pub fn open_path(&mut self, path: PathBuf) {
+        // 사용자 쪽 입구(열기 대화상자·최근 폴더·끌어 놓기·제어 채널)다: 키오스크의 허용 목록(`Command::Open`은 막힘)이 여기서도 막는다.
+        if !self.viewer.kiosk_allows(&Command::Open(path.clone())) {
+            return;
+        }
+        self.open_path_trusted(path);
+    }
+
+    /// `open_path`에서 키오스크 검사만 뺀 것: 앱이 스스로 여는 것(시작 때 명령줄 경로·키오스크의 빈 폴더 재시도)만 쓴다.
+    pub(super) fn open_path_trusted(&mut self, path: PathBuf) {
         if is_rejected_path(&path) {
             let error = ViewerError::new(ErrorKind::BadPath, "path not allowed");
             return self.fail_open(path, error);
@@ -465,7 +524,7 @@ impl ViewerApp {
         match spawned {
             Ok(_) => self.resolving = Some(Resolving { path, rx, cancel }),
             // 스레드를 못 만들면 파일로 보고 그대로 연다(디코드 워커가 오류를 낸다).
-            Err(_) => self.run(Command::Open(path)),
+            Err(_) => self.run_trusted(Command::Open(path)),
         }
     }
 
@@ -483,11 +542,11 @@ impl ViewerApp {
         };
         self.resolving = None;
         match target {
-            Ok(Target::File(file)) => self.run(Command::Open(file)),
+            Ok(Target::File(file)) => self.run_trusted(Command::Open(file)),
             // 압축은 놓은 묶음처럼 새 목록으로 연다: 정렬된 첫 이미지가 뜬다.
             Ok(Target::Archive(archive)) => {
                 let skipped = archive.skipped_total();
-                self.run(Command::Drop {
+                self.run_trusted(Command::Drop {
                     entries: archive.into_entries(),
                     append: false,
                 });
@@ -505,13 +564,26 @@ impl ViewerApp {
         if let Some(old) = self.resolving.take() {
             old.cancel.cancel();
         }
-        let _ = self.viewer.execute(Command::Open(path.clone()));
+        let _ = self.viewer.execute_trusted(Command::Open(path.clone()));
         self.viewer.on_failed(&SourceId::File { path }, error);
         self.service.set_demand(Demand::default());
     }
 
-    /// 명령을 실행하고 UI·OS가 할 일을 처리한다.
+    /// 명령을 실행하고 UI·OS가 할 일을 처리한다. 키·메뉴·제어 채널·끌어 놓기가 모두 이 길이라 키오스크의 허용 목록이 여기서도 먼저
+    /// 막는다(막힌 명령은 부수 효과 — 스캔 취소 같은 것 — 도 없다).
     pub fn run(&mut self, command: Command) {
+        if !self.viewer.kiosk_allows(&command) {
+            return;
+        }
+        self.run_checked(command, false);
+    }
+
+    /// 앱이 스스로 하는 일(경로 해석이 끝나 열기, 처음 열기)을 위한 실행: 키오스크 허용 목록을 거치지 않는다. 사용자 입력에서는 부르지 않는다.
+    fn run_trusted(&mut self, command: Command) {
+        self.run_checked(command, true);
+    }
+
+    fn run_checked(&mut self, command: Command, trusted: bool) {
         // 변환이 도는 중의 닫기는 닫지 않고 취소 확인을 묻는다(M13b).
         if matches!(command, Command::ConvertClose) && self.convert_close_gate() {
             return;
@@ -550,7 +622,11 @@ impl ViewerApp {
         let convert_opening = matches!(command, Command::ConvertOpen);
         let convert_closing = matches!(command, Command::ConvertClose);
         let was_convert_open = self.viewer.convert_open();
-        let effects = self.viewer.execute(command);
+        let effects = if trusted {
+            self.viewer.execute_trusted(command)
+        } else {
+            self.viewer.execute(command)
+        };
         self.apply(effects);
         if convert_opening && !was_convert_open && self.viewer.convert_open() {
             self.convert_on_open();
@@ -615,6 +691,7 @@ impl ViewerApp {
             .show(ui, |ui| self.canvas(ui));
         self.overlays(&ctx);
         self.end_frame(&ctx);
+        self.schedule_show_repaint(&ctx);
         #[cfg(feature = "control")]
         {
             let took = started.elapsed();
@@ -654,6 +731,7 @@ impl ViewerApp {
         self.poll_fileop();
         self.poll_bg();
         self.poll_convert(ctx);
+        self.drive_show(ctx, self.show_now());
         self.retry_temp_cleanup();
         self.sync_list_revision();
         self.meta_begin_frame();
@@ -706,6 +784,10 @@ impl ViewerApp {
 
     /// 오류·알림 배너.
     fn banners(&mut self, ui: &mut egui::Ui) {
+        // 키오스크는 오류·알림 배너를 띄우지 않는다(오류 대화상자로 멈추지 않고 건너뛰거나 기다린다).
+        if self.is_kiosk() {
+            return;
+        }
         let lang = self.lang;
         if let Some(error) = self.viewer.error().cloned() {
             let message = error.message(lang);
@@ -753,7 +835,14 @@ impl ViewerApp {
         }
         self.run_file_dialogs();
         if std::mem::take(&mut self.quit_requested) {
+            self.kiosk.exiting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if self.is_kiosk()
+            && !self.kiosk.exiting
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            // 키오스크: 창 닫기 요청(Alt+F4 등)은 종료 키(Ctrl+Shift+Q·Alt+Shift+Q·Esc 길게)가 아니면 무시한다.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
 
@@ -800,7 +889,8 @@ impl ViewerApp {
                 || i.pointer.any_pressed()
                 || i.smooth_scroll_delta != egui::Vec2::ZERO
         });
-        if self.viewer.update_cursor(now, moved) {
+        // 키오스크는 커서를 늘 숨긴다(전시 화면에 남은 마우스 포인터가 없게).
+        if self.viewer.update_cursor(now, moved) || self.is_kiosk() {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
         if let Some(wait) = self.viewer.time_until_cursor_hide(now) {
@@ -871,6 +961,8 @@ pub fn from_creation(
     settings: Settings,
     settings_dir: Option<PathBuf>,
 ) -> Result<ViewerApp, String> {
+    // 키오스크는 설정 파일을 쓰지 않으므로 썸네일 디스크 캐시 같은 저장도 하지 않는다.
+    let settings_dir = settings_dir.filter(|_| !args.show.kiosk);
     let state = cc
         .wgpu_render_state
         .as_ref()
@@ -890,6 +982,10 @@ pub fn from_creation(
     );
     app.thumbs
         .set_disk_dir(thumb_cache_dir(persist, &|k| std::env::var_os(k)));
+    // 제품 경로만 슬라이드쇼 중 화면 보호기를 막는다(`TAILVIEW_KEEP_AWAKE=0`이면 끈다).
+    if std::env::var("TAILVIEW_KEEP_AWAKE").as_deref() != Ok("0") {
+        app.keep_awake_start = Some(tailview_core::convert::KeepAwake::start_display);
+    }
     if let Some(rx) = os_lang {
         app.follow_os_lang(rx);
     }

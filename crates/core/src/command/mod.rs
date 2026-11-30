@@ -200,6 +200,19 @@ pub enum Command {
     /// 일괄 변환 대화상자(M13b, 모두 원격 불가): 열기·닫기. 닫기는 도는 변환이 있으면 UI가 취소 확인을 먼저 묻는다.
     ConvertOpen,
     ConvertClose,
+    /// 슬라이드쇼(M14, 모두 원격 불가): 시작·정지, 일시정지·재개, 간격 올리기·내리기, 간격을 `n`초(1~9)로, 반복·순서(순서대로 ↔
+    /// 무작위)·진행 막대·애니메이션 한 바퀴 대기 켜고 끄기.
+    ToggleSlideshow,
+    SlideshowPause,
+    SlideshowIntervalUp,
+    SlideshowIntervalDown,
+    SlideshowInterval(u8),
+    ToggleSlideshowLoop,
+    ToggleSlideshowOrder,
+    ToggleSlideshowProgress,
+    ToggleSlideshowAnimWait,
+    /// 키오스크에서만 앱을 끝낸다(Ctrl+Shift+Q·Alt+Shift+Q·Esc 길게; macOS는 Cmd+Shift+Q가 OS 로그아웃 키라 앱에 오지 않는다). 키오스크가 아니면 아무 일도 하지 않는다.
+    KioskQuit,
 }
 
 impl Command {
@@ -371,6 +384,24 @@ impl Command {
             Self::SaveVisibleTo { .. } => "file.save_visible_to",
             Self::ConvertOpen => "convert.open",
             Self::ConvertClose => "convert.close",
+            Self::ToggleSlideshow => "show.toggle",
+            Self::SlideshowPause => "show.pause",
+            Self::SlideshowIntervalUp => "show.interval_up",
+            Self::SlideshowIntervalDown => "show.interval_down",
+            Self::SlideshowInterval(1) => "show.interval_1",
+            Self::SlideshowInterval(2) => "show.interval_2",
+            Self::SlideshowInterval(3) => "show.interval_3",
+            Self::SlideshowInterval(4) => "show.interval_4",
+            Self::SlideshowInterval(5) => "show.interval_5",
+            Self::SlideshowInterval(6) => "show.interval_6",
+            Self::SlideshowInterval(7) => "show.interval_7",
+            Self::SlideshowInterval(8) => "show.interval_8",
+            Self::SlideshowInterval(_) => "show.interval_9",
+            Self::ToggleSlideshowLoop => "show.loop",
+            Self::ToggleSlideshowOrder => "show.order",
+            Self::ToggleSlideshowProgress => "show.progress",
+            Self::ToggleSlideshowAnimWait => "show.anim_wait",
+            Self::KioskQuit => "kiosk.quit",
         })
     }
 }
@@ -580,6 +611,12 @@ fn convert_open_ok(v: &Viewer) -> bool {
 fn convert_is_open(v: &Viewer) -> bool {
     v.convert_open()
 }
+fn show_active(v: &Viewer) -> bool {
+    v.slideshow().is_active()
+}
+fn kiosk_on(v: &Viewer) -> bool {
+    v.kiosk_active()
+}
 fn bookmarks_open(v: &Viewer) -> bool {
     v.bookmark_cursor().is_some()
 }
@@ -726,6 +763,116 @@ pub static COMMANDS: &[CommandDef] = &[
         always,
         false,
         Command::HelpToggle
+    ),
+    // 슬라이드쇼(M14): 재생 중일 때만 Space(일시정지)·숫자 1~9(간격 초)·Shift+↑↓(간격)가 이 행들로 간다. 그 앞쪽에 있어야 같은 키의
+    // 애니메이션 재생·스크롤·위치 이동보다 먼저 걸리고, 재생이 아니면 꺼져 있어 기존 키가 그대로 동작한다.
+    row!(
+        "show.pause",
+        CmdSlideshowPause,
+        &[plain(Key::Space)],
+        show_active,
+        false,
+        Command::SlideshowPause
+    ),
+    row!(
+        "show.interval_up",
+        CmdSlideshowIntervalUp,
+        &[with(Key::Up, false, true, false)],
+        show_active,
+        false,
+        Command::SlideshowIntervalUp
+    ),
+    row!(
+        "show.interval_down",
+        CmdSlideshowIntervalDown,
+        &[with(Key::Down, false, true, false)],
+        show_active,
+        false,
+        Command::SlideshowIntervalDown
+    ),
+    row!(
+        "show.interval_1",
+        CmdSlideshowInterval1,
+        &[chord('1', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(1)
+    ),
+    row!(
+        "show.interval_2",
+        CmdSlideshowInterval2,
+        &[chord('2', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(2)
+    ),
+    row!(
+        "show.interval_3",
+        CmdSlideshowInterval3,
+        &[chord('3', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(3)
+    ),
+    row!(
+        "show.interval_4",
+        CmdSlideshowInterval4,
+        &[chord('4', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(4)
+    ),
+    row!(
+        "show.interval_5",
+        CmdSlideshowInterval5,
+        &[chord('5', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(5)
+    ),
+    row!(
+        "show.interval_6",
+        CmdSlideshowInterval6,
+        &[chord('6', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(6)
+    ),
+    row!(
+        "show.interval_7",
+        CmdSlideshowInterval7,
+        &[chord('7', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(7)
+    ),
+    row!(
+        "show.interval_8",
+        CmdSlideshowInterval8,
+        &[chord('8', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(8)
+    ),
+    row!(
+        "show.interval_9",
+        CmdSlideshowInterval9,
+        &[chord('9', false, false)],
+        show_active,
+        false,
+        Command::SlideshowInterval(9)
+    ),
+    row!(
+        "kiosk.quit",
+        CmdKioskQuit,
+        // macOS는 Cmd+Shift+Q를 OS가 로그아웃에 쓰므로 앱에 오지 않는다: 어디서나 되는 Alt+Shift+Q를 함께 둔다(Esc 길게도 있다).
+        &[
+            chord('q', true, true),
+            with(Key::Char('q'), false, true, true)
+        ],
+        kiosk_on,
+        false,
+        Command::KioskQuit
     ),
     // 파일 선택창(M6b)은 열려 있는 동안 방향·Home/End·Enter·Esc를 먼저 받는다(표 앞쪽).
     row!(
@@ -2066,6 +2213,46 @@ pub static COMMANDS: &[CommandDef] = &[
         false,
         Command::ConvertOpen
     ),
+    row!(
+        "show.toggle",
+        CmdSlideshow,
+        &[plain(Key::F(5))],
+        always,
+        false,
+        Command::ToggleSlideshow
+    ),
+    row!(
+        "show.loop",
+        CmdSlideshowLoop,
+        &[chord('l', false, true)],
+        always,
+        false,
+        Command::ToggleSlideshowLoop
+    ),
+    row!(
+        "show.order",
+        CmdSlideshowOrder,
+        &[chord('o', false, true)],
+        always,
+        false,
+        Command::ToggleSlideshowOrder
+    ),
+    row!(
+        "show.progress",
+        CmdSlideshowProgress,
+        &[chord('b', false, true)],
+        always,
+        false,
+        Command::ToggleSlideshowProgress
+    ),
+    row!(
+        "show.anim_wait",
+        CmdSlideshowAnimWait,
+        &[chord('w', false, true)],
+        always,
+        false,
+        Command::ToggleSlideshowAnimWait
+    ),
 ];
 
 /// id로 표의 행을 찾는다.
@@ -2161,4 +2348,4 @@ impl Keymap {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

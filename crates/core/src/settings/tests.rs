@@ -486,6 +486,11 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
         assert!(
             [
                 "version",
+                "slideshow_interval",
+                "slideshow_loop",
+                "slideshow_order",
+                "slideshow_wait_anim",
+                "slideshow_progress",
                 "group_files",
                 "library_1",
                 "library_2",
@@ -1160,4 +1165,66 @@ fn the_display_profile_path_round_trips_only_when_absolute_and_line_safe() {
         assert_eq!(p.display_profile, None, "{bad}");
     }
     assert!(!Settings::default().to_text().contains("display_profile"));
+}
+
+// ---- 슬라이드쇼(M14) ----
+
+#[test]
+fn slideshow_settings_survive_a_text_round_trip_and_default_when_absent() {
+    use crate::slideshow::{Order, SlideshowSettings};
+    let s = Settings {
+        slideshow: SlideshowSettings {
+            interval_tenths: 45,
+            looping: false,
+            order: Order::Random,
+            wait_anim: false,
+            show_progress: false,
+        },
+        ..Settings::default()
+    };
+    let text = s.to_text();
+    assert!(text.contains("slideshow_interval = 4.5\n"), "{text}");
+    assert_eq!(Settings::parse(&text).slideshow, s.slideshow);
+    // 옛 설정 파일(슬라이드쇼 줄 없음)은 기본값.
+    assert_eq!(
+        Settings::parse("version = 1\n").slideshow,
+        SlideshowSettings::default()
+    );
+}
+
+#[test]
+fn slideshow_settings_are_clamped_on_read_and_damage_means_defaults() {
+    use crate::slideshow::{DEFAULT_TENTHS, MAX_TENTHS, MIN_TENTHS, Order};
+    let read = |lines: &str| Settings::parse(&format!("version = 1\n{lines}")).slideshow;
+    assert_eq!(read("slideshow_interval = 1e9").interval_tenths, MAX_TENTHS);
+    assert_eq!(
+        read("slideshow_interval = 0.01").interval_tenths,
+        MIN_TENTHS
+    );
+    assert_eq!(read("slideshow_interval = -3").interval_tenths, MIN_TENTHS);
+    assert_eq!(read("slideshow_interval = 2.46").interval_tenths, 25);
+    for bad in ["", "abc", "NaN", "3,5", "3s"] {
+        assert_eq!(
+            read(&format!("slideshow_interval = {bad}")).interval_tenths,
+            DEFAULT_TENTHS,
+            "{bad:?}"
+        );
+    }
+    let d = read("slideshow_order = zigzag\nslideshow_loop = ???\nslideshow_progress = 2");
+    assert_eq!(d, crate::slideshow::SlideshowSettings::default());
+    assert_eq!(read("slideshow_order = random").order, Order::Random);
+}
+
+#[test]
+fn another_window_changing_only_the_slideshow_is_merged_and_ours_wins_when_we_changed_it() {
+    let base = Settings::default();
+    let mut disk = base.clone();
+    disk.slideshow.interval_tenths = 99;
+    let mut mine = base.clone();
+    mine.merge_external(&base, &disk);
+    assert_eq!(mine.slideshow.interval_tenths, 99);
+    let mut mine = base.clone();
+    mine.slideshow.interval_tenths = 11;
+    mine.merge_external(&base, &disk);
+    assert_eq!(mine.slideshow.interval_tenths, 11);
 }

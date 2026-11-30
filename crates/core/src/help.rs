@@ -153,4 +153,50 @@ mod tests {
             .unwrap();
         assert_eq!(close.keys, vec!["Esc".to_owned()]);
     }
+
+    #[test]
+    fn the_slideshow_and_kiosk_keys_are_in_the_help_table_with_their_labels_in_both_languages() {
+        let find = |rows: &[HelpRow], id: &str| {
+            rows.iter()
+                .find(|r| r.id.as_str() == id)
+                .map(|r| (r.label, r.keys.clone()))
+                .unwrap_or_else(|| panic!("도움말에 {id}가 없다"))
+        };
+        let ko = help_rows(Lang::Ko, "Ctrl");
+        let en = help_rows(Lang::En, "Ctrl");
+        let keys = |id: &str| find(&ko, id).1;
+        assert_eq!(keys("show.toggle"), ["F5"]);
+        assert_eq!(keys("show.pause"), ["Space"]);
+        assert_eq!(keys("show.interval_up"), ["Shift+↑"]);
+        assert_eq!(keys("show.interval_down"), ["Shift+↓"]);
+        assert_eq!(keys("show.loop"), ["Shift+L"]);
+        assert_eq!(keys("show.order"), ["Shift+O"]);
+        assert_eq!(keys("show.progress"), ["Shift+B"]);
+        assert_eq!(keys("show.anim_wait"), ["Shift+W"]);
+        assert_eq!(keys("kiosk.quit"), ["Ctrl+Shift+Q", "Alt+Shift+Q"]);
+        for n in 1..=9 {
+            assert_eq!(keys(&format!("show.interval_{n}")), [n.to_string()]);
+            assert!(
+                find(&ko, &format!("show.interval_{n}"))
+                    .0
+                    .contains(&format!("{n}초"))
+            );
+            assert!(
+                find(&en, &format!("show.interval_{n}"))
+                    .0
+                    .contains(&n.to_string())
+            );
+        }
+        assert!(
+            find(&ko, "kiosk.quit").0.contains("Esc"),
+            "Esc 길게 누르기도 안내한다"
+        );
+        for label in [find(&ko, "kiosk.quit").0, find(&en, "kiosk.quit").0] {
+            assert!(
+                label.contains("macOS") && label.contains("Alt+Shift+Q"),
+                "macOS는 Cmd+Shift+Q가 앱에 오지 않는다고 안내한다: {label}"
+            );
+        }
+        assert_ne!(find(&ko, "show.toggle").0, find(&en, "show.toggle").0);
+    }
 }

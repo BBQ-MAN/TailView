@@ -36,6 +36,7 @@ pub fn key_from_egui(key: egui::Key) -> Option<Key> {
         K::Questionmark => Key::Char('?'),
         K::F1 => Key::F(1),
         K::F2 => Key::F(2),
+        K::F5 => Key::F(5),
         other => {
             let mut chars = other.name().chars();
             match (chars.next(), chars.next()) {
@@ -101,7 +102,7 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored() {
-        assert_eq!(key_from_egui(egui::Key::F5), None);
+        assert_eq!(key_from_egui(egui::Key::F6), None);
         assert_eq!(key_from_egui(egui::Key::Tab), None);
     }
 

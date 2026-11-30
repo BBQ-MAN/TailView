@@ -114,7 +114,7 @@ impl ViewerApp {
         let name = self
             .viewer
             .status_line(self.lang)
-            .unwrap_or_else(|| text(self.lang, MsgKey::EmptyHint).to_owned());
+            .unwrap_or_else(|| self.empty_label().to_owned());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         self.viewer.set_viewport(Viewport {
             size: Vec2::new(rect.width(), rect.height()),
@@ -134,6 +134,8 @@ impl ViewerApp {
         let painted = self.paint_pages(&ctx, &painter, rect);
         let placeholders = self.paint_placeholders(&painter, rect);
         match (painted, placeholders) {
+            // 키오스크의 빈 화면은 정말 비어 있다(안내·열기 버튼·최근 폴더 없음). 폴더를 다시 훑으며 기다린다.
+            (None, None) if self.is_kiosk() => {}
             (None, None) => self.empty_state(ui, rect),
             (a, b) => {
                 let shown = a.map_or(b, |a| Some(b.map_or(a, |b| a.union(b))));
@@ -142,13 +144,15 @@ impl ViewerApp {
                 }
             }
         }
-        // 전체 화면에서 커서가 숨은 동안에는 상태 줄도 숨겨 사진만 보이게 한다.
-        if !(self.viewer.fullscreen().is_active()
-            && self.viewer.time_until_cursor_hide(Instant::now()).is_none())
+        // 전체 화면에서 커서가 숨은 동안에는 상태 줄도 숨겨 사진만 보이게 한다(키오스크는 늘 숨긴다).
+        if !self.is_kiosk()
+            && !(self.viewer.fullscreen().is_active()
+                && self.viewer.time_until_cursor_hide(Instant::now()).is_none())
         {
             self.status_overlay(&painter, rect);
         }
-        if resp.has_focus() {
+        self.paint_slideshow(&painter, rect);
+        if resp.has_focus() && !self.is_kiosk() {
             self.paint_focus_ring(&painter, rect);
         }
     }

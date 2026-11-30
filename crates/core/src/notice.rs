@@ -68,6 +68,11 @@ pub enum Notice {
     ClipboardNoImage,
     ImageSaved,
     SaveFailed(ErrorKind),
+    /// 슬라이드쇼(M14): 끝에 닿아 멈췄다·시작할 이미지가 없다·웹툰에서는 시작할 수 없다·설정을 바꿨다(바뀐 뒤의 값을 말한다).
+    SlideshowEnded,
+    SlideshowNoImages,
+    SlideshowWebtoon,
+    SlideshowSettings(crate::slideshow::SlideshowSettings),
 }
 
 /// 복사한 것의 종류.
@@ -168,6 +173,43 @@ impl Notice {
             Self::ClipboardNoImage => text(lang, MsgKey::NoticeClipboardNoImage).to_owned(),
             Self::ImageSaved => text(lang, MsgKey::ImageSaved).to_owned(),
             Self::SaveFailed(k) => reason(lang, MsgKey::SaveFailed, *k),
+            Self::SlideshowEnded => text(lang, MsgKey::ShowEnded).to_owned(),
+            Self::SlideshowNoImages => text(lang, MsgKey::ShowNoImages).to_owned(),
+            Self::SlideshowWebtoon => text(lang, MsgKey::ShowWebtoon).to_owned(),
+            Self::SlideshowSettings(s) => {
+                let pick =
+                    |on: bool, yes: MsgKey, no: MsgKey| text(lang, if on { yes } else { no });
+                tr(
+                    lang,
+                    MsgKey::ShowSettings,
+                    &[
+                        (
+                            "interval",
+                            &crate::slideshow::format_secs(s.interval_tenths),
+                        ),
+                        (
+                            "order",
+                            pick(
+                                s.order == crate::slideshow::Order::Random,
+                                MsgKey::ShowOrderRandom,
+                                MsgKey::ShowOrderSequential,
+                            ),
+                        ),
+                        (
+                            "repeat",
+                            pick(s.looping, MsgKey::ShowRepeatOn, MsgKey::ShowRepeatOff),
+                        ),
+                        (
+                            "anim",
+                            pick(s.wait_anim, MsgKey::ShowAnimWait, MsgKey::ShowAnimInterval),
+                        ),
+                        (
+                            "bar",
+                            pick(s.show_progress, MsgKey::ShowBarOn, MsgKey::ShowBarOff),
+                        ),
+                    ],
+                )
+            }
         }
     }
 }

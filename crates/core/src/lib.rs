@@ -32,6 +32,7 @@ pub mod pixels;
 pub mod probe;
 pub mod service;
 pub mod settings;
+pub mod slideshow;
 pub mod source;
 pub mod thumb;
 pub mod tonemap;
