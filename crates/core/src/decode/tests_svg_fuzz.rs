@@ -467,15 +467,9 @@ enum Ended {
     Failed(usize, &'static str),
 }
 
-/// 자식의 최대 거주 메모리(KiB)를 `ps`로 본다. 못 읽으면 0.
+/// 자식의 거주 메모리(KiB). 러너와 같은 측정을 쓴다(`isolate::rss_kib`). 못 읽으면 0.
 fn rss_kib(pid: u32) -> u64 {
-    Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid.to_string()])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0)
+    crate::isolate::rss_kib(pid).unwrap_or(0)
 }
 
 /// 자식 프로세스 하나를 `from..end` 범위로 돌린다. 문서 하나가 30초 넘게 걸리거나 메모리가 2 GB를 넘으면 죽이고, 비정상 종료(abort·SIGKILL)면 마지막으로 찍힌 문서 번호를 돌려준다.

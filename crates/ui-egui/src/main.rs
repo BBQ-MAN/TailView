@@ -11,6 +11,16 @@ use tailview_ui::crash::{run_guarded, silence_panic_messages};
 use tailview_ui::{app, window_title};
 
 fn main() -> ExitCode {
+    // 하위 프로세스 디코드 자식(ISO-3, 설계 3.1): 창·설정·패닉 훅보다 앞서, stdin/stdout만으로 일하고 끝난다. 기능 `svg`·`avif`를 끈 빌드에는 이 분기가 없다.
+    #[cfg(any(feature = "svg", feature = "avif"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--decode-worker")
+    {
+        let code =
+            tailview_core::isolate::worker_main(std::io::stdin().lock(), std::io::stdout().lock());
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     // 기본 훅은 패닉 메시지(경로 포함 가능)를 stderr에 찍는다. 안내는 아래 `run_guarded`가 낸다.
     silence_panic_messages();
     let start = Instant::now();

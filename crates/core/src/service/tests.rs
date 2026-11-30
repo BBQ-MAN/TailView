@@ -1115,3 +1115,75 @@ fn m9a_formats_decode_through_the_service_and_a_tiff_with_its_ifd_past_the_heade
         "디코드가 끝나면 진행 중 예약이 0"
     );
 }
+
+// ---- ISO-3: 격리 선택·시한 연결(D-185) ----------------------------------------------------------------------
+
+#[test]
+fn isolation_defaults_follow_the_features_and_direct_decoding_stays_in_process() {
+    // 직접 호출·자식 자신·기존 시험은 같은 프로세스에서 푼다.
+    assert!(matches!(
+        DecodeOptions::default().isolation,
+        Isolation::InProcess
+    ));
+    assert!(DecodeOptions::default().deadline.is_none());
+    // 서비스(주 디코드·썸네일이 `ServiceConfig::default()`를 바탕으로 한다)는 기능을 켠 빌드에서 자기 실행 파일을 자식으로 쓴다.
+    let isolation = ServiceConfig::default().isolation;
+    assert_eq!(
+        !matches!(isolation, Isolation::InProcess),
+        cfg!(any(feature = "svg", feature = "avif"))
+    );
+    #[cfg(any(feature = "svg", feature = "avif"))]
+    if let Isolation::Worker(cmd) = isolation {
+        assert_eq!(Some(cmd.exe.clone()), std::env::current_exe().ok());
+        assert_eq!(cmd.args, vec![std::ffi::OsString::from("--decode-worker")]);
+    }
+}
+
+#[test]
+fn the_isolate_margin_is_a_tenth_of_the_limit_capped_at_a_second() {
+    assert_eq!(
+        isolate_margin(Duration::from_secs(10)),
+        Duration::from_secs(1)
+    );
+    assert_eq!(
+        isolate_margin(Duration::from_secs(2)),
+        Duration::from_millis(200)
+    );
+    assert_eq!(
+        isolate_margin(Duration::from_secs(600)),
+        Duration::from_secs(1)
+    );
+    assert_eq!(isolate_margin(Duration::ZERO), Duration::ZERO);
+}
+
+#[test]
+fn the_service_hands_the_decoder_its_isolation_and_a_deadline_before_the_watchdog_limit() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = Arc::clone(&seen);
+    let dec = FnDecoder::new(4, move |_, opts| {
+        // 작업이 시작된 뒤에 부른다: 감시자의 기준(`started`)은 지금보다 이르다.
+        s2.lock()
+            .unwrap()
+            .push((opts.deadline, opts.isolation.clone(), Instant::now()));
+        Ok(tiny())
+    });
+    let mut c = cfg(1);
+    c.limits = c.limits.lower_decode_timeout(Duration::from_secs(5));
+    let limit = c.limits.decode_timeout();
+    let r = rig(c, dec);
+    let before = Instant::now();
+    let a = r.src("a");
+    r.demand(&[(&a, Priority::Visible)]);
+    assert_eq!(r.collect(1, 10).len(), 1);
+    let seen = seen.lock().unwrap();
+    let (deadline, isolation, now) = seen.first().expect("decoded once").clone();
+    let deadline = deadline.expect("the service sets a deadline");
+    let margin = isolate_margin(limit);
+    // 시작 시각(`before` 이후, 디코더 호출 `now` 이전) + 한도 − 여유보다 늦을 수 없고, `before` 기준보다 이를 수도 없다.
+    assert!(deadline <= now + limit - margin, "too late");
+    assert!(deadline >= before + limit - margin, "too early");
+    #[cfg(any(feature = "svg", feature = "avif"))]
+    assert!(matches!(isolation, Isolation::Worker(_)));
+    #[cfg(not(any(feature = "svg", feature = "avif")))]
+    assert!(matches!(isolation, Isolation::InProcess));
+}

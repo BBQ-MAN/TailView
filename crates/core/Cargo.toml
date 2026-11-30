@@ -53,6 +53,12 @@ svg = ["dep:resvg"]
 [lints]
 workspace = true
 
+# 하위 프로세스 격리 러너 시험(D-181): libtest 밖에서 자기 자신을 가짜 자식으로 다시 실행한다. 기능이 꺼진 빌드에서는 아무것도 하지 않고 끝난다.
+[[test]]
+name = "isolate"
+path = "tests/isolate.rs"
+harness = false
+
 # 시험이 코드로 압축을 만든다(적대적 입력 포함). 인코더 기능은 시험에만 켠다.
 [dev-dependencies]
 sevenz-rust2 = { workspace = true, features = ["compress", "aes256"] }

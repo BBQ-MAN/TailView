@@ -21,6 +21,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 const MIB: u64 = 1024 * 1024;
 /// 한 번에 받는 항목 수 상한(UI의 보이는 칸 + 여유).
@@ -32,6 +33,20 @@ const DISK_FAIL_LIMIT: u32 = 8;
 /// 디코드 서비스에 한 번에 맡기는 항목 수(보이는 것 앞쪽부터). 요구 전체를 맡기면 그쪽의 고르기가 항목 수에 비례해
 /// 느려진다(N개 × N번). 끝날 때마다 다음 몫을 채운다.
 const WINDOW: usize = 16;
+
+/// 섬네일의 격리 자식 시한(작업 시작부터, M1): 섬네일은 화면보다 훨씬 작아 정상 문서는 이 안에 끝난다. 시간 폭탄 문서가 자리를 9초씩 쥐지 못하게 한다.
+const ISOLATED_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 섬네일 디코드 서비스의 설정: 격리 자식 자리는 낮은 우선순위로 쓰고(주 화면 몫을 남긴다) 시한은 짧게 둔다.
+pub(super) fn decode_config(cfg: &ThumbConfig) -> ServiceConfig {
+    ServiceConfig {
+        workers: cfg.workers.max(1),
+        limits: cfg.limits.clone(),
+        background: true,
+        isolated_timeout: Some(ISOLATED_TIMEOUT),
+        ..ServiceConfig::default()
+    }
+}
 
 /// 우선순위(보이는 것이 먼저).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -502,16 +517,7 @@ impl ThumbService {
         };
         // 이 예산은 썸네일 디코드 전용이다: 캐시 몫은 한 장(≤ 256 KiB)만 맞으면 되고, 진행 중 합계가 주 디코드와 따로 센다.
         let budget = MemoryBudget::new(4 * MIB, cfg.inflight_bytes);
-        let decode = DecodeService::with_decoder(
-            ServiceConfig {
-                workers: cfg.workers.max(1),
-                limits: cfg.limits.clone(),
-                ..ServiceConfig::default()
-            },
-            budget,
-            decoder,
-            on_decoded,
-        );
+        let decode = DecodeService::with_decoder(decode_config(&cfg), budget, decoder, on_decoded);
         let disk = cfg.disk.and_then(|c| DiskCache::open(c).ok());
         let inner = Arc::new(Inner {
             shared,

@@ -4,7 +4,7 @@
 use crate::archive::ReadCtx;
 use crate::cache::{Kind, MemoryBudget, Reservation, ReserveError};
 use crate::cancel::CancelToken;
-use crate::decode::{DecodeOptions, Decoder, ImageDecoder, plan};
+use crate::decode::{DecodeOptions, Decoder, ImageDecoder, Isolation, plan};
 use crate::error::{ErrorKind, ViewerError};
 use crate::limits::Limits;
 use crate::pixels::{DecodedImage, Level};
@@ -64,6 +64,30 @@ pub struct ServiceConfig {
     pub max_stuck: usize,
     /// ICC 색 변환 정책(M11, 시작할 때 설정에서; 바꾸면 다시 시작해야 적용된다, D-168).
     pub color: crate::color::ColorPolicy,
+    /// SVG·AVIF를 어디서 푸나. 기능을 켠 빌드의 기본은 자기 실행 파일을 `--decode-worker`로 다시 띄우는 자식(D-185).
+    pub isolation: Isolation,
+    /// 이 서비스의 디코드는 모두 낮은 우선순위로 격리 자리를 쓴다(섬네일 서비스, M1). 주 서비스는 `Priority::Visible`이 아닌 작업만 그렇게 쓴다.
+    pub background: bool,
+    /// 격리 자식의 시한(작업 시작부터)을 `decode_timeout`보다 짧게 한다(섬네일은 화면보다 작아 정상 문서는 짧게 끝난다, M1). `None`이면 그대로.
+    pub isolated_timeout: Option<Duration>,
+}
+
+/// 격리 자식을 감시자의 시한보다 이만큼 일찍 죽인다: 서비스가 `Timeout`을 내는 것이 감시자가 작업자를 "멈춘 것"으로 세는 것보다 먼저여야
+/// `stuck_workers()`가 시한 때 늘지 않는다. `run`이 시한을 알아채고 kill·wait·복귀하는 데 드는 시간(대기 루프 5 ms, 부하 있는 기계에서 수십 ms)을 덮는다(D-185).
+fn isolate_margin(limit: Duration) -> Duration {
+    (limit / 10).min(Duration::from_secs(1))
+}
+
+/// 기능 `svg`·`avif`를 켠 빌드는 자기 실행 파일을 자식으로 쓴다. `current_exe()`가 실패하면 빈 경로라 기동이 실패해 `Internal`로 끝난다
+/// (같은 프로세스로 대신 푸는 길은 두지 않는다: 격리를 조용히 잃지 않는다).
+fn default_isolation() -> Isolation {
+    #[cfg(any(feature = "svg", feature = "avif"))]
+    {
+        let exe = std::env::current_exe().unwrap_or_default();
+        Isolation::Worker(Arc::new(crate::isolate::WorkerCmd::for_exe(exe)))
+    }
+    #[cfg(not(any(feature = "svg", feature = "avif")))]
+    Isolation::InProcess
 }
 
 impl Default for ServiceConfig {
@@ -76,6 +100,9 @@ impl Default for ServiceConfig {
             watchdog_tick: Duration::from_millis(50),
             max_stuck: 2,
             color: crate::color::ColorPolicy::default(),
+            isolation: default_isolation(),
+            background: false,
+            isolated_timeout: None,
         }
     }
 }
@@ -125,6 +152,10 @@ struct Job {
     key: Key,
     cancel: CancelToken,
     screen_max_side: u32,
+    /// 감시자가 "멈춘 작업자"를 재는 시작점과 같은 값(`Running::started`).
+    started: Instant,
+    /// 격리 자식 자리를 낮은 우선순위로 쓴다(`ServiceConfig::background` 또는 `Visible`이 아닌 작업, M1).
+    background: bool,
 }
 
 /// 디코드 성공 결과와 그 진행 중 예약.
@@ -232,10 +263,11 @@ impl Inner {
         let cancel = CancelToken::default();
         st.next_job += 1;
         let id = st.next_job;
+        let started = Instant::now();
         st.running.push(Running {
             id,
             key: key.clone(),
-            started: Instant::now(),
+            started,
             cancel: cancel.clone(),
             abandoned: false,
         });
@@ -244,6 +276,8 @@ impl Inner {
             key,
             cancel,
             screen_max_side: st.demand.screen_max_side,
+            started,
+            background: self.cfg.background || best.priority != Priority::Visible,
         })
     }
 
@@ -283,19 +317,31 @@ impl Inner {
 
     fn process_inner(&self, job: &Job, stamp: &mut Option<FileStamp>) -> Decoded {
         let (source, level) = &job.key;
-        let deadline = Instant::now() + self.cfg.limits.decode_timeout();
+        // 감시자와 같은 시작점에서 잰다(D-185).
+        let deadline = job.started + self.cfg.limits.decode_timeout();
         let limits = self
             .cfg
             .limits
             .clone()
             .lower_max_buffer_bytes(self.budget.max_image_bytes(&self.cfg.limits))
             .lower_max_full_bytes(self.budget.max_full_bytes());
+        // 격리 자식의 시한: 감시자보다 조금 일찍(D-185), 서비스가 더 짧게 정했으면 그것(섬네일, M1).
+        let isolated_end = deadline
+            .checked_sub(isolate_margin(limits.decode_timeout()))
+            .unwrap_or(deadline);
+        let isolated_end = self
+            .cfg
+            .isolated_timeout
+            .map_or(isolated_end, |t| isolated_end.min(job.started + t));
         let opts = DecodeOptions {
             limits: limits.clone(),
             level: *level,
             screen_max_side: job.screen_max_side,
             cancel: job.cancel.clone(),
             color: self.cfg.color.clone(),
+            isolation: self.cfg.isolation.clone(),
+            deadline: Some(isolated_end),
+            background: job.background,
         };
         // 압축 항목을 풀 때도 같은 취소 표지·시간 상한이 걸린다(풀림량 합계는 읽기 하나마다 처음부터).
         let read_ctx = ReadCtx::new(job.cancel.clone(), deadline);

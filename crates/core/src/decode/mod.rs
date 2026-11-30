@@ -157,6 +157,23 @@ pub struct DecodeOptions {
     pub cancel: CancelToken,
     /// ICC 색 변환 정책(M11, D-165). 기본은 sRGB로.
     pub color: crate::color::ColorPolicy,
+    /// SVG·AVIF를 어디서 푸나(D-185). 기본은 같은 프로세스(자식 자신과 직접 호출).
+    pub isolation: Isolation,
+    /// 격리 자식을 죽이는 시각. 서비스가 감시자의 "멈춘 작업자" 기준보다 이르게 정해 넘긴다(D-185). 없으면 호출 시각 + `decode_timeout`.
+    pub deadline: Option<std::time::Instant>,
+    /// 격리 자식의 자리를 낮은 우선순위로 쓴다(섬네일·이웃 미리 읽기, M1): 동시에 한 자리까지만 쥐어, 한 자리는 늘 주 화면 몫으로 남는다.
+    pub background: bool,
+}
+
+/// 디코드를 하는 곳. 기능 `svg`·`avif`가 꺼진 빌드에는 `InProcess`뿐이다.
+#[derive(Clone, Debug, Default)]
+pub enum Isolation {
+    /// 이 프로세스(abort·메모리·시간 폭탄이 앱을 죽이거나 묶는다: 기능 꺼진 형식에는 해당 없음).
+    #[default]
+    InProcess,
+    /// SVG·AVIF를 자식 프로세스에서 푼다(`isolate`, 설계 `docs/design/subprocess-isolation.md`).
+    #[cfg(any(feature = "svg", feature = "avif"))]
+    Worker(std::sync::Arc<crate::isolate::WorkerCmd>),
 }
 
 impl Default for DecodeOptions {
@@ -167,6 +184,9 @@ impl Default for DecodeOptions {
             screen_max_side: 8192,
             cancel: CancelToken::default(),
             color: crate::color::ColorPolicy::default(),
+            isolation: Isolation::InProcess,
+            deadline: None,
+            background: false,
         }
     }
 }
@@ -876,7 +896,7 @@ pub(crate) fn decode_still(
     bytes: &[u8],
     opts: &DecodeOptions,
 ) -> Result<DecodedImage, ViewerError> {
-    ImageDecoder::decode_inner(bytes, opts)
+    ImageDecoder::decode_inner(Cow::Borrowed(bytes), opts)
 }
 
 impl ImageDecoder {
@@ -888,7 +908,7 @@ impl ImageDecoder {
         opts.cancel.check()?;
         match scan(&bytes)? {
             Some(info) => decode_animated(bytes.into_owned(), info, opts),
-            None => Self::decode_inner(&bytes, opts),
+            None => Self::decode_inner(bytes, opts),
         }
     }
 
@@ -899,25 +919,75 @@ impl ImageDecoder {
         let jpeg = bytes
             .get(p.start..p.end)
             .ok_or_else(|| err(ErrorKind::Corrupt, "RAW preview range"))?;
-        let mut img = Self::decode_inner(jpeg, opts)?;
+        let mut img = Self::decode_inner(Cow::Borrowed(jpeg), opts)?;
         if let Some(o) = p.orientation {
             img.orientation = Orientation::from_exif(o);
         }
         Ok(img)
     }
 
-    fn decode_inner(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedImage, ViewerError> {
+    /// `bytes`를 소유한 채로 받는다: 격리 러너의 보조 스레드가 입력을 쥔 채 `run`이 먼저 돌아올 수 있어야 해서 복사 없이 `Arc`로 넘긴다(L1). 소유 버퍼(서비스 경로)는 복사가 없다.
+    fn decode_inner(
+        bytes: Cow<'_, [u8]>,
+        opts: &DecodeOptions,
+    ) -> Result<DecodedImage, ViewerError> {
         opts.cancel.check()?;
-        let format = guess(bytes)?;
+        let format = guess(&bytes)?;
+        // SVG·AVIF는 resvg·rav1d가 프로세스를 죽이거나 묶을 수 있어 자식 프로세스에서 푼다(D-185). 색 변환은 자식이 돌려준 값으로 여기서 한다.
+        #[cfg(any(feature = "svg", feature = "avif"))]
+        if let Isolation::Worker(cmd) = &opts.isolation
+            && is_isolated(format)
+        {
+            let deadline = opts
+                .deadline
+                .unwrap_or_else(|| std::time::Instant::now() + opts.limits.decode_timeout());
+            let expect = expected_output(&bytes, opts);
+            let input = Arc::new(bytes.into_owned());
+            let done = crate::isolate::run(cmd, input, format, opts, deadline, expect)?;
+            return Self::convert_color(done.image, usize::from(done.channels), opts);
+        }
         if format == Format::Svg {
             #[cfg(feature = "svg")]
-            return svg::decode(bytes, opts);
+            return svg::decode(&bytes, opts);
             #[cfg(not(feature = "svg"))]
             return Err(feature_off("SVG", "svg"));
         }
         if format == Format::Raw {
-            return Self::decode_raw(bytes, opts);
+            return Self::decode_raw(&bytes, opts);
         }
+        let (img, channels) = Self::decode_plain(&bytes, format, opts)?;
+        Self::convert_color(img, channels, opts)
+    }
+
+    /// 색 관리(D-165): ICC가 있고 sRGB가 아니면 여기서 한 번 바꾼다. 바뀌었거나 사실상 sRGB면 프로파일은 더 쓸 일이 없다.
+    fn convert_color(
+        mut img: DecodedImage,
+        channels: usize,
+        opts: &DecodeOptions,
+    ) -> Result<DecodedImage, ViewerError> {
+        if let Frames::Still(pixels) = &mut img.frames {
+            let applied = crate::color::to_target(
+                pixels,
+                img.color.icc.as_deref(),
+                channels,
+                img.color.transfer,
+                &opts.color,
+                &opts.cancel,
+            )?;
+            if applied != crate::color::Applied::Skipped {
+                img.color.icc = None;
+            }
+        }
+        Ok(img)
+    }
+
+    /// 색 변환 전의 정지 이미지(RGBA8 + 프로파일·전달 함수·원본 채널 수). 하위 프로세스 격리(`isolate`)의 자식도 이 경로를 쓴다:
+    /// 색 변환은 부모가 같은 값으로 한다.
+    fn decode_plain(
+        bytes: &[u8],
+        format: Format,
+        opts: &DecodeOptions,
+    ) -> Result<(DecodedImage, usize), ViewerError> {
         let mut dec = open(bytes, format, &opts.limits, true)?;
         let info = info_of(format, &dec, bytes);
         let plan = plan(&info, opts)?;
@@ -964,40 +1034,75 @@ impl ImageDecoder {
         let transfer = Transfer::Srgb;
         let bytes = to_rgba(buf8, channels)?;
         opts.cancel.check()?;
-        let mut pixels = PixelBuffer {
+        let pixels = PixelBuffer {
             format: PixelFormat::Rgba8,
             width: plan.out_width,
             height: plan.out_height,
             bytes,
         };
-        // 색 관리(D-165): ICC가 있고 sRGB가 아니면 여기서 한 번 바꾼다. 바뀌었거나 사실상 sRGB면 프로파일은 더 쓸 일이 없다.
-        let applied = crate::color::to_target(
-            &mut pixels,
-            icc.as_deref(),
-            channels,
-            transfer,
-            &opts.color,
-            &opts.cancel,
-        )?;
-        let icc = match applied {
-            crate::color::Applied::Skipped => icc,
-            _ => None,
-        };
-        Ok(DecodedImage {
-            frames: Frames::Still(pixels),
-            width: plan.out_width,
-            height: plan.out_height,
-            source_width: info.width,
-            source_height: info.height,
-            color: ColorInfo {
-                icc,
-                transfer,
-                gain_map: false,
+        Ok((
+            DecodedImage {
+                frames: Frames::Still(pixels),
+                width: plan.out_width,
+                height: plan.out_height,
+                source_width: info.width,
+                source_height: info.height,
+                color: ColorInfo {
+                    icc,
+                    transfer,
+                    gain_map: false,
+                },
+                orientation,
+                level: plan.level,
             },
-            orientation,
-            level: plan.level,
-        })
+            channels,
+        ))
     }
+}
+
+/// 부모가 이미 아는 계획(머리만 본 `probe` + `plan`, 서비스가 예약에 쓴 것과 같다)으로 만든 기대 출력 상한(L2). 자식의 결과가 이를 넘으면 위반이다.
+/// SVG는 머리만 봐서 레이어를 모르므로 계획이 자식(전체를 본 크기)의 위 상한이다. 계획을 못 세우면 `None`: 자식이 같은 이유로 실패하고, 한도 검사는 그대로 걸린다.
+#[cfg(any(feature = "svg", feature = "avif"))]
+fn expected_output(bytes: &[u8], opts: &DecodeOptions) -> Option<crate::isolate::Expect> {
+    let info = ImageDecoder.probe(bytes, &opts.limits).ok()?;
+    let p = plan(&info, opts).ok()?;
+    Some(crate::isolate::Expect {
+        width: p.out_width,
+        height: p.out_height,
+        bytes: p.retained_bytes,
+    })
+}
+
+/// 켜진 기능이 푸는 형식 중 자식 프로세스로 보내는 것(SVG·AVIF).
+#[cfg(any(feature = "svg", feature = "avif"))]
+fn is_isolated(format: Format) -> bool {
+    (cfg!(feature = "svg") && format == Format::Svg)
+        || (cfg!(feature = "avif") && format == Format::Avif)
+}
+
+/// 하위 프로세스 격리의 자식이 부르는 디코드(`isolate::worker_main`): 요청한 형식(SVG·AVIF)만, **색 변환 없이**, 같은 프로세스 경로로 푼다.
+/// 돌려주는 채널 수(1~4)는 부모가 `color::to_target`에 넘긴다. 패닉은 `Internal`로 끝낸다(안전망).
+#[cfg(any(feature = "svg", feature = "avif"))]
+pub(crate) fn decode_for_worker(
+    bytes: &[u8],
+    want: Format,
+    opts: &DecodeOptions,
+) -> Result<(DecodedImage, usize), ViewerError> {
+    catch_unwind(AssertUnwindSafe(|| {
+        opts.cancel.check()?;
+        let format = guess(bytes)?;
+        if format != want {
+            return Err(err(ErrorKind::Internal, "decode worker format mismatch"));
+        }
+        match format {
+            #[cfg(feature = "svg")]
+            Format::Svg => svg::decode(bytes, opts).map(|img| (img, 4)),
+            #[cfg(feature = "avif")]
+            Format::Avif => ImageDecoder::decode_plain(bytes, format, opts),
+            _ => Err(err(ErrorKind::Internal, "format is not isolated here")),
+        }
+    }))
+    .unwrap_or_else(|_| Err(err(ErrorKind::Internal, "decoder panicked")))
 }
 
 impl Decoder for ImageDecoder {

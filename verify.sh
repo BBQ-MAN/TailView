@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 품질 관문. 사람·에이전트·CI가 같은 명령을 쓴다.
-#   ./verify.sh            fmt → clippy → test → control(기능 켠 clippy·test) → avif(기능 `avif`·`svg` 켠 clippy·test) → deny(라이선스·취약점·출처)
+#   ./verify.sh            fmt → clippy → test → control(기능 켠 clippy·test) → avif(기능 `avif`·`svg` 켠 clippy·test: 코어 전부 + UI 크레이트 `--decode-worker` 시험) → deny(라이선스·취약점·출처)
 #                          → policy → layers → nocontrol(기능 끈 빌드에 제어 채널 의존성 없음) → build
 #                          (cargo는 모두 --locked: Cargo.lock과 다르면 실패)
 #   ./verify.sh --windows  위에 더해 x86_64-pc-windows-msvc 컴파일 확인(cargo check, 링크 안 함)
@@ -68,9 +68,12 @@ control_check() {
 
 # 정지 AVIF(기능 `avif`: rav1d가 깨진 AV1 입력에서 프로세스를 abort한다, D-152)와 SVG(기능 `svg`: resvg는 렌더를 취소할 수 없다, D-158)는 둘 다 기본 꺼짐이라 기본 워크스페이스 clippy·test에 안 잡힌다.
 # 켠 채로 따로 돈다. x86_64에서는 nasm이 필요하다(arm64는 순수 Rust). 기본 `--windows` 확인에는 넣지 않는다(nasm 없는 개발 PC에서도 돌게).
+# 하위 프로세스 격리(ISO-3, D-185): 코어 시험은 `tests/isolate.rs`(가짜 자식·서비스 경유 T1)를, UI 크레이트 시험은 앱 바이너리 자체가 `--decode-worker` 자식으로 도는지를 본다.
 avif_check() {
   cargo clippy --locked -p tailview-core --all-targets --features avif,svg -- -D warnings \
-    && cargo test --locked -p tailview-core --features avif,svg
+    && cargo test --locked -p tailview-core --features avif,svg \
+    && cargo clippy --locked -p tailview-ui --all-targets --features avif,svg -- -D warnings \
+    && cargo test --locked -p tailview-ui --features avif,svg --test worker
 }
 
 # 바이너리 문자열에 제어 채널 표지가 있는가. `grep -q`는 첫 일치에서 닫혀 `strings`가 SIGPIPE(141)로 죽고, pipefail

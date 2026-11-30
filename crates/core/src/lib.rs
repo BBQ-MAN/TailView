@@ -19,6 +19,8 @@ pub mod fullscreen;
 pub mod group;
 pub mod help;
 pub mod i18n;
+#[cfg(any(feature = "svg", feature = "avif"))]
+pub mod isolate;
 pub mod launch;
 pub mod limits;
 pub mod list;
@@ -57,7 +59,9 @@ pub use color::{Applied, ColorMode, ColorPolicy, DisplayProfileSource};
 pub use command::{
     COMMANDS, Command, CommandId, Effect, Key, KeyChord, Keymap, Mods, RemoteError, remote_command,
 };
-pub use decode::{DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Plan, decode, plan};
+pub use decode::{
+    DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Isolation, Plan, decode, plan,
+};
 pub use delete::{ConfirmDelete, DeleteTarget, FileIdentity, Trasher};
 pub use editor::{
     EditTarget, EditorEntry, Prepared, Staged, TempArea, finish_launch, prepare_launch,

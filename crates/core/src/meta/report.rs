@@ -349,9 +349,12 @@ fn tiff_dimensions(info: &ExifInfo) -> Option<(u32, u32)> {
 
 /// 선언 크기를 믿지 않고(불명이거나 2048 초과면 풀지 않는다) 화면 수준으로 줄여 푼다. 실패는 `None`.
 fn thumb_preview(t: &Thumbnail) -> Option<ThumbPreview> {
-    use crate::{DecodeOptions, Frames, Level, PixelFormat, decode};
+    use crate::{DecodeOptions, Format, Frames, Level, PixelFormat, decode};
     let (w, h) = t.dimensions?;
-    if t.jpeg.is_empty()
+    // SOI(`FF D8`) 두 바이트만으로 거른 바이트는 다른 형식으로 읽힐 수 있다(`FF D8 00 00 ftypavif…`는 AVIF로 읽힌다): 진짜 JPEG일 때만 푼다.
+    // 이 호출은 `decode`(같은 프로세스)라서 SVG·AVIF가 들어오면 격리를 우회한다(D-186).
+    if crate::decode::guess_format(&t.jpeg) != Some(Format::Jpeg)
+        || t.jpeg.is_empty()
         || w.max(h) > THUMB_DECODE_MAX_SIDE
         || u64::from(w) * u64::from(h) > THUMB_DECODE_MAX_PIXELS
     {
@@ -435,5 +438,30 @@ impl MetaReport {
             }
         }
         truncate_bytes(&out, MAX_COPY_BYTES).to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 회귀(D-186): SOI로 시작하지만 AVIF·SVG로 읽히는 "썸네일"은 같은 프로세스 디코더로 가지 않는다.
+    #[test]
+    fn a_thumbnail_that_only_starts_like_a_jpeg_is_not_decoded() {
+        let mut fake_avif = vec![0xFF, 0xD8, 0x00, 0x00];
+        fake_avif.extend_from_slice(b"ftypavif\0\0\0\0mif1miaf");
+        let mut fake_svg = vec![0xFF, 0xD8];
+        fake_svg
+            .extend_from_slice(b"<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'/>");
+        for jpeg in [fake_avif, fake_svg] {
+            let t = Thumbnail {
+                offset: 0,
+                len: jpeg.len(),
+                dimensions: Some((2, 2)),
+                jpeg,
+                preview: None,
+            };
+            assert!(thumb_preview(&t).is_none());
+        }
     }
 }

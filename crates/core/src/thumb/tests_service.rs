@@ -1052,3 +1052,22 @@ fn many_threads_changing_the_demand_while_polling_status_neither_deadlock_nor_ov
     let s = r.svc.stats();
     assert!(s.mem_bytes <= 5 * (16 * 1024 + 256), "{s:?}");
 }
+
+/// M1: 섬네일 서비스는 격리 자식 자리를 낮은 우선순위로 쓰고 시한을 3초로 둔다(주 화면 SVG·AVIF가 섬네일에 밀려 `Timeout`이 되지 않게).
+#[test]
+fn the_thumbnail_decode_service_is_background_work_with_a_short_isolation_limit() {
+    let c = service::decode_config(&ThumbConfig::default());
+    assert!(c.background);
+    assert_eq!(c.isolated_timeout, Some(std::time::Duration::from_secs(3)));
+    // 그 밖의 설정은 주 서비스와 같다(작업자 수·한도는 섬네일 설정을 따른다).
+    let cfg = ThumbConfig {
+        workers: 0,
+        ..ThumbConfig::default()
+    };
+    assert_eq!(
+        service::decode_config(&cfg).workers,
+        1,
+        "at least one worker"
+    );
+    assert_eq!(c.limits, Limits::default());
+}
