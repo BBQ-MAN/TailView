@@ -1,0 +1,67 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리보기(TailView) 검토 보고서 2026-11-30(8회차)</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:1000px;margin:24px auto;padding:0 16px;line-height:1.6;color:#222}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리보기(TailView, tailview) — 사용자 검토 보고서 (2026-11-30, 8회차)</h1>
+<p>대상: 황일현 님. 범위: <b>M16(압축 확장·플러그인)</b>과 <b>R2 조사</b>. 평가 PASS 뒤에만 로컬 커밋했고 push는 하지 않았다. M12(HDR 출력)·M10(HEIC·CLIP)은 지시대로 하지 않았다. 다른 세션의 이름 변경(D-247)은 커밋 <code>f6c9779</code>로 이미 들어 있었고 미커밋 변경은 없었다.</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 다음 단계</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">시작 때 <span class="ok">./verify.sh 통과</span>. M16 <span class="ok">평가 1회차 PASS 8.6 → 보안·Rust 리뷰(CRITICAL·HIGH 0) 반영 → 재평가 PASS 8.95</span>, 마무리 보강 뒤 <span class="ok">./verify.sh 다시 통과</span>(deny 포함).</p>
+<ul>
+<li><b>새로 열리는 형식:</b> ZIPX(LZMA·XZ·PPMd·Deflate64), LZH/LHA(lh0~lh7 + lh1), CAB(무압축·MSZIP·LZX). 이미지는 메모리로만 풀고 디스크에 풀지 않는다.</li>
+<li><b>안전:</b> 항목 수·크기·압축률·합계 상한, 경로 탈출 이름 제외, PPMd 메모리·LZMA 사전은 디코더를 만들기 전에 선검사, CAB은 <code>catch_unwind</code> 안에서만 호출(cab 0.6.0의 알려진 패닉 2건), LZX 창 22 이상 거부, CAB 앞쪽 풀기량을 파일 위치로 계산해 합계에 올림. 형식마다 파일 전체 비트 뒤집기·모든 길이 잘림·무작위 변이 시험.</li>
+<li><b>보안 리뷰가 찾은 회귀:</b> 이전부터 있던 UGOIRA 경로가 <code>zip</code> 기능 플래그 때문에 PPMd 256 MiB 선언을 선검사 없이 풀 수 있었다(132바이트 ZIP이 RSS 278 MB). 방식 검사를 넣어 막았다(6.8 MB).</li>
+<li><b>안내만:</b> RAR(D-09 결정 대기, 구현 안 함)·ALZ·EGG·ISO·UDF·ZPAQ는 "RAR 형식은 아직 지원하지 않습니다"처럼 형식 이름을 넣은 문구(ko/en). 런타임 플러그인(#G5)은 <b>구현 없음</b>, 격리 방식만 결정 기록(D-253).</li>
+<li><b>R2 조사(문서·스케치만, 시스템에 등록·설치 없음):</b> Windows 썸네일 공급자(조건부 가능, 마일스톤 2개), macOS Quick Look(조건부, 서명 선행이라 보류 추천), 외부 제어(가능, 마일스톤 1개, 기존 <code>control</code> 재사용).</li>
+<li><b>하네스:</b> 7회차 사고(실제 휴지통·실제 설정 파일·<code>pkill</code>)를 막는 규칙을 <code>viewer-engineering-rules</code> 7절과 모든 하위 에이전트 지시에 넣었다. 이번 회차에는 같은 사고가 없었다(시험 설정·휴지통은 <code>target/eval-tmp/</code> 주입, 프로세스는 이름으로 끄지 않음).</li>
+<li><span class="warn">정직하게 알릴 것:</span>
+  <ol>
+  <li><b>D-249 판정이 <code>cargo deny advisories</code>를 놓쳤다.</b> delharc가 끌어오는 chrono가 RUSTSEC-2026-0543(unmaintained, 취약점 아님)이라 verify의 deny가 실패했다. 기존 방식대로 deny.toml 무시 목록에 사유와 함께 넣었다(D-264). 부수 영향으로 macOS 코어 시험 바이너리가 CoreFoundation을 링크해, 격리 시험의 허용 환경 변수에 <code>__CF_USER_TEXT_ENCODING</code> 하나를 추가했다(운영 코드의 <code>env_clear()</code>는 그대로).</li>
+  <li>D-250의 "LZX 창 최대 2 MiB"는 틀렸다(cab 0.6.0은 32 MiB까지). 창 22 이상을 거부하는 쪽으로 정정(D-259).</li>
+  <li>실제 WinZip·makecab·lha가 만든 파일로는 열어 보지 못했다(시험 파일은 전부 코드로 생성). 실기기 M16-01~04.</li>
+  <li>cab 훑기 때 패닉 훅이 stderr에 줄을 찍는다(종료 코드·결과는 정상, D-259 이월).</li>
+  <li>평가자가 변이 시험을 돌릴 때 삭제 훅이 한 번 막혀 되돌림을 다른 방식으로 했고 <code>git diff</code>로 원복을 확인했다. 임시 파일은 내 것은 모두 지웠다(<code>target/eval-tmp/svg-ext</code>는 출처 불명이라 둠).</li>
+  </ol></li>
+<li>M16의 재평가 뒤 <b>시험·문서·주석만</b> 보강했다(UGOIRA 시험 강화, CAB 취소 시험 결정적으로, 위험 기록). 이 보강은 평가자 재확인 없이 변이 시험(생성자)과 <code>./verify.sh</code>로 확인했다.</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함, 전부 <code>docs/decisions.md</code>)</h2>
+<table><tr><th>ID</th><th>항목</th><th>채택안 / 추천</th><th>되돌리는 비용</th></tr>
+<tr><td>D-253</td><td><b>런타임 플러그인(#G5)</b></td><td>지금은 정적 포함만(M16이 이 방식), 네이티브 DLL은 지원 안 함. 나중에 WASM 샌드박스를 로드맵에 넣을지·플러그인 출처(번들/사용자 폴더/내려받기)·서명은 <b>사용자 판단</b>.</td><td>없음(미구현)</td></tr>
+<tr><td>D-261(R2)</td><td><b>macOS Quick Look 확장</b></td><td>Apple 개발자 계정·Developer ID 서명·공증을 쓸지 <b>사용자 판단</b>. 안 쓰면 보류(시스템이 이미 아는 형식은 시스템이 우선이라 실익은 못 그리는 형식에 한정).</td><td>낮음</td></tr>
+<tr><td>D-260·D-262·D-263(R2)</td><td>Windows 썸네일 DLL, 외부 제어</td><td>권장 순서: 외부 제어(명령줄+단일 인스턴스, 마일스톤 1) → Windows 썸네일(2) → macOS(2). 전부 문서뿐이고 구현은 하지 않았다.</td><td>없음</td></tr>
+<tr><td>D-264</td><td>chrono unmaintained 경고 무시</td><td>기존 무시 목록과 같은 방식. delharc·chrono를 올릴 때 재확인.</td><td>낮음</td></tr>
+<tr><td>D-248</td><td>식별자(<code>tailview</code>)까지 바꿀지(다른 세션이 올린 것)</td><td>바꾸지 않음 추천(설정·캐시 경로 마이그레이션 필요).</td><td>낮음</td></tr>
+<tr><td>D-252</td><td>ALZ·EGG(unegg 신생)·ISO·UDF(hadris 3.0 정식 전)</td><td>보류·안내만. D-20(bzip2-1.0.6 라이선스 허용 여부) 확정이 ALZ·EGG 재평가를 막고 있다.</td><td>없음</td></tr>
+<tr><td>이전 보고서에서 이어짐</td><td>D-60·D-82·D-09(RAR)·D-39·D-40·D-31·D-07·D-114·D-95·D-84·D-113·D-152·D-158·D-123·D-116·D-143·D-165·D-168·D-170·D-178·D-179·D-195·D-199·D-206·D-209·D-225·D-246 (+D-21·D-20)</td><td>그대로 대기(이번에 건드리지 않음). AVIF·SVG 기본 꺼짐 유지.</td><td>-</td></tr></table>
+
+<h2 id="s3">3. 만든 것 (커밋 3개 + 이 보고서)</h2>
+<table><tr><th>커밋</th><th>내용</th></tr>
+<tr><td>c0b9a23</td><td>하네스: 시험·평가·리뷰가 사용자 환경을 건드리지 않는 규칙(<code>viewer-engineering-rules</code> 7절, CLAUDE.md 변경 이력).</td></tr>
+<tr><td>e0dc2dc</td><td>R2 조사 문서 <code>docs/design/os-integration-r2.md</code>와 컴파일하지 않는 스케치 4개(<code>docs/design/r2-sketches/*.txt</code>).</td></tr>
+<tr><td>15aaf26</td><td><b>M16</b>(D-249~D-259·D-264): <code>archive/{lzh,cab}.rs</code>, ZIPX 선검사(<code>zipfile.rs</code>), UGOIRA 방식 검사, 형식 이름 안내(<code>error.rs</code>·<code>i18n.rs</code>·UI), 시험 <code>tests/{lzh,cab,zipx,m16}.rs</code>·UI 시험, 문서(threat-model·fuzzing-plan·performance·tech-candidates·checklist), R2 결정 D-260~D-263 포함.</td></tr>
+<tr><td>(이 보고서)</td><td><code>docs/review/tailview-review-20261130-6.html</code>, <code>docs/progress.md</code> 31행.</td></tr></table>
+
+<h2 id="s4">4. 검증</h2>
+<table><tr><th>항목</th><th>명령·결과</th></tr>
+<tr><td>전체 검증</td><td><code>./verify.sh</code>: fmt·clippy·test·gpu·control·avif·deny·policy·layers·nocontrol·build 전부 ok, 종료 코드 0(시작 때, 평가 때, 마무리 때 각 한 번).</td></tr>
+<tr><td>시험 수</td><td><code>cargo test --workspace</code> 기본 기능 2,169 통과·8 무시(코어 압축·ugoira 시험 포함). 코어(기능 켬 기준) 1,627 → 1,687 + 새 시험.</td></tr>
+<tr><td>평가</td><td>1회차 PASS 8.6(변이 17개 중 15개 시험이 잡음), 재평가 PASS 8.95(지적 6건 확인, 변이 6건 중 4건 잡힘·1건은 원래 안전망·1건(UGOIRA)은 시험이 약해 이후 보강).</td></tr>
+<tr><td>리뷰</td><td>보안(sonnet): CRITICAL·HIGH 0, MEDIUM 1(UGOIRA 우회)·LOW 4 → 전부 반영. Rust(sonnet): CRITICAL·HIGH 0, MEDIUM 5·LOW 10 → 시험 불안정·문서 반영, 나머지는 D-259 이월(블록 5곳 중복, 이름 접두사 방식, 패닉 훅 출력).</td></tr>
+<tr><td>성능</td><td>CBZ 200쪽 102.8 MB 열기→첫 쪽 중앙값 7.0 ms(이전 7.1 ms, 목표 ≤ 300 ms). CAB 65,535개 파일: 열기 23.9 ms, 항목 읽기 약 9~10 ms(읽을 때마다 CFFILE 표 재파싱, 최적화는 이월). 위치가 2 GiB 바로 아래인 CAB은 읽기마다 ~0.6 s(10초 마감 안, 정지·크래시 아님).</td></tr>
+<tr><td>Windows</td><td>이번 회차에는 <code>--windows</code>를 돌리지 않음(새 의존성이 순수 Rust, 분석가가 x64 Windows·macOS <code>cargo check</code> 통과 확인). aarch64 Windows는 미확인.</td></tr></table>
+
+<h2 id="s5">5. 실기기 확인 (개발 끝난 뒤 한 번에, <code>docs/checklists/device-checklist.md</code>)</h2>
+<table><tr><th>ID</th><th>내용</th></tr>
+<tr><td>M16-01~04</td><td>makecab(LZX·MSZIP) CAB 뒤쪽 쪽 넘김, LHA 도구로 lh0·lh1·lh5·lh7 + Shift_JIS·CP949 이름, WinZip·7-Zip ZIPX(LZMA·PPMd·XZ·Deflate64·JPEG 방식은 안내), RAR·ISO·ACE·ALZ·EGG 안내 문구.</td></tr>
+<tr><td>R2-01~14</td><td>R2 후속 구현 때 필요한 Windows 알파·등록·해제·격리·비트 수·크기, macOS UTI·ad-hoc 서명·공증 확인 항목(지금은 구현이 없어 해당 없음).</td></tr></table>
+
+<h2 id="s6">6. 다음 단계 (추천 순서)</h2>
+<ol>
+<li>사용자 판단: D-253(플러그인을 WASM으로 갈지), D-261(Apple 개발자 서명), D-20(bz2 라이선스 허용 → ALZ·EGG 재평가), D-09(RAR). 결정 대기가 쌓여 있어 이 중 D-09·D-20·D-253이 다음 형식 작업을 가장 많이 푼다.</li>
+<li>실기기 확인(M1~M16 체크리스트)을 한 번에.</li>
+<li>구현 후보: 외부 제어(R2 추천 1순위, 마일스톤 1개), M12 HDR(HDR 모니터 필요), M10 HEIC·CLIP(D-21·D-123 결정 필요), CAB 항목 읽기 O(N²) 최적화·목록 블록 중복 정리(D-259 이월).</li>
+<li>push 여부: 로컬 커밋만 있다(<code>f6c9779</code> 이후 3개 + 보고서 커밋).</li>
+</ol>
+</body></html>
