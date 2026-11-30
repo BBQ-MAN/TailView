@@ -1,0 +1,22 @@
+Windows Registry Editor Version 5.00
+
+[-HKEY_CURRENT_USER\Software\Classes\tailview.image]
+
+[-HKEY_CURRENT_USER\Software\tailview\Capabilities]
+
+[HKEY_CURRENT_USER\Software\RegisteredApplications]
+"tailview"=-
+
+[HKEY_CURRENT_USER\Software\Classes\.jpg\OpenWithProgids]
+"tailview.image"=-
+
+[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.open]
+
+[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.convert]
+
+[HKEY_CURRENT_USER\Software\Classes\.png\OpenWithProgids]
+"tailview.image"=-
+
+[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.open]
+
+[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.convert]

@@ -734,6 +734,7 @@ impl Viewer {
             | Command::KioskQuit) => return self.show_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
+            Command::PreferencesOpen => return vec![Effect::ShowPreferences],
             Command::ConvertOpen => self.convert_open = true,
             Command::ConvertClose => self.convert_open = false,
             Command::AdjustWindowToggle => self.adjust_open = !self.adjust_open,

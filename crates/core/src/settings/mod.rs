@@ -5,10 +5,16 @@
 
 mod convert_last;
 mod store;
+mod transfer;
 
 pub use store::{
     Os, load_from, load_session, save_merged, save_to, settings_dir, settings_dir_for,
     settings_dir_override, thumbs_dir, thumbs_dir_for,
+};
+pub use transfer::{
+    BACKUP_NAME, Imported, MAX_EXPORT_BYTES, TransferError, apply_import, export_settings_file,
+    export_text, import_into, import_settings_file, load_for_export, parse_export,
+    read_export_file, write_export_file, write_new_file,
 };
 
 use crate::collection::{Sort, SortKey};
@@ -75,6 +81,16 @@ pub struct Settings {
     pub convert_last: crate::convert::ConvertOptions,
     /// 슬라이드쇼 기본값(M14): 간격·반복·순서·애니메이션 대기·진행 막대. 읽을 때 간격은 범위로 깎는다.
     pub slideshow: crate::slideshow::SlideshowSettings,
+    /// 단축키 사용자 지정(M15 #N1). 읽을 때 모르는 명령·충돌·예약 키는 버린다(`KeyOverrides::from_lines`).
+    pub keys: crate::command::KeyOverrides,
+    /// 종료 때 창 위치를 기억하는가(M15 #D7, 기본 켜짐). 끄면 위치를 저장하지도 복원하지도 않는다.
+    pub remember_window: bool,
+    /// 마지막 창 위치(논리 좌표, 음수 가능). 복원 때 `placement::fit_on_screens`로 화면 밖을 고친다.
+    pub window_pos: Option<(i32, i32)>,
+    /// 렌더러 선택(#D9). 바꾸면 다시 시작해야 적용된다. 이 운영체제에 없는 값은 읽을 때 자동으로.
+    pub renderer: crate::placement::RendererChoice,
+    /// 사용자가 추가한 이미지 확장자·무시할 확장자(#A9, 정규화·상한 적용).
+    pub exts: crate::collection::ExtRules,
 }
 
 impl Default for Settings {
@@ -100,6 +116,11 @@ impl Default for Settings {
             convert_presets: Vec::new(),
             convert_last: crate::convert::ConvertOptions::new(crate::convert::OutFormat::Png),
             slideshow: crate::slideshow::SlideshowSettings::default(),
+            keys: crate::command::KeyOverrides::default(),
+            remember_window: true,
+            window_pos: None,
+            renderer: crate::placement::RendererChoice::Auto,
+            exts: crate::collection::ExtRules::default(),
         }
     }
 }
@@ -164,7 +185,9 @@ fn parse_color(v: &str) -> Option<[u8; 3]> {
 
 /// 줄 형식에 안전한 글자열인가(줄바꿈·탭·NUL 없음, 앞뒤 공백 없음, 길이 상한).
 fn line_safe(s: &str) -> bool {
+    // 방향 바꿈·제로폭 글자도 거부한다(표시 이름 위장).
     !s.is_empty()
+        && !s.chars().any(crate::os_integration::unsafe_char)
         && s.len() <= MAX_PATH_BYTES
         && s.trim() == s
         && !s.contains(['\n', '\r', '\t', '\0'])
@@ -334,6 +357,23 @@ impl Settings {
             .filter(|v| line_safe(v) && Path::new(v).is_absolute())
             .map(PathBuf::from);
         s.slideshow = crate::slideshow::SlideshowSettings::parse(&get);
+        s.keys = crate::command::KeyOverrides::from_lines(
+            pairs.iter().filter(|(k, _)| *k == "bind").map(|(_, v)| *v),
+        );
+        if let Some(b) = get("remember_window").and_then(parse_bool) {
+            s.remember_window = b;
+        }
+        s.window_pos = get("window_pos")
+            .and_then(crate::placement::parse_pos)
+            .filter(|_| s.remember_window);
+        s.renderer = get("renderer")
+            .and_then(crate::placement::RendererChoice::parse)
+            .filter(|r| r.supported_on(Os::current()))
+            .unwrap_or_default();
+        s.exts = crate::collection::ExtRules::parse(
+            get("extra_ext").unwrap_or(""),
+            get("ignore_ext").unwrap_or(""),
+        );
         s.parse_files(&pairs);
         s.parse_presets(&pairs);
         s.parse_convert_last(&pairs);
@@ -393,6 +433,15 @@ impl Settings {
         take(&mut self.window, &base.window, &disk.window);
         take(&mut self.view, &base.view, &disk.view);
         take(&mut self.slideshow, &base.slideshow, &disk.slideshow);
+        take(&mut self.keys, &base.keys, &disk.keys);
+        take(
+            &mut self.remember_window,
+            &base.remember_window,
+            &disk.remember_window,
+        );
+        take(&mut self.window_pos, &base.window_pos, &disk.window_pos);
+        take(&mut self.renderer, &base.renderer, &disk.renderer);
+        take(&mut self.exts, &base.exts, &disk.exts);
         take(&mut self.files, &base.files, &disk.files);
         take(
             &mut self.convert_last,
@@ -511,8 +560,22 @@ impl Settings {
         if let Some(t) = self.display_profile.as_deref().and_then(path_text) {
             line("display_profile", t.to_owned());
         }
+        line("remember_window", self.remember_window.to_string());
+        if let Some((x, y)) = self.window_pos.filter(|_| self.remember_window) {
+            line("window_pos", format!("{x},{y}"));
+        }
+        line("renderer", self.renderer.as_str().to_owned());
+        if !self.exts.extra().is_empty() {
+            line("extra_ext", self.exts.extra_text());
+        }
+        if !self.exts.ignore().is_empty() {
+            line("ignore_ext", self.exts.ignore_text());
+        }
         self.slideshow
             .write(&mut |k, v| out.push_str(&format!("{k} = {v}\n")));
+        for l in self.keys.to_lines() {
+            out.push_str(&format!("bind = {l}\n"));
+        }
         self.files_text(&mut out);
         self.presets_text(&mut out);
         self.convert_last_text(&mut out);
@@ -739,3 +802,7 @@ impl Settings {
 mod tests;
 #[cfg(test)]
 mod tests_convert;
+#[cfg(test)]
+mod tests_keys;
+#[cfg(test)]
+mod tests_transfer;

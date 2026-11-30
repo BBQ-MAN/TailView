@@ -382,3 +382,113 @@ fn an_unusable_settings_file_is_not_overwritten_by_a_session_that_could_not_back
         b"version = 9\nprecious = yes\n"
     );
 }
+
+fn viewport_input(outer_min: (f32, f32), monitor: Option<(f32, f32)>) -> egui::RawInput {
+    let info = egui::ViewportInfo {
+        outer_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(outer_min.0, outer_min.1),
+            egui::vec2(800.0, 600.0),
+        )),
+        monitor_size: monitor.map(|(w, h)| egui::vec2(w, h)),
+        ..egui::ViewportInfo::default()
+    };
+    let mut input = egui::RawInput::default();
+    input.viewports.insert(egui::ViewportId::ROOT, info);
+    input
+}
+
+#[test]
+fn the_window_position_is_saved_only_when_remembering_is_on_and_not_for_a_command_line_position() {
+    // 켜짐: 위치가 저장된다(음수 = 왼쪽 모니터).
+    let store = Dir::new("prefs-pos-on");
+    let mut h = app_with(Settings::default(), Some(&store.0), Args::default());
+    h.frame_with(viewport_input((-1200.0, 40.0), Some((1920.0, 1080.0))));
+    h.frame();
+    h.frame();
+    assert_eq!(load_settings(&store.0).window_pos, Some((-1200, 40)));
+    // 끔: 저장하지 않는다.
+    let store = Dir::new("prefs-pos-off");
+    let s = Settings {
+        remember_window: false,
+        ..Settings::default()
+    };
+    let mut h = app_with(s, Some(&store.0), Args::default());
+    h.frame_with(viewport_input((300.0, 40.0), Some((1920.0, 1080.0))));
+    h.frame();
+    h.frame();
+    assert_eq!(load_settings(&store.0).window_pos, None);
+    // --pos·--size로 연 실행: 그 값은 저장하지 않는다(설정의 위치·크기가 그대로).
+    let store = Dir::new("prefs-pos-cli");
+    let s = Settings {
+        window_pos: Some((10, 20)),
+        window: Some((900, 700)),
+        ..Settings::default()
+    };
+    let args = Args {
+        pos: Some((500, 500)),
+        size: Some((640, 480)),
+        ..Args::default()
+    };
+    let mut h = app_with(s, Some(&store.0), args);
+    let mut input = viewport_input((500.0, 500.0), Some((1920.0, 1080.0)));
+    if let Some(info) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
+        info.inner_rect = Some(egui::Rect::from_min_size(
+            egui::pos2(500.0, 500.0),
+            egui::vec2(640.0, 480.0),
+        ));
+    }
+    h.frame_with(input);
+    h.frame();
+    h.frame();
+    let saved = load_settings(&store.0);
+    assert_eq!(
+        (saved.window_pos, saved.window),
+        (None, None),
+        "저장된 설정이 없거나 그대로"
+    );
+    assert_eq!(h.app.settings().window_pos, Some((10, 20)));
+    assert_eq!(h.app.settings().window, Some((900, 700)));
+}
+
+#[test]
+fn a_restored_position_far_from_the_primary_monitor_is_brought_back_once_but_a_near_one_is_kept() {
+    let s = Settings {
+        window_pos: Some((9000, 40)),
+        ..Settings::default()
+    };
+    let mut h = app_with(s, None, Args::default());
+    h.frame_with(viewport_input((9000.0, 40.0), Some((1920.0, 1080.0))));
+    let moved = h
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            egui::ViewportCommand::OuterPosition(p) => Some(*p),
+            _ => None,
+        })
+        .expect("주 모니터 안으로 옮기는 명령");
+    assert!(moved.x <= 1920.0 && moved.x >= 0.0, "{moved:?}");
+    assert_eq!(
+        h.app.settings().window_pos,
+        Some((moved.x as i32, moved.y as i32))
+    );
+    // 한 번만 점검한다.
+    h.frame_with(viewport_input((9000.0, 40.0), Some((1920.0, 1080.0))));
+    assert!(
+        !h.commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::OuterPosition(_)))
+    );
+    // 옆 모니터의 창은 건드리지 않는다.
+    let s = Settings {
+        window_pos: Some((-1500, 40)),
+        ..Settings::default()
+    };
+    let mut h = app_with(s, None, Args::default());
+    h.frame_with(viewport_input((-1500.0, 40.0), Some((1920.0, 1080.0))));
+    assert!(
+        !h.commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::OuterPosition(_)))
+    );
+    assert_eq!(h.app.settings().window_pos, Some((-1500, 40)));
+}

@@ -1,7 +1,7 @@
 //! 도움말 표(#단축키 표·도움말 화면). 화면은 `COMMANDS` 표에서 그대로 만든다: 행 하나가 명령 하나이고, 순서·문구·
 //! 단축키가 모두 표에서 나오므로 도움말이 단축키 표와 어긋날 수 없다(시험이 개수·내용을 표와 대조한다).
 
-use crate::command::{COMMANDS, CommandId, Key, KeyChord};
+use crate::command::{COMMANDS, CommandId, Key, KeyChord, KeyOverrides};
 use crate::i18n::{Lang, text};
 
 /// 도움말 한 줄.
@@ -50,14 +50,23 @@ pub fn format_chord(chord: &KeyChord, primary: &str) -> String {
     parts.join("+")
 }
 
-/// `COMMANDS` 표의 모든 행(표 순서)을 도움말 줄로.
+/// `COMMANDS` 표의 모든 행(표 순서)을 도움말 줄로(기본 단축키).
 pub fn help_rows(lang: Lang, primary: &str) -> Vec<HelpRow> {
+    help_rows_with(lang, primary, &KeyOverrides::default())
+}
+
+/// 사용자가 바꾼 단축키(`overrides`)를 반영한 도움말 줄: 키 입력을 해석하는 키맵과 같은 `keys_for`에서 나온다.
+pub fn help_rows_with(lang: Lang, primary: &str, overrides: &KeyOverrides) -> Vec<HelpRow> {
     COMMANDS
         .iter()
         .map(|d| HelpRow {
             id: d.id,
             label: text(lang, d.label),
-            keys: d.keys.iter().map(|k| format_chord(k, primary)).collect(),
+            keys: overrides
+                .keys_for(d.id)
+                .iter()
+                .map(|k| format_chord(k, primary))
+                .collect(),
         })
         .collect()
 }

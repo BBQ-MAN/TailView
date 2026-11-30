@@ -245,3 +245,20 @@ M14(D-219~D-235)에서 쌓은 항목이다. 타이머·허용 목록·종료 키
 | M14-09 | macOS·Windows | **화면 낭독기**(VoiceOver·NVDA): 슬라이드쇼를 시작·일시정지하고 그림 영역의 이름을 듣는다. 영어 UI로도 | "<파일> 3 / 120 … 슬라이드쇼 재생 중, 간격 3초"처럼 읽히고 일시정지하면 "일시정지"로 바뀐다. 장이 넘어갈 때마다 읽는지(소음이 되는지) 적는다 | 미확인 |
 | M14-10 | macOS·Windows | **진행 막대·표시**: 작은 창·4K·고배율·밝은/어두운 배경·흰 사진 위에서 진행 막대(아래 3 px)와 일시정지 표시를 본다 | 막대가 어떤 사진 위에서도 보이고 일시정지 판이 사진을 가리지 않는다. 안 보이면 두께·색을 적는다 | 미확인 |
 | M14-11 | macOS·Windows | **애니메이션·두 쪽 보기**: GIF·APNG·WebP 애니메이션(1초·30초·무한 반복)이 든 폴더, 두 쪽 보기 켠 책 폴더, 웹툰 모드 | 애니메이션은 간격 이상이면서 한 바퀴가 끝나면(최대 60초) 넘어간다. 두 쪽 보기는 쌍 단위로 넘기고 웹툰 모드는 시작할 수 없다는 알림이 뜬다 | 미확인 |
+
+## M15 (설정·단축키 사용자 지정·OS 통합) 실기기 확인
+
+생성물만 만들었고 **실제 레지스트리·LaunchServices 등록은 하지 않았다**(사용자 지시). 아래를 사람이 한다. 생성: `tailview-cli os-integration print --platform windows --exe "C:\...\tailview.exe" --out <폴더>` / `--platform macos --out <폴더>`.
+
+| ID | 환경 | 절차 | 기대 | 결과 |
+| --- | --- | --- | --- | --- |
+| M15-01 | Windows | **파일 연결 등록**: 생성한 `tailview-install.reg`를 열어 내용(HKCU만, `@=` 기본 연결 없음)을 눈으로 확인하고 더블클릭해 병합한다. 탐색기에서 .jpg 우클릭 → 연결 프로그램 → "꼬리뷰로 열기"가 후보에 있는지, 설정 > 기본 앱에 꼬리뷰가 뜨는지 | 기존 기본 앱이 그대로다. 우클릭 "꼬리뷰로 열기"·"꼬리뷰로 변환…"이 모든 지원 확장자에 보이고 한글·공백 경로(예: `C:\Program Files\꼬리뷰`)에서도 열린다. "변환…"은 변환 대화상자가 열린다(`--convert`) | 미확인 |
+| M15-02 | Windows | **해제·되돌리기**: `tailview-uninstall.reg`를 병합한 뒤 레지스트리 편집기에서 `HKCU\Software\Classes\tailview.image`·`...\SystemFileAssociations\.jpg\shell\tailview.*`·`HKCU\Software\tailview\Capabilities`·`RegisteredApplications`의 `tailview`·각 확장자 `OpenWithProgids`의 `tailview.image`가 사라졌는지. 다른 앱의 `OpenWithProgids` 값은 남아 있는지 | 우리 항목만 지워지고 다른 앱 연결은 그대로. 빈 `HKCU\Software\tailview` 키는 남는다(무해, 직접 지워도 됨). 등록 전 `reg export HKCU\Software\Classes before.reg`로 받아 둔 백업과 비교 | 미확인 |
+| M15-03 | Windows | **보안 확인**: 실행 파일 경로에 공백·한글·괄호가 든 설치 위치로 다시 생성해 등록하고, 파일 이름에 `%`·`&`가 든 이미지를 우클릭으로 연다 | 경로 그대로 열린다. 큰따옴표·`%`가 든 `--exe`는 생성 단계에서 거부된다(종료 코드 2) | 미확인 |
+| M15-04 | macOS | **문서 유형**: `scripts/package-macos.sh`로 번들을 만들어(Info.plist는 `os-integration plist`가 생성) Finder에서 .png 우클릭 → 응용 프로그램으로 열기에 꼬리뷰가 나오는지, "정보 가져오기 > 다음으로 열기"의 기본값이 바뀌지 않았는지(`LSHandlerRank=Alternate`). `lsregister -dump`는 읽기만 한다 | 후보에 나오고 기본 앱은 그대로. 번들 서명(`codesign --verify`)이 통과한다(plist를 바꿨으므로 다시 확인) | 미확인 |
+| M15-05 | macOS | **Quick Action "꼬리뷰로 변환…"**: 생성한 `tailview-convert.workflow`를 `~/Library/Services`에 직접 복사하고 Finder에서 사진 우클릭 → 빠른 동작. 시스템 설정 > 키보드 > 서비스에서 켜 있는지. 해제는 그 폴더에서 파일을 지운다 | 선택한 사진이 열리며 변환 대화상자가 뜬다(여러 장을 골라도 첫 장만 넘어간다: 이월). Automator 문서 형식(`document.wflow`)이 실제로 읽히는지(안 읽히면 Automator에서 새로 만들어 비교) | 미확인 |
+| M15-06 | macOS·Windows | **단축키 IME**: 한글 IME가 켜진 상태에서 단축키 탭의 "지정"을 눌러 영문자·Shift 조합·F키·방향키·`,` `.` `[` `]`를 눌러 본다. 한/영 키, Option(macOS)·AltGr(Windows) 조합도 | 한글 입력 중에도 물리 키가 지정된다(안 되면 어떤 키가 안 되는지 적는다). 지정한 키가 창을 닫은 뒤 실제로 동작하고 도움말(F1)에 같은 키가 보인다. 충돌 키는 경고만 뜨고 바뀌지 않는다. Esc는 지정 취소 | 미확인 |
+| M15-07 | macOS·Windows | **설정 내보내기·가져오기**: 환경 설정 > 내보내기에서 저장 → 다른 PC(또는 설정 폴더를 비운 같은 PC)에서 가져오기 → 다시 시작. 파일을 메모장으로 열어 한 글자 바꾼 뒤 가져와 거부되는지, 백업(`settings.import-backup.txt`)이 생기는지 | 설정·단축키·프리셋이 옮겨지고 최근 폴더·창 위치는 (포함 체크 없이는) 안 옮겨진다. 변조 파일은 "손상됨"으로 거부되고 설정이 그대로다. 외부 편집기·보관함 경로·모니터 프로필은 가져오지 않는다 | 미확인 |
+| M15-08 | macOS·Windows | **창 위치 복원(다중 모니터)**: 보조 모니터로 옮겨 종료 → 다시 실행. 모니터를 뽑고 다시 실행. 환경 설정 > 일반에서 기억을 끄고 확인. `--pos 100,100 --size 800,600`도 | 같은 모니터·위치로 복원. 모니터를 뽑았다면 창이 주 모니터 안으로 돌아온다(시작 직후 한 번 점검: 주 모니터에서 크기의 2배 넘게 먼 위치만 옮긴다 — 옆 모니터 창을 잘못 끌어오지 않는지도 본다). `--pos`·`--size`는 저장되지 않는다 | 미확인 |
+| M15-09 | macOS·Windows | **렌더러 전환**: 일반 탭에서 렌더러를 바꾸고 다시 시작(macOS: Metal·GL, Windows: DX12·Vulkan·GL). `--renderer`로도. 이 OS에 없는 값(`--renderer dx12`를 macOS에서)은 종료 코드 2 | 선택한 렌더러로 뜨고 이미지가 정상이다. 뜨지 못하는 렌더러(드라이버 없음)면 stderr에 안내하고 자동으로 한 번 더 시도해 뜬다 | 미확인 |
+| M15-10 | Windows ARM64 | `rustup target add aarch64-pc-windows-msvc` 후 `cargo check --workspace --target aarch64-pc-windows-msvc`(CI 초안에도 있음). 가능하면 ARM64 기기에서 실행 | 컴파일 통과. 실행은 미확인(이월) | 미확인 |

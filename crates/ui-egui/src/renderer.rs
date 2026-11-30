@@ -701,3 +701,37 @@ const ALL_VISIBLE: [f32; 4] = [-1.0, 1.0, 1.0, -1.0];
 
 #[cfg(test)]
 mod tests;
+
+/// 렌더러 선택을 wgpu 백엔드로(#D9). `Auto`는 wgpu 기본(`None`).
+pub fn wgpu_backends(choice: tailview_core::RendererChoice) -> Option<eframe::wgpu::Backends> {
+    use eframe::wgpu::Backends;
+    use tailview_core::RendererChoice as R;
+    match choice {
+        R::Auto => None,
+        R::Metal => Some(Backends::METAL),
+        R::Dx12 => Some(Backends::DX12),
+        R::Vulkan => Some(Backends::VULKAN),
+        R::Gl => Some(Backends::GL),
+    }
+}
+
+#[cfg(test)]
+mod backend_tests {
+    use super::*;
+    use eframe::wgpu::Backends;
+    use tailview_core::RendererChoice as R;
+
+    #[test]
+    fn every_choice_maps_to_exactly_its_own_backend_and_auto_keeps_the_default() {
+        assert_eq!(wgpu_backends(R::Auto), None);
+        assert_eq!(wgpu_backends(R::Metal), Some(Backends::METAL));
+        assert_eq!(wgpu_backends(R::Dx12), Some(Backends::DX12));
+        assert_eq!(wgpu_backends(R::Vulkan), Some(Backends::VULKAN));
+        assert_eq!(wgpu_backends(R::Gl), Some(Backends::GL));
+        let all: Vec<_> = R::ALL.iter().filter_map(|c| wgpu_backends(*c)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert_eq!(a.bits().count_ones(), 1, "한 백엔드씩만");
+            assert!(all.iter().skip(i + 1).all(|b| b != a));
+        }
+    }
+}

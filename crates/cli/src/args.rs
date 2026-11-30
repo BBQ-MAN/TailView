@@ -13,6 +13,29 @@ pub enum Invocation {
     Help,
     Version,
     Convert(Box<ConvertArgs>),
+    /// `os-integration print|plist`(M15): 파일 연결·우클릭 메뉴 생성물. 시스템에는 아무것도 등록하지 않는다.
+    OsIntegration(OsArgs),
+}
+
+/// `os-integration` 명령의 인자.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OsArgs {
+    /// `plist`면 `Info.plist`만 표준 출력으로, `print`면 `out`에 파일들을 쓴다.
+    pub plist_only: bool,
+    pub platform: Option<OsPlatform>,
+    pub exe: Option<String>,
+    pub bundle_id: String,
+    pub version: String,
+    pub extra_ext: String,
+    pub ignore_ext: String,
+    pub out: Option<PathBuf>,
+    pub overwrite: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OsPlatform {
+    Windows,
+    Macos,
 }
 
 /// `convert` 명령의 인자.
@@ -291,6 +314,90 @@ fn parse_convert(rest: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::Convert(Box::new(c)))
 }
 
+/// `os-integration` 뒤의 인자를 읽는다.
+fn parse_os_integration(rest: &[OsString]) -> Result<Invocation, UsageError> {
+    let sub = rest.first().and_then(|a| a.to_str());
+    let plist_only = match sub {
+        Some("print") => false,
+        Some("plist") => true,
+        Some(other) => {
+            return Err(UsageError::UnknownCommand(format!(
+                "os-integration {other}"
+            )));
+        }
+        None => return Err(UsageError::NoCommand),
+    };
+    let mut o = OsArgs {
+        plist_only,
+        platform: None,
+        exe: None,
+        bundle_id: "kr.tailview.app".to_owned(),
+        version: tailview_core::version().to_owned(),
+        extra_ext: String::new(),
+        ignore_ext: String::new(),
+        out: None,
+        overwrite: false,
+    };
+    let rest = rest.get(1..).unwrap_or_default();
+    let mut i = 0usize;
+    while let Some(arg) = rest.get(i) {
+        i += 1;
+        let t = arg.to_str().ok_or_else(|| bad("os-integration"))?;
+        let (name, inline) = match t.split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n, Some(v)),
+            _ => (t, None),
+        };
+        if name == "--overwrite" {
+            if inline.is_some() {
+                return Err(bad(name));
+            }
+            o.overwrite = true;
+            continue;
+        }
+        if !matches!(
+            name,
+            "--platform"
+                | "--exe"
+                | "--out"
+                | "--bundle-id"
+                | "--version"
+                | "--extra-ext"
+                | "--ignore-ext"
+        ) {
+            return Err(UsageError::UnknownOption(name.to_owned()));
+        }
+        let v = take_value(rest, &mut i, name, inline)?;
+        let s = text(&v, name)?.to_owned();
+        match name {
+            "--platform" => {
+                o.platform = Some(match s.as_str() {
+                    "windows" => OsPlatform::Windows,
+                    "macos" => OsPlatform::Macos,
+                    _ => return Err(bad(name)),
+                });
+            }
+            "--exe" => o.exe = Some(s),
+            "--out" => o.out = Some(PathBuf::from(v)),
+            "--bundle-id" => o.bundle_id = s,
+            "--version" => o.version = s,
+            "--extra-ext" => o.extra_ext = s,
+            _ => o.ignore_ext = s,
+        }
+    }
+    if !plist_only {
+        let platform = o
+            .platform
+            .ok_or_else(|| UsageError::MissingValue("--platform".into()))?;
+        if o.out.is_none() {
+            return Err(UsageError::MissingValue("--out".into()));
+        }
+        if platform == OsPlatform::Windows && o.exe.is_none() {
+            return Err(UsageError::MissingValue("--exe".into()));
+        }
+    }
+    Ok(Invocation::OsIntegration(o))
+}
+
 /// 프로그램 이름을 뺀 인자를 해석한다. `--help`·`-h`는 다른 오류보다 먼저다.
 pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
     let before_dashes = args.iter().take_while(|a| a.to_str() != Some("--"));
@@ -305,6 +412,7 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         Some("help") => Ok(Invocation::Help),
         Some("--version" | "-V") => Ok(Invocation::Version),
         Some("convert") => parse_convert(args.get(1..).unwrap_or_default()),
+        Some("os-integration") => parse_os_integration(args.get(1..).unwrap_or_default()),
         _ => Err(UsageError::UnknownCommand(
             first.to_string_lossy().into_owned(),
         )),

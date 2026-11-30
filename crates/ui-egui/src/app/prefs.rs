@@ -88,7 +88,7 @@ impl ViewerApp {
         // 창 크기(전체 화면·최소화 중에는 기록하지 않는다).
         if !self.viewer.fullscreen().is_active() {
             let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
-            if let Some(s) = size.filter(|s| s.x >= 1.0 && s.y >= 1.0) {
+            if let Some(s) = size.filter(|s| s.x >= 1.0 && s.y >= 1.0 && !self.cli_size) {
                 let w = (s.x.round() as u32, s.y.round() as u32);
                 if self.window_size != Some(w) {
                     self.window_size = Some(w);
@@ -97,6 +97,49 @@ impl ViewerApp {
                         self.mark_dirty(now);
                     }
                 }
+            }
+        }
+        // 창 위치(전체 화면 중에는 기록하지 않는다, 끄면 저장도 복원도 없다, `--pos`로 연 실행은 저장하지 않는다). 시작 직후 한 번, 복원한
+        // 위치가 주 모니터에서 아주 멀면(모니터가 빠진 경우) 주 모니터 안으로 옮긴다.
+        if self.settings.remember_window
+            && !self.viewer.fullscreen().is_active()
+            && let Some((r, monitor)) = ctx.input(|i| {
+                i.viewport()
+                    .outer_rect
+                    .map(|r| (r, i.viewport().monitor_size))
+            })
+        {
+            let pos = (r.min.x.round() as i32, r.min.y.round() as i32);
+            let size = (
+                r.width().round().max(1.0) as u32,
+                r.height().round().max(1.0) as u32,
+            );
+            let mut moved = false;
+            if self.pos_check
+                && let Some(m) = monitor
+            {
+                self.pos_check = false;
+                let primary = tailview_core::Monitor {
+                    x: 0,
+                    y: 0,
+                    w: m.x.round().max(1.0) as u32,
+                    h: m.y.round().max(1.0) as u32,
+                };
+                if tailview_core::is_stray(pos, size, primary) {
+                    let (x, y) = tailview_core::fit_on_screens(pos, size, &[primary]);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                        x as f32, y as f32,
+                    )));
+                    moved = true;
+                    if !self.cli_pos {
+                        self.settings.window_pos = Some((x, y));
+                        self.mark_dirty(now);
+                    }
+                }
+            }
+            if !moved && !self.pos_check && !self.cli_pos && self.settings.window_pos != Some(pos) {
+                self.settings.window_pos = Some(pos);
+                self.mark_dirty(now);
             }
         }
         // 보고 있는 이미지의 폴더와 파일 이름(열린 것만: 열지 못한 파일은 기록하지 않는다).
@@ -142,6 +185,9 @@ impl ViewerApp {
         let (Some(dir), Some(_)) = (self.settings_dir.as_deref(), self.settings_dirty) else {
             return;
         };
+        if self.prefs.import_applied {
+            return;
+        }
         self.settings_attempts += 1;
         // 다른 창이 읽은 뒤 바꾼 필드는 합쳐 쓰고, 합친 것은 파일에만 둔다(화면 상태와 갈리지 않게).
         if tailview_core::save_settings_merged(dir, &self.settings, &self.settings_base).is_ok() {

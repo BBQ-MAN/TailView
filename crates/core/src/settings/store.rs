@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const FILE_NAME: &str = "settings.txt";
+pub(super) const FILE_NAME: &str = "settings.txt";
 const APP_DIR: &str = "tailview";
 
 /// 설정 위치를 정하는 운영체제 종류(시험이 호스트와 상관없이 세 가지를 모두 검증한다).
@@ -107,15 +107,16 @@ pub fn settings_dir() -> Option<PathBuf> {
 }
 
 /// 설정 파일을 읽은 결과: 파일이 없는 것(처음 실행)과 있는데 쓸 수 없는 것을 구분한다.
-enum Loaded {
+pub(super) enum Loaded {
     Missing,
     /// 권한·I/O 오류, 비 UTF-8, 64 KiB 초과, 버전 없음·불일치. 덮어쓰면 사용자 원본이 사라진다.
     Unusable,
     Good(Box<Settings>),
 }
 
-fn read_file(dir: &Path) -> Loaded {
-    let file = match fs::File::open(dir.join(FILE_NAME)) {
+pub(super) fn read_file(dir: &Path) -> Loaded {
+    // FIFO 같은 특수 파일이면 열다 멈추지 않고 "쓸 수 없음"(시작·가져오기·내보내기 공통 입구).
+    let file = match super::transfer::open_regular(&dir.join(FILE_NAME)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
         Err(_) => return Loaded::Unusable,
@@ -180,25 +181,44 @@ fn io_error() -> ViewerError {
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// 원자적으로 저장한다: 임시 파일(`create_new`) → 전부 쓰기 → `sync_all` → `rename`. 중간에 끊겨도 옛 파일이 그대로다.
-pub fn save_to(dir: &Path, settings: &Settings) -> Result<(), ViewerError> {
-    fs::create_dir_all(dir).map_err(|_| io_error())?;
+/// 같은 폴더에 임시 파일을 만들어 다 쓰고 `sync_all`한 뒤 `name`으로 옮긴다. `replace`가 아니면 이미 있는 파일은 그대로 두고
+/// `AlreadyExists`(하드 링크로 이름을 만든다: 확인과 만들기 사이에 틈이 없다. 링크를 못 쓰는 파일 시스템이면 없을 때만 rename).
+pub(super) fn write_atomic(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> std::io::Result<()> {
     let tmp = dir.join(format!(
-        "{FILE_NAME}.tmp-{}-{}",
+        "{name}.tmp-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
+    let target = dir.join(name);
     let written = (|| -> std::io::Result<()> {
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(settings.to_text().as_bytes())?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        fs::rename(&tmp, dir.join(FILE_NAME))
+        if replace {
+            return fs::rename(&tmp, &target);
+        }
+        match fs::hard_link(&tmp, &target) {
+            Ok(()) => fs::remove_file(&tmp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            Err(_) if fs::symlink_metadata(&target).is_err() => fs::rename(&tmp, &target),
+            Err(e) => Err(e),
+        }
     })();
     if written.is_err() {
         // 임시 파일이 남지 않게 한다(지우기 실패는 무시: 다음 저장이 새 이름을 쓴다).
         let _ = fs::remove_file(&tmp);
-        return Err(io_error());
     }
-    Ok(())
+    written
+}
+
+/// 원자적으로 저장한다: 임시 파일(`create_new`) → 전부 쓰기 → `sync_all` → `rename`. 중간에 끊겨도 옛 파일이 그대로다.
+pub fn save_to(dir: &Path, settings: &Settings) -> Result<(), ViewerError> {
+    fs::create_dir_all(dir).map_err(|_| io_error())?;
+    write_atomic(dir, FILE_NAME, settings.to_text().as_bytes(), true).map_err(|_| io_error())
 }

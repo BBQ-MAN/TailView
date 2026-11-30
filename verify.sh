@@ -3,7 +3,7 @@
 #   ./verify.sh            fmt → clippy → test → control(기능 켠 clippy·test) → avif(기능 `avif`·`svg` 켠 clippy·test: 코어 전부 + UI 크레이트 `--decode-worker` 시험) → deny(라이선스·취약점·출처)
 #                          → policy → layers → nocontrol(기능 끈 빌드에 제어 채널 의존성 없음) → build
 #                          (cargo는 모두 --locked: Cargo.lock과 다르면 실패)
-#   ./verify.sh --windows  위에 더해 x86_64-pc-windows-msvc 컴파일 확인(cargo check, 링크 안 함)
+#   ./verify.sh --windows  위에 더해 x86_64-pc-windows-msvc 컴파일 확인(cargo check, 링크 안 함), aarch64-pc-windows-msvc는 타깃이 설치돼 있을 때만
 # 종료 코드: 0 통과, 1 실패(로그: _workspace/build/verify_*.log), 2 환경 없음(cargo).
 # 오프라인이면 VERIFY_DENY_OFFLINE=1 (취약점 DB를 새로 받지 않고 캐시로 검사).
 set -uo pipefail
@@ -130,8 +130,19 @@ step layers  layer_check
 step nocontrol nocontrol_check
 step build   cargo build --locked --workspace
 
+# Windows ARM64(M15 #N7): 타깃이 설치돼 있을 때만 cargo check(링크 안 함). 없으면 건너뛴다고 알린다(`rustup target add aarch64-pc-windows-msvc`).
+# 설치되지 않은 개발 PC에서도 `--windows`가 돌게 선택 단계로 둔다. CI 초안(.github/workflows/ci.yml)은 타깃을 직접 설치해 돈다.
+winarm_check() {
+  if rustup target list --installed 2>/dev/null | grep -qx aarch64-pc-windows-msvc; then
+    cargo check --locked --workspace --all-targets --target aarch64-pc-windows-msvc
+  else
+    echo "aarch64-pc-windows-msvc 타깃 없음: 건너뜀(rustup target add aarch64-pc-windows-msvc)"
+  fi
+}
+
 if [ "${1:-}" = "--windows" ]; then
   step windows cargo check --locked --workspace --all-targets --target x86_64-pc-windows-msvc
   step winctl  cargo check --locked -p tailview-ui --all-targets --features control --target x86_64-pc-windows-msvc
+  step winarm  winarm_check
 fi
 echo "통과"

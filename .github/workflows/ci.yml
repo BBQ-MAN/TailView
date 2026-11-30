@@ -30,6 +30,12 @@ jobs:
           choco install nasm --version=2.16.03 -y
           echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"
           /c/Program\ Files/NASM/nasm.exe -v
+      # Windows ARM64 컴파일 확인(M15 #N7, 아직 실행해 본 적 없는 초안): 링크 없이 cargo check만.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo check --locked --workspace --all-targets --target aarch64-pc-windows-msvc
       - name: verify
         shell: bash
         run: ./verify.sh

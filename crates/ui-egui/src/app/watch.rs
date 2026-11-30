@@ -30,6 +30,11 @@ pub(super) struct Watch {
 const GAP_FACTOR: u32 = 10;
 
 impl Watch {
+    /// 목록 판정이 바뀌었으니(확장자 규칙) 다음 틈에 다시 훑게 한다.
+    pub(super) fn want_rescan(&mut self) {
+        self.again = true;
+    }
+
     /// 도는 중에 온 신호가 처리를 기다리는가(시험).
     #[cfg(test)]
     pub(super) fn again_pending(&self) -> bool {

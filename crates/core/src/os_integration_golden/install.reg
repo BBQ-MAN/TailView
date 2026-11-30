@@ -1,0 +1,51 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Classes\tailview.image]
+@="꼬리뷰 이미지"
+
+[HKEY_CURRENT_USER\Software\Classes\tailview.image\shell\open]
+@="꼬리뷰로 열기"
+
+[HKEY_CURRENT_USER\Software\Classes\tailview.image\shell\open\command]
+@="\"C:\\Program Files\\꼬리뷰\\tailview.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\tailview\Capabilities]
+"ApplicationName"="꼬리뷰"
+"ApplicationDescription"="꼬리뷰 이미지 뷰어"
+
+[HKEY_CURRENT_USER\Software\tailview\Capabilities\FileAssociations]
+".jpg"="tailview.image"
+".png"="tailview.image"
+
+[HKEY_CURRENT_USER\Software\RegisteredApplications]
+"tailview"="Software\\tailview\\Capabilities"
+
+[HKEY_CURRENT_USER\Software\Classes\.jpg\OpenWithProgids]
+"tailview.image"=hex(0):
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.open]
+@="꼬리뷰로 열기"
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.open\command]
+@="\"C:\\Program Files\\꼬리뷰\\tailview.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.convert]
+@="꼬리뷰로 변환…"
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\tailview.convert\command]
+@="\"C:\\Program Files\\꼬리뷰\\tailview.exe\" --convert \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\.png\OpenWithProgids]
+"tailview.image"=hex(0):
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.open]
+@="꼬리뷰로 열기"
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.open\command]
+@="\"C:\\Program Files\\꼬리뷰\\tailview.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.convert]
+@="꼬리뷰로 변환…"
+
+[HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\tailview.convert\command]
+@="\"C:\\Program Files\\꼬리뷰\\tailview.exe\" --convert \"%1\""

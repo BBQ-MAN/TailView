@@ -10,7 +10,7 @@ use tailview_core::{Lang, Settings};
 
 /// 해석한 명령줄.
 #[cfg_attr(not(feature = "control"), derive(Default))]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     /// 처음에 열 파일 또는 폴더(첫 위치 인자만 쓴다).
     pub open: Option<PathBuf>,
@@ -20,6 +20,15 @@ pub struct Args {
     pub show: ShowArgs,
     /// 사용법 오류(있으면 창을 열지 않고 종료 코드 2로 끝낸다).
     pub usage_error: Option<UsageError>,
+    /// `--export-settings <파일>`·`--import-settings <파일>`: 창 없이 끝내는 설정 작업(M15 #N2).
+    pub settings_task: Option<SettingsTask>,
+    /// `--pos X,Y`·`--size W,H`: 이번 실행의 창 위치·크기(저장된 값보다 우선, 설정에는 쓰지 않는다, #A2).
+    pub pos: Option<(i32, i32)>,
+    pub size: Option<(u32, u32)>,
+    /// `--renderer auto|metal|dx12|vulkan|gl`: 이번 실행의 렌더러(설정보다 우선, 이 운영체제에 없는 값은 사용법 오류, #D9).
+    pub renderer: Option<tailview_core::RendererChoice>,
+    /// `--convert`: 첫 이미지가 뜨면 일괄 변환 대화상자를 연다(파일 연결·우클릭 "변환…" 항목이 쓴다, #N3).
+    pub convert: bool,
     /// `--control`: 제어 채널을 켠다.
     #[cfg(feature = "control")]
     pub control: bool,
@@ -74,6 +83,11 @@ impl Default for Args {
             unknown: Vec::new(),
             show: ShowArgs::default(),
             usage_error: None,
+            settings_task: None,
+            pos: None,
+            size: None,
+            renderer: None,
+            convert: false,
             control: false,
             bench_open: None,
             bench_empty: false,
@@ -90,6 +104,13 @@ impl Default for Args {
             ui_shot: None,
         }
     }
+}
+
+/// 창 없이 끝내는 설정 작업(M15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsTask {
+    Export(PathBuf),
+    Import(PathBuf),
 }
 
 /// 슬라이드쇼·키오스크 명령줄 옵션(M14). 설정 파일을 바꾸지 않는 이번 실행만의 값이다.
@@ -142,6 +163,12 @@ pub enum UsageError {
     Requires(&'static str),
     /// `--kiosk`에 보여 줄 경로가 없다.
     KioskNeedsPath,
+    /// 값을 받는 옵션 뒤에 값이 없다.
+    OptionMissing(&'static str),
+    /// 값이 올바르지 않다(적은 값 그대로).
+    OptionBad(&'static str, String),
+    /// 함께 쓸 수 없는 두 옵션.
+    OnlyOne(&'static str, &'static str),
 }
 
 /// 화면·터미널에 내도 안전하게: 제어 문자·방향 바꿈 문자를 `\x1b`·`\u{202e}` 꼴로 바꾼다.
@@ -182,6 +209,13 @@ pub fn usage_message(lang: Lang, error: &UsageError) -> String {
         ),
         UsageError::Requires(flag) => tr(lang, MsgKey::UsageRequires, &[("flag", flag)]),
         UsageError::KioskNeedsPath => text(lang, MsgKey::UsageKioskPath).to_owned(),
+        UsageError::OptionMissing(flag) => tr(lang, MsgKey::UsageOptionMissing, &[("flag", flag)]),
+        UsageError::OptionBad(flag, v) => tr(
+            lang,
+            MsgKey::UsageOptionBad,
+            &[("flag", flag), ("value", &escape_control(v))],
+        ),
+        UsageError::OnlyOne(a, b) => tr(lang, MsgKey::UsageOnlyOne, &[("a", a), ("b", b)]),
     };
     format!("tailview: {first}\n{}", text(lang, MsgKey::UsageLine))
 }
@@ -259,12 +293,140 @@ enum Awaiting {
     UiShot,
 }
 
+/// 값을 받는 옵션(M15).
+#[derive(Clone, Copy)]
+enum Want {
+    Export,
+    Import,
+    Pos,
+    Size,
+    Renderer,
+}
+
+impl Want {
+    fn from_flag(flag: &str) -> Option<Self> {
+        [
+            Self::Export,
+            Self::Import,
+            Self::Pos,
+            Self::Size,
+            Self::Renderer,
+        ]
+        .into_iter()
+        .find(|w| w.flag() == flag)
+    }
+
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Export => "--export-settings",
+            Self::Import => "--import-settings",
+            Self::Pos => "--pos",
+            Self::Size => "--size",
+            Self::Renderer => "--renderer",
+        }
+    }
+
+    /// 값 `arg`를 `out`에 넣는다. 틀린 값은 사용법 오류(첫 오류만 남긴다).
+    fn apply(self, arg: &OsString, out: &mut Args) {
+        let flag = self.flag();
+        let text = arg.to_str();
+        let bad = |out: &mut Args| {
+            out.usage_error.get_or_insert(UsageError::OptionBad(
+                flag,
+                arg.to_string_lossy().into_owned(),
+            ));
+        };
+        match self {
+            Self::Export | Self::Import => {
+                if arg.is_empty() {
+                    return bad(out);
+                }
+                let path = PathBuf::from(arg);
+                let task = if matches!(self, Self::Export) {
+                    SettingsTask::Export(path)
+                } else {
+                    SettingsTask::Import(path)
+                };
+                if out.settings_task.is_some() {
+                    out.usage_error.get_or_insert(UsageError::OnlyOne(
+                        "--export-settings",
+                        "--import-settings",
+                    ));
+                }
+                out.settings_task = Some(task);
+            }
+            Self::Pos => match text.and_then(tailview_core::parse_pos) {
+                Some(p) => out.pos = Some(p),
+                None => bad(out),
+            },
+            Self::Size => match text.and_then(tailview_core::parse_size) {
+                Some(s) => out.size = Some(s),
+                None => bad(out),
+            },
+            Self::Renderer => {
+                let choice = text
+                    .and_then(tailview_core::RendererChoice::parse)
+                    .filter(|c| c.supported_on(tailview_core::Os::current()));
+                match choice {
+                    Some(c) => out.renderer = Some(c),
+                    None => bad(out),
+                }
+            }
+        }
+    }
+}
+
+/// 설정 작업을 실행한다(창 없음). `(종료 코드, 출력 문구)`: 0 성공, 1 실패. 문구에는 경로·파일 이름을 넣지 않는다(이름의 제어 문자 걱정이
+/// 없다). 내보내기는 이미 있는 파일을 덮어쓰지 않는다. 설정 폴더는 `env`로 주입한다.
+pub fn run_settings_task(
+    task: &SettingsTask,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    lang: Lang,
+) -> (u8, String) {
+    use tailview_core::{MsgKey, text, tr};
+    let dir = tailview_core::settings_dir_for(tailview_core::Os::current(), env);
+    let ok = |key| Ok(text(lang, key).to_owned());
+    // 내보낼 설정은 저장된 설정 파일이다: 없거나 쓸 수 없으면 기본값을 조용히 내보내지 않고 오류로 끝낸다.
+    let (result, fail_key) = match task {
+        SettingsTask::Export(path) => (
+            dir.as_deref()
+                .ok_or(tailview_core::TransferError::Io)
+                .and_then(tailview_core::load_for_export)
+                .and_then(|current| {
+                    tailview_core::export_settings_file(&current, path, false, false)
+                })
+                .and_then(|()| ok(MsgKey::PrefsExported)),
+            MsgKey::PrefsExportFailed,
+        ),
+        SettingsTask::Import(path) => (
+            match dir.as_deref() {
+                Some(d) => {
+                    let current = tailview_core::load_settings(d);
+                    tailview_core::import_settings_file(d, &current, path)
+                        .map(|done| done.message(lang))
+                }
+                None => Err(tailview_core::TransferError::Io),
+            },
+            MsgKey::PrefsImportFailed,
+        ),
+    };
+    match result {
+        Ok(message) => (0, message),
+        Err(e) => (
+            1,
+            tr(lang, fail_key, &[("why", text(lang, e.reason_key()))]),
+        ),
+    }
+}
+
 /// 프로그램 이름을 뺀 인자 목록을 해석한다. `--` 뒤는 모두 경로다.
 pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     let mut out = Args::default();
     let mut only_paths = false;
     // `--interval` 바로 다음 인자가 그 값이다.
     let mut want_interval = false;
+    // 값을 받는 M15 옵션(--export-settings 등) 바로 다음 인자가 그 값이다.
+    let mut want: Option<Want> = None;
     // 값을 받는 벤치 옵션 바로 다음 인자가 그 값이다(잘못된 숫자는 기본값을 둔다).
     #[cfg(feature = "control")]
     let mut awaiting: Option<Awaiting> = None;
@@ -301,6 +463,10 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             }
             continue;
         }
+        if let Some(w) = want.take() {
+            w.apply(&arg, &mut out);
+            continue;
+        }
         if std::mem::take(&mut want_interval) {
             // 숫자(0.1~600초)가 아니면 깎지 않고 사용법 오류다.
             let secs = arg
@@ -319,6 +485,14 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             continue;
         }
         let flag = if only_paths { None } else { arg.to_str() };
+        // `--옵션=값` 꼴도 값을 받는 M15 옵션은 같게 읽는다(읽지 않고 창을 열어 설정을 건드리는 일을 막는다).
+        if let Some((w, value)) = flag
+            .and_then(|f| f.split_once('='))
+            .and_then(|(name, value)| Some((Want::from_flag(name)?, value)))
+        {
+            w.apply(&OsString::from(value), &mut out);
+            continue;
+        }
         match flag {
             Some("--") => only_paths = true,
             Some("--slideshow") => out.show.slideshow = true,
@@ -326,6 +500,12 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
             Some("--random") => out.show.random = true,
             Some("--no-loop") => out.show.no_loop = true,
             Some("--interval") => want_interval = true,
+            Some("--convert") => out.convert = true,
+            Some("--export-settings") => want = Some(Want::Export),
+            Some("--import-settings") => want = Some(Want::Import),
+            Some("--pos") => want = Some(Want::Pos),
+            Some("--size") => want = Some(Want::Size),
+            Some("--renderer") => want = Some(Want::Renderer),
             #[cfg(feature = "control")]
             Some("--control") => out.control = true,
             #[cfg(feature = "control")]
@@ -364,6 +544,10 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     }
     if want_interval {
         out.usage_error.get_or_insert(UsageError::IntervalMissing);
+    }
+    if let Some(w) = want {
+        out.usage_error
+            .get_or_insert(UsageError::OptionMissing(w.flag()));
     }
     // 옵션끼리의 충돌: 슬라이드쇼 옵션은 `--slideshow`·`--kiosk` 없이는 뜻이 없고, 키오스크는 보여 줄 경로가 있어야 한다.
     if !out.show.autostart() {
@@ -1136,5 +1320,292 @@ mod tests {
         );
         assert_eq!(escape_control("a\tb"), "a\\tb");
         assert_eq!(escape_control("평범한 이름.png"), "평범한 이름.png");
+    }
+}
+
+#[cfg(test)]
+mod m15_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn args(list: &[&str]) -> Args {
+        parse_args(list.iter().map(OsString::from))
+    }
+
+    fn env_in(dir: &Path) -> impl Fn(&str) -> Option<OsString> + '_ {
+        move |k| (k == "TAILVIEW_SETTINGS_DIR").then(|| dir.as_os_str().to_owned())
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("tailview-cli-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("폴더");
+        p
+    }
+
+    #[test]
+    fn placement_and_renderer_options_parse_and_reject_bad_values_with_a_usage_error() {
+        let a = args(&[
+            "--pos",
+            "-100,20",
+            "--size",
+            "800,600",
+            "--renderer",
+            "gl",
+            "x.png",
+        ]);
+        assert_eq!(a.pos, Some((-100, 20)));
+        assert_eq!(a.size, Some((800, 600)));
+        assert_eq!(a.renderer, Some(tailview_core::RendererChoice::Gl));
+        assert!(a.usage_error.is_none() && a.open.is_some());
+        for (list, flag) in [
+            (&["--pos", "1"][..], "--pos"),
+            (&["--pos", "200000,0"], "--pos"),
+            (&["--size", "100,600"], "--size"),
+            (&["--size", "800,99999"], "--size"),
+            (&["--renderer", "directx"], "--renderer"),
+            (&["--renderer", "METAL"], "--renderer"),
+        ] {
+            let a = args(list);
+            assert!(
+                matches!(&a.usage_error, Some(UsageError::OptionBad(f, _)) if *f == flag),
+                "{list:?}: {:?}",
+                a.usage_error
+            );
+        }
+        for flag in [
+            "--pos",
+            "--size",
+            "--renderer",
+            "--export-settings",
+            "--import-settings",
+        ] {
+            assert!(
+                matches!(args(&[flag]).usage_error, Some(UsageError::OptionMissing(f)) if f == flag),
+                "{flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_convert_flag_is_a_plain_switch_and_opens_nothing_by_itself() {
+        let a = args(&["--convert", "x.png"]);
+        assert!(a.convert && a.usage_error.is_none() && a.open == Some("x.png".into()));
+        assert!(!args(&["x.png"]).convert);
+    }
+
+    #[test]
+    fn a_renderer_that_does_not_exist_on_this_platform_is_refused() {
+        let os = tailview_core::Os::current();
+        for c in tailview_core::RendererChoice::ALL {
+            let a = args(&["--renderer", c.as_str()]);
+            assert_eq!(a.usage_error.is_none(), c.supported_on(os), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_usage_message_escapes_control_characters_of_the_bad_value() {
+        let a = args(&["--pos", "\u{1b}[31mred\n"]);
+        let msg = usage_message(Lang::Ko, a.usage_error.as_ref().expect("오류"));
+        assert!(!msg.contains('\u{1b}') && msg.contains("\\x1b"), "{msg:?}");
+        assert!(
+            !msg.lines()
+                .any(|l| l.contains("red") && !l.starts_with("tailview:"))
+        );
+    }
+
+    #[test]
+    fn export_and_import_options_make_a_settings_task_and_exclude_each_other() {
+        assert_eq!(
+            args(&["--export-settings", "out.txt"]).settings_task,
+            Some(SettingsTask::Export("out.txt".into()))
+        );
+        assert_eq!(
+            args(&["--import-settings", "in.txt"]).settings_task,
+            Some(SettingsTask::Import("in.txt".into()))
+        );
+        assert!(matches!(
+            args(&["--export-settings", "a", "--import-settings", "b"]).usage_error,
+            Some(UsageError::OnlyOne(..))
+        ));
+        assert!(matches!(
+            args(&["--export-settings", ""]).usage_error,
+            Some(UsageError::OptionBad(..))
+        ));
+    }
+
+    #[test]
+    fn exporting_then_importing_through_the_command_line_round_trips_with_exit_codes() {
+        let store = temp("rt-store");
+        let out = temp("rt-out");
+        let s = Settings {
+            zoom: tailview_core::ZoomMode::Actual,
+            ..Settings::default()
+        };
+        tailview_core::save_settings(&store, &s).expect("저장");
+        let file = out.join("exported.txt");
+        let (code, msg) = run_settings_task(
+            &SettingsTask::Export(file.clone()),
+            &env_in(&store),
+            Lang::En,
+        );
+        assert_eq!((code, msg.as_str()), (0, "Settings exported"));
+        // 이미 있는 파일은 덮어쓰지 않는다.
+        let (code, msg) = run_settings_task(
+            &SettingsTask::Export(file.clone()),
+            &env_in(&store),
+            Lang::En,
+        );
+        assert_eq!(code, 1);
+        assert!(
+            msg.contains("already exists") && !msg.contains("exported.txt"),
+            "{msg}"
+        );
+        // 다른 설정 폴더로 가져오면 그 값이 된다. 백업이 생긴다.
+        let other = temp("rt-other");
+        let (code, msg) = run_settings_task(
+            &SettingsTask::Import(file.clone()),
+            &env_in(&other),
+            Lang::En,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            tailview_core::load_settings(&other).zoom,
+            tailview_core::ZoomMode::Actual
+        );
+        // 원본이 없었으니 백업하지 않았고, 그렇게 말한다.
+        assert!(!other.join(tailview_core::SETTINGS_BACKUP_NAME).exists());
+        assert!(!msg.contains("were backed up"), "{msg}");
+        // 깨진 파일: 코드 1, 설정은 그대로.
+        let bad = out.join("bad.txt");
+        std::fs::write(&bad, "nonsense").expect("쓰기");
+        let before = std::fs::read(other.join("settings.txt")).expect("읽기");
+        let (code, msg) = run_settings_task(&SettingsTask::Import(bad), &env_in(&other), Lang::En);
+        assert_eq!(code, 1);
+        assert!(!msg.contains("bad.txt"));
+        assert_eq!(
+            std::fs::read(other.join("settings.txt")).expect("읽기"),
+            before
+        );
+        // 설정 폴더를 알 수 없으면 가져오기는 실패한다(상대 경로 환경변수는 무시된다).
+        let (code, _) = run_settings_task(&SettingsTask::Import(file), &|_| None, Lang::En);
+        assert_eq!(code, 1);
+        for d in [store, out, other] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn the_command_line_import_backs_up_the_original_bytes_and_never_claims_a_missing_backup() {
+        let out = temp("bk-out");
+        let good = {
+            let src = temp("bk-src");
+            let s = Settings {
+                zoom: tailview_core::ZoomMode::Actual,
+                ..Settings::default()
+            };
+            tailview_core::save_settings(&src, &s).expect("저장");
+            let file = out.join("in.txt");
+            let (code, _) =
+                run_settings_task(&SettingsTask::Export(file.clone()), &env_in(&src), Lang::En);
+            assert_eq!(code, 0);
+            let _ = std::fs::remove_dir_all(src);
+            file
+        };
+        // 다른 버전이라 읽히지 않는 원본: 바이트 그대로 백업하고 그렇게 말한다.
+        let store = temp("bk-store");
+        let original = b"version = 2\nmy_precious = 1\n";
+        std::fs::write(store.join("settings.txt"), original).expect("쓰기");
+        let (code, msg) = run_settings_task(
+            &SettingsTask::Import(good.clone()),
+            &env_in(&store),
+            Lang::En,
+        );
+        assert_eq!(code, 0, "{msg}");
+        assert!(msg.contains("were backed up"), "{msg}");
+        assert_eq!(
+            std::fs::read(store.join(tailview_core::SETTINGS_BACKUP_NAME)).expect("백업"),
+            original
+        );
+        // 원본을 읽을 수 없으면(폴더) 중단: 아무것도 바뀌지 않는다.
+        let blocked = temp("bk-blocked");
+        std::fs::create_dir(blocked.join("settings.txt")).expect("폴더");
+        let (code, msg) =
+            run_settings_task(&SettingsTask::Import(good), &env_in(&blocked), Lang::En);
+        assert_eq!(code, 1, "{msg}");
+        assert!(
+            !msg.contains("backed up") || msg.starts_with("Cannot import"),
+            "{msg}"
+        );
+        assert!(!blocked.join(tailview_core::SETTINGS_BACKUP_NAME).exists());
+        for d in [out, store, blocked] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn exporting_without_usable_saved_settings_is_an_error_not_a_file_of_defaults() {
+        let out = temp("ex-out");
+        let store = temp("ex-store");
+        let file = out.join("x.txt");
+        let run = |env: &dyn Fn(&str) -> Option<OsString>| {
+            run_settings_task(&SettingsTask::Export(file.clone()), env, Lang::En)
+        };
+        let (code, msg) = run(&env_in(&store));
+        assert_eq!(code, 1);
+        assert!(msg.contains("no saved settings"), "{msg}");
+        std::fs::write(store.join("settings.txt"), "version = 2\n").expect("쓰기");
+        let (code, msg) = run(&env_in(&store));
+        assert_eq!(code, 1);
+        assert!(msg.contains("cannot be read"), "{msg}");
+        let (code, _) = run(&|_| None);
+        assert_eq!(code, 1, "설정 폴더를 모르면 실패");
+        assert!(!file.exists(), "아무것도 쓰지 않는다");
+        for d in [out, store] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn the_equals_form_of_the_value_options_is_read_like_the_two_argument_form() {
+        let a = args(&[
+            "--pos=-100,20",
+            "--size=800,600",
+            "--renderer=auto",
+            "x.png",
+        ]);
+        assert_eq!((a.pos, a.size), (Some((-100, 20)), Some((800, 600))));
+        assert!(a.usage_error.is_none() && a.unknown.is_empty());
+        assert_eq!(a.open, Some(PathBuf::from("x.png")));
+        assert!(matches!(
+            args(&["--import-settings=a.txt"]).settings_task,
+            Some(SettingsTask::Import(p)) if p == Path::new("a.txt")
+        ));
+        assert!(matches!(
+            args(&["--export-settings=out.txt"]).settings_task,
+            Some(SettingsTask::Export(p)) if p == Path::new("out.txt")
+        ));
+        // 범위 밖·빈 값은 사용법 오류(창을 열지 않는다). i32::MIN도 패닉 없이 오류.
+        for bad in [
+            "--pos=-2147483648,0",
+            "--pos=",
+            "--size=1,1",
+            "--renderer=nope",
+            "--export-settings=",
+        ] {
+            assert!(
+                matches!(args(&[bad]).usage_error, Some(UsageError::OptionBad(..))),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            args(&["--pos", "-2147483648,0"]).usage_error,
+            Some(UsageError::OptionBad(..))
+        ));
+        // `--` 뒤의 `=` 꼴은 경로다.
+        assert_eq!(
+            args(&["--", "--pos=1,2"]).open,
+            Some(PathBuf::from("--pos=1,2"))
+        );
     }
 }

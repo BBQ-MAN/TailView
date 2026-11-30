@@ -22,6 +22,7 @@ mod help;
 mod meta;
 mod pages;
 mod prefs;
+mod prefs_ui;
 mod show;
 mod thumbs;
 mod watch;
@@ -178,6 +179,14 @@ pub struct ViewerApp {
     dialog_open: bool,
     service: DecodeService,
     keymap: Keymap,
+    /// 환경 설정 창(M15).
+    prefs: prefs_ui::PrefsUi,
+    /// 시작 때 복원한 창 위치를 아직 점검하지 않았다(첫 프레임에 모니터 크기를 알면 한 번 점검). `--pos`·`--size`로 연 실행은 그 값을 저장하지 않는다.
+    pos_check: bool,
+    /// `--convert`: 이미지가 뜨면 변환 대화상자를 연다.
+    pending_convert: bool,
+    cli_pos: bool,
+    cli_size: bool,
     lang: Lang,
     /// 장치가 허용하는 텍스처 한 변(코어 `demand`에 넘긴다).
     max_side: u32,
@@ -258,6 +267,9 @@ impl ViewerApp {
     ) -> Self {
         // 키오스크는 세션 한정: 설정 파일을 쓰지 않는다(저장 폴더 없음 = 설정·북마크·섬네일 디스크 캐시·최근 기록 모두 저장 안 함).
         let show_args = args.show.clone();
+        let (cli_pos, cli_size) = (args.pos.is_some(), args.size.is_some());
+        let pending_convert = args.convert;
+        let pos_check = cli_pos || (settings.remember_window && settings.window_pos.is_some());
         let settings_dir = if show_args.kiosk { None } else { settings_dir };
         let wake_ctx = ctx.clone();
         let waker: Waker = Arc::new(move || wake_ctx.request_repaint());
@@ -371,7 +383,12 @@ impl ViewerApp {
             title: crate::window_title(lang),
             dialog_open: false,
             service,
-            keymap: Keymap::default_keymap(),
+            keymap: settings.keys.keymap(),
+            prefs: prefs_ui::PrefsUi::default(),
+            pos_check,
+            pending_convert,
+            cli_pos,
+            cli_size,
             lang,
             max_side,
             slots: pages::new_slots(),
@@ -746,7 +763,11 @@ impl ViewerApp {
         }
         #[cfg(feature = "control")]
         if self.ui_shot.is_some() && !self.is_busy() && self.viewer.image().is_some() {
-            let command = match self.ui_shot.take().as_deref() {
+            let shot = self.ui_shot.take();
+            if let Some(name) = shot.as_deref().filter(|n| n.starts_with("prefs")) {
+                self.prefs_shot(name);
+            }
+            let command = match shot.as_deref() {
                 Some("rename") => Some(Command::Rename),
                 Some("delete") => Some(Command::DeletePermanent),
                 Some("bookmarks") => Some(Command::BookmarksToggle),
@@ -814,6 +835,7 @@ impl ViewerApp {
         }
         self.zoom_controls(ctx);
         self.help_overlay(ctx);
+        self.prefs_overlay(ctx);
         self.adjust_window(ctx);
         self.meta_overlay(ctx);
         self.files_overlays(ctx);
@@ -834,6 +856,11 @@ impl ViewerApp {
             }
         }
         self.run_file_dialogs();
+        self.run_prefs_dialogs();
+        if self.pending_convert && self.viewer.image().is_some() {
+            self.pending_convert = false;
+            self.run(Command::ConvertOpen);
+        }
         if std::mem::take(&mut self.quit_requested) {
             self.kiosk.exiting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -971,6 +998,8 @@ pub fn from_creation(
     // 장치 텍스처 한도는 더 이상 축소본 크기를 묶지 않는다(타일로 올린다).
     let max_side = screen_side(u32::MAX);
     let persist = settings_dir.is_some();
+    // 확장자 규칙은 프로세스 전역이다: 제품 경로(창을 만들 때)에서만 설정을 따라 켠다.
+    tailview_core::set_extension_rules(settings.exts.clone());
     let mut app = ViewerApp::with_settings(
         &cc.egui_ctx,
         lang,

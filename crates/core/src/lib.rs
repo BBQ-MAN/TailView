@@ -28,7 +28,9 @@ pub mod list;
 pub mod meta;
 pub mod notice;
 pub mod orientation;
+pub mod os_integration;
 pub mod pixels;
+pub mod placement;
 pub mod probe;
 pub mod service;
 pub mod settings;
@@ -53,13 +55,16 @@ pub use cache::{CacheKey, ImageCache, Kind, MemoryBudget, Reservation, ReserveEr
 pub use cancel::CancelToken;
 pub use clipboard::{ClipImage, SaveFormat, render_visible, save_image, visible_region};
 pub use collection::{
-    Collection, Entry, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey, ScanHook,
-    ScanOptions, ScanTask, SiblingKind, Sort, SortKey, entries_from_paths, find_sibling,
-    is_image_path, sort_entries,
+    Collection, Entry, ExtRules, FolderCollection, IMAGE_EXTENSIONS, MAX_LIST_ENTRIES, NaturalKey,
+    ScanHook, ScanOptions, ScanTask, SiblingKind, Sort, SortKey, entries_from_paths,
+    extension_rules, find_sibling, is_image_path, normalize_exts, set_extension_rules,
+    sort_entries,
 };
 pub use color::{Applied, ColorMode, ColorPolicy, DisplayProfileSource};
 pub use command::{
-    COMMANDS, Command, CommandId, Effect, Key, KeyChord, Keymap, Mods, RemoteError, remote_command,
+    BindError, COMMANDS, Command, CommandId, Effect, Key, KeyChord, KeyOverrides, Keymap,
+    MAX_KEYS_PER_COMMAND, Mods, RemoteError, chord_token, find_command, is_reserved, parse_chord,
+    remote_command,
 };
 pub use decode::{
     DecodeOptions, Decoder, Format, ImageDecoder, ImageInfo, Isolation, Plan, decode, plan,
@@ -76,7 +81,7 @@ pub use fileops::{
 };
 pub use fullscreen::{CURSOR_HIDE_AFTER, Fullscreen};
 pub use group::{GroupConfig, members_on_disk, representatives};
-pub use help::{HelpRow, format_chord, help_rows};
+pub use help::{HelpRow, format_chord, help_rows, help_rows_with};
 pub use i18n::{Lang, MsgKey, text, tr};
 pub use launch::new_window_args;
 pub use limits::Limits;
@@ -90,12 +95,15 @@ pub use orientation::Orientation;
 pub use pixels::{
     AnimationHandle, ColorInfo, DecodedImage, Frames, Level, PixelBuffer, PixelFormat, Transfer,
 };
+pub use placement::{Monitor, RendererChoice, fit_on_screens, is_stray, parse_pos, parse_size};
 pub use probe::{ProbeResult, SizeProbe};
 pub use service::{DecodeService, Demand, DemandItem, Outcome, Priority, ServiceConfig, Waker};
 pub use settings::{
-    Os, SETTINGS_VERSION, Settings, load_from as load_settings, load_session,
+    BACKUP_NAME as SETTINGS_BACKUP_NAME, Imported, MAX_EXPORT_BYTES, Os, SETTINGS_VERSION,
+    Settings, TransferError, apply_import, export_settings_file, export_text, import_into,
+    import_settings_file, load_for_export, load_from as load_settings, load_session, parse_export,
     save_merged as save_settings_merged, save_to as save_settings, settings_dir, settings_dir_for,
-    settings_dir_override, thumbs_dir, thumbs_dir_for,
+    settings_dir_override, thumbs_dir, thumbs_dir_for, write_new_file,
 };
 pub use source::{
     FileStamp, InnerEntry, SourceId, SourceReader, archive_entry_stamp, find_first_image,

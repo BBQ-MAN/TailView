@@ -174,6 +174,10 @@ pub const HELP_KO: &str = "\
   --json                    결과를 JSON 문서 하나로 출력
   --lang <ko|en>            메시지 언어
 
+파일 연결·우클릭 메뉴 생성물(시스템에는 아무것도 등록하지 않고 파일만 씁니다):
+  tailview-cli os-integration print --platform windows|macos --out <폴더> [--exe <exe 경로>] [--bundle-id <id>] [--version <버전>] [--extra-ext a,b] [--ignore-ext c] [--overwrite]
+  tailview-cli os-integration plist [--bundle-id <id>] [--version <버전>]   (Info.plist를 표준 출력으로)
+
 종료 코드:
   0 모두 성공(건너뜀 포함)
   1 일부 실패
@@ -212,6 +216,10 @@ Options:
   --dry-run, -n             write nothing, only show the plan
   --json                    print the result as one JSON document
   --lang <ko|en>            message language
+
+File association and context menu files (writes files only; nothing is registered with the system):
+  tailview-cli os-integration print --platform windows|macos --out <folder> [--exe <exe path>] [--bundle-id <id>] [--version <version>] [--extra-ext a,b] [--ignore-ext c] [--overwrite]
+  tailview-cli os-integration plist [--bundle-id <id>] [--version <version>]   (Info.plist to stdout)
 
 Exit codes:
   0 all succeeded (skips included)

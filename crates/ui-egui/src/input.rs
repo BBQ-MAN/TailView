@@ -25,7 +25,6 @@ pub fn key_from_egui(key: egui::Key) -> Option<Key> {
         K::PageUp => Key::PageUp,
         K::PageDown => Key::PageDown,
         K::Delete => Key::Delete,
-        K::F11 => Key::F(11),
         K::Plus => Key::Char('+'),
         K::Minus => Key::Char('-'),
         K::Equals => Key::Char('='),
@@ -36,7 +35,16 @@ pub fn key_from_egui(key: egui::Key) -> Option<Key> {
         K::Questionmark => Key::Char('?'),
         K::F1 => Key::F(1),
         K::F2 => Key::F(2),
+        K::F3 => Key::F(3),
+        K::F4 => Key::F(4),
         K::F5 => Key::F(5),
+        K::F6 => Key::F(6),
+        K::F7 => Key::F(7),
+        K::F8 => Key::F(8),
+        K::F9 => Key::F(9),
+        K::F10 => Key::F(10),
+        K::F11 => Key::F(11),
+        K::F12 => Key::F(12),
         other => {
             let mut chars = other.name().chars();
             match (chars.next(), chars.next()) {
@@ -102,7 +110,7 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored() {
-        assert_eq!(key_from_egui(egui::Key::F6), None);
+        assert_eq!(key_from_egui(egui::Key::F13), None);
         assert_eq!(key_from_egui(egui::Key::Tab), None);
     }
 

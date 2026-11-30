@@ -283,6 +283,8 @@ mod meta;
 mod nav;
 mod options;
 mod prefs;
+mod prefs_keys;
+mod prefs_transfer;
 mod show;
 mod spread;
 mod thumbs;

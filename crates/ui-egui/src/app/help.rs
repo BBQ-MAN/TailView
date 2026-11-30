@@ -3,7 +3,7 @@
 
 use super::ViewerApp;
 use eframe::egui::{self, Color32};
-use tailview_core::{Command, MsgKey, help_rows, text};
+use tailview_core::{Command, MsgKey, help_rows_with, text};
 
 /// 단축키 표시의 주 보조키 이름(macOS Cmd, 그 밖 Ctrl).
 fn primary_name() -> &'static str {
@@ -47,7 +47,7 @@ impl ViewerApp {
             return;
         }
         let lang = self.lang;
-        let rows = help_rows(lang, primary_name());
+        let rows = help_rows_with(lang, primary_name(), &self.settings.keys);
         let screen = ctx.content_rect();
         // 뒤를 어둡게 덮는다.
         egui::Area::new(egui::Id::unique("tailview_help_backdrop"))

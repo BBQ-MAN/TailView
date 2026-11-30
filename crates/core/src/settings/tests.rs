@@ -486,6 +486,12 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
         assert!(
             [
                 "version",
+                "bind",
+                "remember_window",
+                "window_pos",
+                "renderer",
+                "extra_ext",
+                "ignore_ext",
                 "slideshow_interval",
                 "slideshow_loop",
                 "slideshow_order",

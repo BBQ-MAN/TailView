@@ -326,6 +326,7 @@ pub(crate) fn every_command() -> Vec<Command> {
             replace: false,
         },
         Command::ConvertOpen,
+        Command::PreferencesOpen,
         Command::ConvertClose,
         Command::ToggleSlideshow,
         Command::SlideshowPause,

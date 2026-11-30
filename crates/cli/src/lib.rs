@@ -3,6 +3,7 @@
 //! 종료 코드: 0 모두 성공(건너뜀 포함), 1 일부 실패, 2 사용법 오류, 3 취소·중단(연속 쓰기 실패로 멈춤 포함).
 
 pub mod args;
+mod os_cmd;
 mod output;
 mod text;
 pub mod trash;
@@ -149,6 +150,7 @@ fn run_inner(
             let _ = writeln!(out, "tailview-cli {}", tailview_core::version());
             EXIT_OK
         }
+        Ok(args::Invocation::OsIntegration(o)) => os_cmd::run(&o, lang, out, err),
         Ok(args::Invocation::Convert(c)) => {
             let lang = c.lang.unwrap_or(lang);
             execute(*c, lang, cenv, cancel, out, err)

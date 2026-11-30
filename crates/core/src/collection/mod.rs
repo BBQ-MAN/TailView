@@ -1,10 +1,12 @@
 //! 탐색 목록(architecture.md H1): 폴더·끌어 놓은 묶음(·M4부터 압축)이 `Entry`로 내는 이미지 목록.
 
+mod ext_rules;
 mod job;
 mod scan;
 mod siblings;
 mod sort;
 
+pub use ext_rules::{ExtRules, extension_rules, normalize_exts, set_extension_rules};
 pub use job::{ScanHook, ScanTask};
 pub use scan::{FolderCollection, ScanOptions};
 pub use siblings::{SiblingKind, find_sibling};
@@ -72,11 +74,11 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
 /// 목록 하나가 담는 항목 수의 상한(S4 순회 상한과 같다). 놓기·병합도 이를 넘지 못한다.
 pub const MAX_LIST_ENTRIES: usize = 200_000;
 
-/// 확장자가 코어 포맷 목록에 있는가(대소문자 무시).
+/// 확장자가 코어 포맷 목록(또는 사용자가 추가한 확장자)에 있고 무시 목록에 없는가(대소문자 무시, `ExtRules`).
 pub fn is_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        .is_some_and(ext_rules::accepts_global)
 }
 
 /// 목록의 항목 하나. `display_name`은 NFC(macOS의 NFD 이름과 같은 글자로 보이게)이고 표시·정렬에만 쓴다.

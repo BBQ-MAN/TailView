@@ -199,6 +199,8 @@ pub enum Command {
     },
     /// 일괄 변환 대화상자(M13b, 모두 원격 불가): 열기·닫기. 닫기는 도는 변환이 있으면 UI가 취소 확인을 먼저 묻는다.
     ConvertOpen,
+    /// 환경 설정 창(단축키·설정 내보내기·가져오기)을 연다(M15). 창 상태는 UI가 쥔다.
+    PreferencesOpen,
     ConvertClose,
     /// 슬라이드쇼(M14, 모두 원격 불가): 시작·정지, 일시정지·재개, 간격 올리기·내리기, 간격을 `n`초(1~9)로, 반복·순서(순서대로 ↔
     /// 무작위)·진행 막대·애니메이션 한 바퀴 대기 켜고 끄기.
@@ -383,6 +385,7 @@ impl Command {
             Self::SaveVisible => "file.save_visible",
             Self::SaveVisibleTo { .. } => "file.save_visible_to",
             Self::ConvertOpen => "convert.open",
+            Self::PreferencesOpen => "ui.preferences",
             Self::ConvertClose => "convert.close",
             Self::ToggleSlideshow => "show.toggle",
             Self::SlideshowPause => "show.pause",
@@ -409,6 +412,8 @@ impl Command {
 /// UI·OS가 처리할 일.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// 환경 설정 창을 연다.
+    ShowPreferences,
     /// 파일 열기 대화상자를 띄운다.
     ShowOpenDialog,
     /// 앱을 끝낸다.
@@ -2206,6 +2211,14 @@ pub static COMMANDS: &[CommandDef] = &[
         }
     ),
     row!(
+        "ui.preferences",
+        CmdPreferences,
+        &[chord(',', true, false)],
+        always,
+        false,
+        Command::PreferencesOpen
+    ),
+    row!(
         "convert.open",
         CmdConvert,
         &[chord('e', true, true)],
@@ -2322,6 +2335,11 @@ impl Keymap {
         Self { map }
     }
 
+    /// 계산된 배치에서 만든다(`KeyOverrides::keymap`).
+    pub(crate) fn from_map(map: HashMap<(ViewMode, KeyChord), Vec<CommandId>>) -> Self {
+        Self { map }
+    }
+
     /// 키에 걸린 첫 명령(여럿이면 표 순서상 앞).
     pub fn lookup(&self, mode: ViewMode, chord: KeyChord) -> Option<CommandId> {
         self.map.get(&(mode, chord))?.first().copied()
@@ -2346,6 +2364,11 @@ impl Keymap {
         self.map.get(&(mode, chord)).map_or(&[], Vec::as_slice)
     }
 }
+
+mod keybind;
+pub use keybind::{
+    BindError, KeyOverrides, MAX_KEYS_PER_COMMAND, chord_token, is_reserved, parse_chord,
+};
 
 #[cfg(test)]
 pub(crate) mod tests;

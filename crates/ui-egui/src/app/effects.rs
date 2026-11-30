@@ -44,6 +44,7 @@ impl ViewerApp {
         for effect in effects {
             match effect {
                 Effect::ShowOpenDialog => self.pending_dialog = true,
+                Effect::ShowPreferences => self.open_preferences(),
                 Effect::Quit => self.quit_requested = true,
                 Effect::DemandChanged => self.sync_demand(),
                 Effect::ScanFolder { dir, recursive } => self.start_scan(dir, recursive),
