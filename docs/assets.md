@@ -69,3 +69,12 @@
 - **격리 측정 입력(ISO-4)**: `crates/core/examples/bench_isolate.rs`가 아이콘·Inkscape식·45,000 경로 SVG를 코드로 만들고(`svg3`·`folder`·`text`), `noise-png`가 고정 시드 노이즈 PNG를 만든다. 12 MP AVIF는 그 PNG를 시스템에 설치된 `avifenc -s 10 -q 60`으로 한 번 인코딩한 것이다(`target/eval-tmp/iso/`, 커밋 안 함). 702 B 필터 안 필터 SVG(T1)는 `crates/core/tests/isolate.rs`의 `nested_filter_svg()`가 평가 006 C1의 구조 그대로 문자열로 만든다. T1 AVIF 한 바이트 변조는 `testvec_avif.rs`의 벡터 오프셋 14를 0x5A로 바꾼 것이다(`tests/isolate.rs`·`crates/ui-egui/tests/worker.rs`가 코어의 `testgen_avif.rs`·`testvec_avif.rs`를 `#[path]`로 가져다 쓴다).
 - **UGOIRA**: `archive::testgen::zip`(ZIP 조립) + `image` PNG 인코더 + 시험이 쓴 `animation.json`(`tests_ugoira.rs`).
 - **RAW**: `tests_raw.rs`가 TIFF IFD(DNG·NEF 모양, CR2 모양)·RAF 머리·CR3 상자·CRW CIFF 힙을 **바이트로 직접 조립**하고 미리보기 JPEG은 `testutil::jpeg`(image 인코더). 실제 카메라 파일이 아니다.
+
+
+## M13a 일괄 변환 시험 입력
+
+타사 이미지 없음. 전부 코드로 만든다(저장소에 파일은 없다).
+- **코어 시험**(`crates/core/src/convert/tests_*.rs`): `testutil`의 그라디언트·JPEG(방향 태그는 `jpeg_with_orientation`)·거짓 크기 PNG·JPEG(`png_with_size`·`jpeg_with_size`)와 `image` 인코더가 만든 PNG·GIF(프레임 3개)·TIFF. 여러 쪽 TIFF는 한 쪽짜리 TIFF의 첫 IFD를 끝에 한 벌 더 붙이고 연결해 만든다(`two_page_tiff`). 압축이 안 되는 큰 출력이 필요한 취소 시험은 고정 시드 선형 합동 난수 무늬 PNG(400×400). EXIF는 시험이 TIFF 머리·IFD를 직접 조립한다(`exif_with_orientation`: 방향 태그 하나, 두 바이트 순서).
+- **명령줄 시험**(`crates/cli/src/tests_run.rs`·`tests/cli.rs`): `image` 크레이트로 만든 작은 PNG. 임시 파일은 `target/eval-tmp/`에만 만들고 시험이 끝나면 지운다.
+- **P11 벤치**(`crates/core/examples/bench_convert.rs`): 6000×4000 JPEG 20장을 고정 시드 노이즈 + 그라디언트로 만들고 화질 90으로 인코딩한다(`target/bench-fixtures/convert-20-6000x4000/`, 커밋 안 함; `bench_thumbs`와 같은 생성 방식).
+- **일괄 변환 대화상자 시험·스크린샷**(M13b, `crates/ui-egui/src/app/tests/convert.rs`·`scripts/make_convert_fixtures.py`·`scripts/shots-convert.sh`): 시험은 `image`로 만든 그라디언트·고정 시드 노이즈 PNG와 깨진 PNG 한 줄. 스크린샷 샘플은 표준 라이브러리(`zlib`)만으로 만든 그라디언트 PNG 5장 + 깨진 PNG 1장, 진행 화면은 `os.urandom` 노이즈 2400×2400 PNG 12장이다. 모두 `target/eval-tmp/` 아래에 만들고 끝나면 지운다(저장소에 이미지 파일 없음).

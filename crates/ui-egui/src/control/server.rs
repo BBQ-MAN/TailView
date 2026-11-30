@@ -267,6 +267,7 @@ fn answer(tx: &Sender<Call>, wake: &Wake, cfg: &ServerConfig, request: Request) 
     match reply_rx.recv_timeout(cfg.reply_timeout) {
         Ok(Reply::Done) => ok_line(json!({})),
         Ok(Reply::State(state)) => ok_line(json!({ "state": state })),
+        Ok(Reply::Rejected(why)) => error_line(why),
         Ok(Reply::Shot(shot)) => match encode_png(&shot) {
             Ok(png) if png.len() <= cfg.max_png_bytes => ok_line(json!({
                 "width": shot.width,

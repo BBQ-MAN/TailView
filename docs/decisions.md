@@ -1558,3 +1558,123 @@ D-152·D-158의 번호와 본문은 그대로 두고 이 항목이 사실을 덧
 - 평가: `sips`와 순방향 ±1, 왕복 ±2(가장자리 최대 ±4), 변이 4건 모두 시험이 잡음. 리뷰 MEDIUM 6건은 동작 결함이 아니라 구조·비용 지적이라 **이월**한다(`_workspace/gan/M11b/review-rust.md`).
 - 이월: (1) 정보 창(`app/meta.rs:445`)의 미리보기 섬네일은 `Display`에서 변환하지 않는다. (2) 전체 크기 복사의 sRGB 되돌림이 UI 스레드·취소 불가·임시 메모리 3N(24 MP 약 25~35 ms, 64 MP 약 91 ms): 매우 큰 이미지는 비동기로. (3) `display_space` 표지가 정책에서 다시 유도되고(`set_color_policy` 누락 시 조용히 모니터 색), 변환에 쓴 프로파일 `Arc`를 표지에 담는 구조 개선 + 디코드·섬네일 업로드마다 프로파일 재파싱 제거(행렬형 0.13 ms, LUT형 모니터 프로파일은 실측 못 함). (4) 내보내기 변환 실패·패닉은 오류 없이 모니터 색 그대로 나간다(Never crash 우선). (5) 격리(SVG·AVIF) 경로의 `display_space` 시험은 기능 켠 빌드에 없다(코드로는 부모 `convert_color`가 표지를 정한다). (6) `through_display` 55줄.
 - 되돌리는 비용: 없음(기록).
+
+## D-199 (2026-11-30): M13a — 일괄 변환 구조(코어 `convert` + 새 크레이트 `tailview-cli`), 새 의존성 0, AVIF·손실 WebP 미도입(**사용자 판단 대기**)
+- **구조**: 코어 `crates/core/src/convert/`(egui 무관)가 옵션(`ConvertOptions`·`OutFormat`·`ResizeSpec`·`Padding`·`OnExists`·`ResizePreset`)·계획(`plan_batch`)·실행(`run_batch`, 작업 스레드 풀)·진행 채널(`Event`)·결과(`BatchReport`·`ItemReport`·`Note`·`SourceFate`)·취소(`CancelToken`)·UI용 손잡이(`ConvertTask`)·입력 모으기(`collect_inputs`)·낡은 임시 파일 청소(`clean_stale_temps`)를 낸다. M13b(대화상자)는 이 공개 API만 쓰면 된다. `crates/cli`(`tailview-cli`, 바이너리 `tailview-cli`)는 코어와 `trash`(휴지통, UI 크레이트와 같은 판)에만 의존한다. **Cargo.lock 변화는 `tailview-cli` 패키지 한 줄뿐**(새 외부 패키지 없음, `image` 기능 추가 없음) → `cargo deny` 영향 없음. CI(`.github/workflows/ci.yml`)는 `./verify.sh`를 부르고 verify는 `--workspace`라 새 크레이트가 빠지지 않는다(`layers`가 `tailview-cli`의 UI 의존도 검사한다).
+- **출력 포맷**: JPEG(화질 1~100)·PNG·WebP(**무손실만**)·GIF(정지 한 장)·BMP·TIFF·QOI(전부 `image`가 이미 켠 인코더).
+- **AVIF 출력·손실 WebP·"WebP 선명한 YUV" — 미도입, 사용자 판단 대기(잠정안 = 미도입)**. 선택지: (a) 미도입(채택, 잠정). (b) 손실 WebP를 `webp`(libwebp C 바인딩) 크레이트로: 코덱 라이선스·C 빌드(Windows MSVC·크로스) 판정(`codec-license-analyst`)이 먼저다. (c) AVIF 인코더(`rav1e` 순수 Rust, 기능 `avif`로 `image`에): 컴파일 시간·바이너리 크기가 크고 `nasm`·전이 의존성 다수, 라이선스 BSD-2 판정 필요. 근거: spec이 새 의존성(rav1e·libwebp)이 필요하면 넣지 말고 올리라고 했다. 되돌리는(= 나중에 켜는) 비용: 새 `OutFormat` 변형 하나 + `encode.rs` 한 갈래 + 판정·deny 통과(중간).
+- **이월(조용히 빼지 않는다)**: (1) "HDR 원본은 HDR AVIF로 저장" — AVIF 미도입에 묶인다. (2) **#L8 HEIC·CLIP 입력 변환** — M10(HEIC)·CLIP 디코더가 아직 없다(변환은 `decode` 경로를 그대로 쓰므로 디코더가 생기면 자동으로 된다). (3) 압축 파일 안 항목 변환은 이번 범위 밖(파일·폴더만). (4) UI 대화상자 = M13b.
+- 되돌리는 비용: 낮음(새 모듈·새 크레이트, 기존 코드 변경은 `fileops::TEMP_PREFIX` 상수 하나·`Settings.convert_presets` 필드 하나).
+
+## D-200 (2026-11-30): M13a — 덮어쓰기 안전·충돌·이름·출력 폴더 규칙(잠정 채택)
+- **같은 파일 거부(옵션 무관)**: 출력 경로가 입력과 `same_file`(inode·`canonicalize`: 같은 경로·`a/../b`·심볼릭·하드 링크·대소문자 다른 철자)이면 **`Skip`·`Rename`·`Overwrite` 모두** 그 항목을 `SameFile`로 거부하고 나머지는 계속한다(`Rename`은 안전하게 비켜 갈 수도 있지만 spec이 "옵션과 무관"이라 했다). 계획 단계와 **쓰기 직전**에 두 번 본다(계획 뒤 같은 이름이 입력의 링크가 되는 경주: 시험 `an_output_name_that_becomes_a_link_to_the_input_after_planning_is_refused`). 확정은 `fileops::write_new`(임시 → 덮어쓰지 않는 확정)라 입력 바이트는 어떤 경우에도 쓰이지 않는다.
+- **충돌 정책**: `Skip`(기본, 쓸 때 `Collision::Fail`이라 계획 뒤에 생긴 파일도 안 덮고 "건너뜀") / `Rename`(` (2)`…, 쓸 때 `Collision::Suffix`) / `Overwrite`(명시 옵션만, `Collision::Replace`: 일반 파일만 원자적으로 교체, 링크·폴더는 거부). `Overwrite`도 **같은 일감의 다른 입력**을 덮지 않는다(`x.jpg → x.png`인데 `x.png`가 입력이면 `SameFile`로 거부).
+- **한 일감 안의 이름 충돌(`a.png`·`a.jpg` → `a.webp`)**: 입력 순서대로 **미리** 정한다(병렬 실행이 이름을 다투지 않게 하고 스레드 1·N의 결과를 바이트 단위로 같게 한다): `Skip`이면 뒤의 것을 "건너뜀(앞선 입력이 같은 이름)", `Rename`·`Overwrite`면 뒤의 것이 ` (2)`를 받는다. 같은 이름 판정은 폴더·대소문자·유니코드 정규화(NFC)를 접은 열쇠다(대소문자를 구분하는 볼륨에서는 불필요하게 비켜 갈 수 있다: 안전한 쪽). 같은 입력 파일이 두 번 있으면 한 번만(`DuplicateInput`).
+- **이름**: `접두 + 원본 이름 몸통 + 접미 + 확장자`. spec의 "새 확장자"는 **출력 포맷의 확장자**(`jpg`·`png`·`webp`·`gif`·`bmp`·`tif`·`qoi`)로 구현했다(따로 확장자를 고르는 옵션은 두지 않았다: 포맷과 어긋난 확장자는 열리지 않는 파일을 만든다). 접두·접미는 옵션 검증에서 구분자·제어·금지 문자를 거부하고(`validate_file_name`), 항목마다 완성된 이름을 다시 `validate_file_name`(예약 이름·255바이트·끝 점)으로 본다. 원본 이름이 글자가 아니면(Unix 비 UTF-8) 그 항목만 `BadName`.
+- **출력 폴더**: 있으면 폴더여야 한다(파일이면 일감 전체 `BadPath`). 없으면 **마지막 한 단계만** 만든다(상위가 없으면 `NotFound`: 오타가 폴더 트리를 만들지 않게). UNC·장치 경로는 거부(Windows). 계획(`--dry-run`)은 폴더를 만들지 않는다. 읽기 전용 폴더는 항목마다 `PermissionDenied`이고 아래 D-201의 연속 실패 상한에서 멈춘다.
+- 시험: 변이 확인 7건 중 6건을 시험이 잡았고(계획 same_file 제거·Skip→Replace·검증 제거·연속 실패 제거·Overwrite 보호 제거·원본 변경 검사 제거), 남은 1건(쓰기 직전 same_file)은 위 시험을 더해 잡게 했다.
+- 되돌리는 비용: 낮음(정책 한 모듈 `plan.rs`).
+
+## D-201 (2026-11-30): M13a — 쓰기 실패·취소·원본 삭제(잠정 채택)
+- **쓰기 실패**(디스크 부족·권한·경로·읽기 전용·폴더 사라짐): 그 항목만 `Failed`, 임시 파일은 `write_new`가 지운다. **같은 종류(`DiskFull`·`PermissionDenied`·`Io`·`NotFound`)가 쓰기 단계에서 5회 연속**(`MAX_WRITE_FAILURES`)이면 일감을 멈추고(`StopReason::RepeatedFailure`) 남은 항목은 `Aborted`(CLI 종료 코드 3). 중간에 성공이 한 번이라도 있으면 세기를 처음부터 다시 한다. 읽기·디코드 실패는 세지 않는다(손상 파일이 많아도 계속). 가짜 `Fs`(`hard_link`·`rename`이 `StorageFull`) 시험: 임시 0·원본 그대로·확정 호출 5회에서 멈춤.
+- **취소**(`CancelToken`): 시작 전·항목 사이·디코드 뒤·인코드 뒤·쓰기 덩어리 사이에서 본다. 도중이면 임시 파일을 지우고 `Cancelled`, 끝난 항목은 온전, 원본 불변, 취소 뒤 출력 폴더에 반쯤 쓴 파일이 없다(시험 `cancelling_in_the_middle_of_writing_removes_the_temp_file`: 출력이 한 덩어리 256 KiB보다 큰 무작위 PNG, 임시 파일이 생긴 뒤 단계 콜백에서 취소). 디코드 자체는 중간에 끊을 수 없다(스틸 이미지 디코더는 취소를 보지 않는다): 취소는 디코드가 끝난 뒤에 듣는다.
+- **원본 삭제**(`--delete-source`, 기본 꺼짐): **출력을 쓰고 → 다시 열어 크기·디코드(가로·세로 일치) 검증 → 원본이 시작 때 모습(`DeleteTarget`: 경로·크기·mtime·inode)과 같음 → 출력과 같은 파일 아님 → 취소 아님 → `Trasher`(휴지통)** 순서의 모든 관문을 통과한 항목만 휴지통으로 보낸다. 하나라도 어긋나면 변환 결과는 남기고 원본은 그대로 두며 `SourceFate::TrashFailed(오류)`로 알린다(요약·종료 코드 1). 건너뜀·거부·쓰기 실패 항목은 휴지통을 부르지 않는다. 휴지통이 없는 환경·오류도 영구 삭제로 대신하지 않는다(그런 코드가 없다). 쓰기 때 `verify=true`(임시 파일 검사값)도 켠다.
+- 되돌리는 비용: 낮음.
+
+## D-202 (2026-11-30): M13a — 픽셀·메타 처리 규칙(잠정 채택)
+- **풀 크기만**: 디코드가 상한 때문에 줄여서 열었다면(`Level::Screen`·크기 불일치) 조용히 작은 그림을 내보내지 않고 `TooLarge`로 그 항목을 실패시킨다. 풀 크기 상한은 기존 `Limits`(버퍼 한 장 512 MiB 등)다. 형식은 `Rgba8`만(`Rgba16`·`RgbaF16` 디코드 경로는 아직 없다). 색: 디코드 기본 정책이 ICC를 sRGB로 바꾸므로 **출력은 sRGB이고 ICC를 넣지 않는다**(`Display` 모드 변환은 쓰지 않는다).
+- **크기**: 비율 유지(`fit_size`: 정수 연산, 각 변 최소 1), 기본은 **키우지 않음**(`--upscale`일 때만), 최대 변·폭×높이 상자(한쪽만 지정도 됨), 축소·확대는 Lanczos3(곧은 알파는 곱해서 섞어 가장자리가 물들지 않는다: 시험). 출력(여백 포함) 상한: 한 변 32,768(`MAX_OUT_SIDE`)·포맷 한계(WebP 16,383·JPEG/GIF 65,535)·화소 수·바이트(기존 `Limits`). 디코드 전에 두 방향(가로·세로 맞바꿈) 모두 불가능하면 거부하고, 디코드 뒤 실제 방향으로 다시 본다. 프리셋: `ResizePreset`(이름 ≤ 64바이트·폭·높이 1~32,768·방식 `Fit`/`MaxSide`)·최대 32개·이름 중복(대소문자 무시) 금지·**설정 파일에 저장**(`resize_preset = 이름⇥폭⇥높이⇥fit|max` 줄, 읽을 때 개수·이름·값 재검사, 병합 `merge_external` 포함).
+- **여백**: 사방 px(0~32,768)·색(직선 RGBA, 투명도 포함). 알파를 담지 않는 포맷(JPEG·BMP·GIF)이면 마지막에 배경색(기본 흰색) 위에 합성하고 **결과에 `AlphaFlattened` 표시**(GIF의 1비트 투명은 보존하지 않는다: 이월).
+- **회전값 정리**: 기본으로 EXIF 방향을 픽셀에 반영한다(`fix_orientation` 기본 참). 방향 태그를 그대로 실어 보낼 수 있을 때(`--copy-exif`이고 출력이 JPEG·PNG·WebP이고 원본에 EXIF가 있음)만 `--no-fix-orientation`으로 픽셀을 돌리지 않을 수 있다 — 그 밖에는 방향 정보가 사라지므로 설정과 무관하게 돌린다(시험). 픽셀을 돌리고 EXIF를 복사하면 복사본의 방향 태그를 1로 고친다(`set_exif_orientation`: 머리·IFD·태그 모양을 검사하고 이상하면 복사하지 않고 `Malformed`로 알린다).
+- **EXIF 복사**(`--copy-exif`, **기본 꺼짐**: GPS가 따라간다): 꺼낼 수 있는 원본 = JPEG·WebP·PNG, 넣을 수 있는 출력 = JPEG·PNG·WebP(`image` 인코더의 `set_exif_metadata`). 안 되는 조합은 **`Note::MetaNotCopied(이유)`로 보고**한다: 출력이 TIFF·BMP·GIF·QOI(`TargetUnsupported`), 원본이 TIFF·RAW(`SourceUnsupported`: EXIF가 파일 자체의 IFD라 꺼내지 못한다), JPEG에서 65,000바이트 초과(`TooLarge`: APP1 한 조각 한계, `image` 인코더가 길이를 u16로 자르므로 막는다), 깨진 블록(`Malformed`). 원본에 EXIF가 없으면 복사할 것이 없어 표시도 없다. **한계(문서화)**: 복사한 EXIF의 크기 태그(`PixelXDimension` 등)는 고치지 않고, 내장 EXIF 섬네일(IFD1)은 원래 방향 그대로다. "화질값 기록 안 함"은 이월(출력에 우리 표지를 넣지 않는다).
+- **#L5 TIFF 여러 쪽 분리 — 이월**: 디코더가 여러 쪽을 풀지 않는다(D-132·D-144·D-157). 첫 쪽만 변환하고 원본이 여러 쪽이면(IFD 고리를 세는 `tiff_page_count`, 상한 4,096) **`Note::FirstPageOnly(쪽 수)`**로 표시한다. 애니메이션(GIF·WebP·APNG)도 첫 프레임만 변환하고 두 프레임 이상이면 `Note::FirstFrameOnly`.
+- 되돌리는 비용: 낮음.
+
+## D-203 (2026-11-30): M13a — 병렬·메모리·화면 보호기(잠정 채택)
+- **스레드 풀**: `ConvertOptions.jobs`(0 = 자동 = 코어 수 - 1, 1~20 상한). 항목 사이는 독립이고 호출 스레드도 한 몫을 한다(스레드를 못 만들어도 끝난다). 결과(`BatchReport.items`)는 **입력 순서**, 진행 이벤트는 끝나는 순서(항목 번호·`done`/`total` 포함). 항목마다 패닉은 `catch_unwind`로 그 항목의 `Internal`, 스레드 바깥 패닉은 마지막 안전망(나머지 항목은 이어서 한다). 스레드 1·4·8 출력이 **바이트 단위로 같다**(시험 `one_thread_and_many_threads_write_byte_identical_outputs_in_input_order`).
+- **메모리 예산(`ConvertEnv::budget`, 기본 1 GiB = `DEFAULT_MEMORY_BYTES`)**: 항목마다 한 번에 **파일 + 디코드 + 방향 사본 + 크기·여백 사본 + 인코드 결과**가 쥐는 최대(머리 정보로 단계별 합의 최댓값; 가로·세로 두 방향 중 큰 쪽)를 `MemoryBudget`(진행 중 항목)에서 예약하고, 자리가 없으면 5 ms 간격으로 기다리며(취소를 본다) 혼자서도 예산을 넘으면 `OutOfMemory`로 그 항목만 실패한다. 그래서 큰 사진은 자동으로 직렬에 가까워지고(24 MP는 약 190 MB라 1 GiB에 약 5장) 작은 사진은 코어 수만큼 돈다. 파일을 읽기 전에(머리 64 KiB로 크기를 알 때) 예약하므로 기다리는 동안 큰 바이트를 쥐지 않는다(머리가 길어 크기를 못 읽는 파일은 파일 + 256 MiB를 먼저 잡고 읽은 뒤 늘린다). **기본값을 앱의 진행 중 디코드 예산(512 MiB)보다 크게 한 근거**: 일괄 변환은 큰 사진 몇 장을 동시에 다루는 일이 본업이고 512 MiB면 24 MP가 2장 남짓뿐이다(P11: 4~5장이 한계). 설정 UI·`--memory`는 이번에 두지 않았다(`ConvertEnv::with_memory`로 코드에서만): 필요하면 M13b에서 설정으로.
+- **화면 보호기·잠자기 막기**: `KeepAwake`(코어): macOS는 `/usr/bin/caffeinate -i -w <pid>`를 절대 경로·셸 없이 하위 프로세스로 띄우고(실패해도 변환에는 영향 없음, 우리가 죽으면 `-w`로 스스로 끝남, 끝나면 `Drop`이 죽이고 거둔다), `run_batch`가 `ConvertEnv::keep_awake`(기본 참)일 때 일감 동안 쥔다. **Windows는 `SetThreadExecutionState`가 `unsafe`라 이월**(체크리스트 M13-04: 변환 중 PC가 잠드는지 확인).
+- 되돌리는 비용: 낮음.
+
+## D-204 (2026-11-30): M13a — 명령줄 `tailview-cli convert`(잠정 채택)
+- **문법**: `tailview-cli convert <입력...> --to <형식> [--out|-o <폴더>] [--quality N] [--max-side N | --resize WxH] [--upscale] [--pad N] [--pad-color RRGGBB[AA]] [--background RRGGBB] [--prefix S] [--suffix S] [--on-exists skip|rename|overwrite] [--delete-source] [--copy-exif] [--no-fix-orientation] [--jobs N] [--recursive|-r] [--dry-run|-n] [--json] [--lang ko|en]`, `--help`(ko·en: `--lang`·`TAILVIEW_LANG`·`LC_ALL`·`LANG`, 기본 한국어)·`--version`·`--` 뒤는 모두 경로. 인자 파서는 **새 의존성 없이 직접**(`ui-egui/src/cli.rs`와 같은 방식): `--옵션=값`·`--옵션 값` 둘 다, 값 자리에 `--…`가 오면 "값 없음", 플래그에 값을 붙이면 `BadValue`, 알 수 없는 옵션·범위 밖·`--max-side`와 `--resize` 동시는 모두 **사용법 오류(종료 코드 2)**이고 아무것도 안 쓴다. `--help`·`-h`는 다른 오류보다 먼저다.
+- **입력**: 파일은 확장자와 무관하게 그대로, 폴더는 이미지 확장자 파일만(`--recursive`면 하위 폴더까지, 깊이 32·링크 폴더는 따라가지 않음·항목 수 `MAX_BATCH_ITEMS` = 50,000, 이름은 자연순). 없는 파일 같은 입력 문제는 나머지를 계속하고 **실패로 센다**(종료 코드 1). 폴더가 비었으면 "변환할 파일 없음", 종료 코드 0.
+- **종료 코드**: 0 모두 성공(건너뜀 포함) / 1 일부 실패(변환 실패·입력 문제·원본 삭제를 요청하고 못 함·출력 폴더 오류) / 2 사용법 오류 / 3 취소·중단(연속 쓰기 실패 포함).
+- **`--dry-run`**: 계획만(`plan_batch`) 보여 주고 **디스크에 아무것도 쓰지 않는다**(출력 폴더도, 낡은 임시 파일 청소도). 거부가 있으면 종료 코드 1.
+- **`--json`**: stdout에 **JSON 문서 하나**(자체 작성 이스케이프, `serde_json`은 배포 그래프에 없다): `{"version":1,"dry_run":false,"exit_code":N,"stopped":null|"cancelled"|"repeated_failure:<코드>","truncated":false,"summary":{converted,skipped,failed,cancelled,aborted,trash_failed,bytes_out},"elapsed_ms":N,"items":[…],"input_problems":[…]}`. 항목: `converted`(`output`·`bytes`·`width`·`height`·`notes`[`meta_not_copied:<이유>`·`first_frame_only`·`first_page_only:N`·`alpha_flattened`]·`source_fate`[`kept`·`trashed`·`trash_failed`+`source_error`]) / `skipped`(`reason`·`dest`) / `failed`(`error`(snake_case 종류)·`message`(현지화)) / `cancelled` / `aborted`. `--dry-run --json`은 `action`(`write`·`skip`·`reject`). JSON 모드는 사용법 오류 말고는 stderr에 쓰지 않는다. 사람이 읽는 모드는 항목마다 끝나는 대로 stdout(변환·건너뜀)·stderr(실패·경고)에 한 줄씩 낸다.
+- **Ctrl+C = 이월(D-204)**: `std`에는 신호 처리가 없고 `unsafe`·새 의존성(`ctrlc` 등)이 필요하다. spec의 대안대로 **시작할 때 낡은 임시 파일을 치운다**(`clean_stale_temps`: 출력 폴더(없으면 입력들의 폴더)의 `.tailview-tmp-*` 일반 파일 중 마지막 수정이 **10분** 넘은 것만; 다른 프로세스가 쓰는 중인 최근 것은 건드리지 않는다). 따라서 Ctrl+C 직후 바로 다시 실행하면 남아 있다(체크리스트 M13-06). 취소(종료 코드 3)는 UI·라이브러리의 `CancelToken`에서 온다.
+- **휴지통**: `--delete-source`는 `trash`(UI 크레이트와 같은 판·같은 macOS `NsFileManager` 방식) — 새 패키지 없음.
+- 되돌리는 비용: 낮음(크레이트 하나).
+
+## D-205 (2026-11-30): M13a — P11 처리량 벤치·시험 요약·이월 목록
+- **P11**(`docs/design/performance.md`): 24 MP JPEG 20장 → JPEG·PNG·WebP, 스레드 1·2·4·N(=9). 이 Mac(부하 있음, 1회 측정): N에서 **5.3(JPEG)·6.3(PNG)·12.4(WebP 무손실) 장/초**, 4스레드/1스레드 **2.5~2.9배**, 최대 RSS 860~1,827 MiB. 목표는 첫 측정 뒤 정했다(잠정: N에서 ≥ 4 장/초·4스레드가 1스레드의 ≥ 2배·RSS ≤ 예산 2배, **한가한 기계에서 재측정 필요**). 24 MP는 예산(1 GiB)이 약 5장에서 막아 스레드 N이 4보다 크게 늘지 않는다. GIF 24 MP 한 장은 19 s(색 양자화).
+- **시험 수**(새로 더한 것): 코어 `convert` 114건(옵션·계획·덮어쓰기 안전 23, 픽셀 계산 15, EXIF 6, 인코드 10, 입력 모으기 8, 화면 보호기 3(macOS 기준), 실행·취소·삭제·병렬·적대 입력·메모리 49) + 설정 프리셋 5건 + 명령줄 라이브러리 36건(파서 12·실행 24 + `main` 0) + 명령줄 이진 8건 = **163건**. 코어 단위 합계 기본 빌드 **1,471**(4 ignored), 기능 `avif,svg` 빌드 **1,590**(8 ignored); `tests/isolate.rs` 34·`--test worker` 3은 그대로. `./verify.sh --windows`: fmt·clippy·test·gpu(건너뜀 0)·control·avif·deny·policy·layers·nocontrol·build·windows·winctl 모두 통과(Windows는 컴파일 확인).
+- **이월 요약**: M13b(대화상자·i18n 키·접근성), Windows 화면 보호기(`SetThreadExecutionState`, unsafe), Ctrl+C 신호 처리(D-204), AVIF·손실 WebP·"WebP 선명한 YUV"·HDR AVIF(D-199, 사용자 판단 대기), TIFF 여러 쪽 분리(D-202, 첫 쪽만 + 표시), HEIC·CLIP 입력(M10·CLIP 디코더 이후), 압축 안 항목, GIF 투명 보존, EXIF 크기 태그·내장 섬네일 갱신, 화질값 기록, `--memory` 옵션, 실기기(체크리스트 M13-01~08).
+- 되돌리는 비용: 없음(기록).
+
+## D-206 (2026-11-30): M13b — 일괄 변환 대화상자 구조·입력·진행(잠정 채택)
+- **구조**: 코어 명령 `ConvertOpen`(`convert.open`, Cmd/Ctrl+Shift+E, 도움말 표 "일괄 변환…")·`ConvertClose`(`convert.close`, Esc: 오류 띠·전체 화면 끝내기보다 먼저)와 `Viewer::convert_open()`만 코어에 있다. 대화상자는 `egui::Modal`로 UI 크레이트에 있다: `app/convert_form.rs`(칸 글자 ↔ `ConvertOptions` 검사, egui 무관) · `convert_ui.rs`(상태·입력 모으기·`ConvertTask` 시작·진행·취소·프리셋) · `convert_view.rs`(그리기) · `convert_control.rs`(제어 채널). **UI에는 디코드·인코드·파일 쓰기 로직이 없다**(`ConvertTask`·`collect_inputs`만 부른다). 열려 있는 동안 코어가 닫기·끝내기·열기·닫기(파일) 말고는 명령을 받지 않아 뒤의 그림이 키로 움직이지 않는다. 다른 창·확인이 떠 있으면(도움말·이름 바꾸기·북마크·파일 관리 설정·사진 정보·선택창·삭제 확인) 열리지 않는다. 이미지가 없어도 열린다(끌어 놓기로 채우려고).
+- **입력**: "현재 목록 전체(N장)" 또는 "현재 파일만", 거기에 끌어 놓은 파일·폴더를 더한다. spec의 "현재 폴더"를 **지금 보고 있는 목록**(`Viewer::list`: 폴더 하나일 수도, 하위 폴더 포함·끌어 놓은 묶음일 수도 있다)으로 구현했다: 사용자가 화면에서 본 그 파일들이 변환되고, 디스크를 다시 훑지 않는다(UI 스레드 I/O 없음). 압축 안 항목은 뺀다(코어 범위 밖). 더하는 입력은 작업 스레드에서 `collect_inputs`(폴더는 **하위 폴더를 따라가지 않는다**, 이미지 확장자만, 50,000개 상한·쓸 수 없는 입력 수 표시)로 모은다; 이미 있는 경로는 더하지 않는다. 대화상자가 떠 있을 때의 끌어 놓기는 파일을 열지 않고 입력에 더한다.
+- **기본값**: 형식 **PNG**(무손실; JPEG가 기본이면 흔한 JPEG 폴더가 "원본 옆"에서 전부 원본과 같은 파일로 거부된다), 화질 90, 크기 그대로, 여백 없음, 저장 위치 = 각 원본 옆, 접두·접미 없음, 충돌 = **건너뜀**, 원본 삭제·EXIF 복사·확대 꺼짐. 출력이 원본과 같은 파일이 되는 항목은 코어가 `SameFile`로 거부하고 결과 목록에 "원본과 같은 파일"로 보인다(시작 전 미리 보기는 두지 않았다: 계획이 디스크를 만진다).
+- **진행**: 작업 스레드의 `ConvertTask` 이벤트를 프레임마다 비워 "변환 중… n / m"과 진행 막대를 그린다(이벤트에는 깨우개가 없어 50 ms 간격으로 다시 그린다). 끝나면 결과를 한 번 꺼내 요약 줄(변환·건너뜀·실패·합계 크기)·취소/중단 줄·휴지통 줄·"건너뜀·실패·알림" 목록(항목별 이유, 실패는 빨강, 상한 1,000줄 중 200줄 표시 + "…외 N개")을 보인다. 취소·연속 실패 중단·휴지통 실패 항목도 요약에 나온다. 계획 단계 거부(출력 폴더 오류 등)는 옵션 화면으로 돌아가 이유를 보인다. 문구는 i18n 키(ko·en, 누락 키·자리표시자 시험 통과); 건너뜀 이유·알림(메타 복사 안 됨·첫 프레임만·첫 쪽만·투명 합성)도 같은 표에 있다(명령줄 `text.rs`와 문장이 같다).
+- **환경**: `ConvertEnv::new()`(메모리 예산 1 GiB·`keep_awake`), 휴지통은 앱의 `SystemTrash`와 같은 것(`set_trasher`가 둘 다 바꾼다). 새 의존성 0.
+- 되돌리는 비용: 낮음(UI 파일 4개 + 코어 명령 2개).
+
+## D-207 (2026-11-30): M13b — 안전한 값·설정 기억(잠정 채택)
+- **원본 삭제는 매번 꺼진 채 열린다**: 설정에 쓰지도 읽지도 않는다(손으로 적어도 무시: 시험). 켜면 칸 아래에 "원본은 완전 삭제하지 않고 휴지통으로 보냅니다. 변환 결과를 다시 읽어 확인한 파일만 보냅니다."가 늘 보인다(코어 D-201의 관문을 그대로 쓴다). **"덮어씀"도 기억하지 않는다**(저장·읽기 모두 건너뜀으로): 켜면 경고 문구("원본 파일은 어떤 경우에도 덮어쓰지 않습니다")가 보인다. 출력 폴더도 기억하지 않는다(경로를 설정에 더 쌓지 않는다, S10).
+- **기억하는 것**(`Settings.convert_last: ConvertOptions`, 줄 `convert_format|quality|resize|upscale|pad|copy_exif|prefix|suffix|on_exists`): 읽을 때 값마다 범위·접두 접미 이름 검사를 다시 하고 틀린 줄은 그 값만 기본값으로 둔다. 여백은 사방 같은 값만(색은 흰색). 앞뒤 공백이 있는 접두·접미는 설정 줄 형식 때문에 기억하지 못한다(알려진 한계). 시작하거나 닫을 때 저장 대기에 올린다(기존 저장 경로·`merge_external`). **프리셋**은 D-202의 `convert_presets`를 쓴다: 이름·크기를 칸에서 저장(같은 이름은 바꿈)·고르기·지우기, `validate_presets`(개수 32·이름 중복·값 범위)를 거친다.
+- 되돌리는 비용: 낮음.
+
+## D-208 (2026-11-30): M13b — 실행 중 닫기=취소 확인·앱 종료(잠정 채택)
+- 변환이 도는 중(`ConvertTask`가 있고 아직 취소 전)에 `ConvertClose`(Esc·닫기·명령)가 오면 `ViewerApp::run`이 가로채 대화상자 안에 "변환을 취소할까요?"를 보인다. **기본 선택은 "계속 변환"**(Enter가 일을 버리지 않는다). "취소하고 닫기"는 `ConvertTask::cancel()`을 부르고 닫는다. 닫힌 뒤에도 작업은 임시 파일을 지우고 끝날 때까지 결과를 받는다(다시 열면 진행 중이면 그 화면, 끝났으면 새 옵션 화면). 확인이 떠 있을 때 Esc는 "계속 변환"이다(키표와 대화상자가 같은 프레임에 Esc를 받아도 결과가 같게 `confirm_drawn`으로 가른다). 취소 버튼은 닫지 않고 "취소하는 중…"을 보인다.
+- 앱 끝내기(`on_exit`): 돌고 있으면 취소하고 **최대 3초** 결과를 기다린다(코어가 임시 파일을 지운다). 시험: 종료 뒤 임시 파일 0.
+- 되돌리는 비용: 낮음.
+
+## D-209 (2026-11-30): M13b — 제어 채널의 일괄 변환(잠정 채택, D-43과 다른 점)
+- 평가자가 종단 시험·스크린샷을 하도록(오케스트레이터 지시, 사용자 확정 아님) `state.convert`(열림·단계·진행·칸 값·요약·항목별 상태: **파일 이름만, 경로 없음**)와 요청 `convert.set`(`키=값` 줄: format·quality·resize=`none|max:N|fit:WxH`·pad·prefix·suffix·on_exists·copy_exif·upscale·out·mode·add·clear_added)·`convert.start`·`convert.cancel`을 더했다(`control` 기능 빌드만; 배포 빌드에는 없다: `nocontrol` 검사). **대화상자를 원격으로 여는 요청은 없다**(D-43 유지: `--ui convert`로만, 코어 명령 `convert.open|close`는 원격 불가). 변경점: 파일을 쓰는 일을 원격이 시킬 수 있다 — 그래서 **`delete_source=true`·`on_exists=overwrite`는 원격으로 켜지 못한다**(`not_allowed`)(원격은 새 파일을 쓰는 일까지만), 쓰기 안전 규칙(SameFile 거부·건너뜀 기본)은 UI와 같은 코어 경로다. 닫혀 있으면 모두 `convert_closed`로 거부한다. 스크린샷: `scripts/shots-convert.sh`(옵션·결과·진행 3장, `_workspace/gan/M13/shots/`).
+- 되돌리는 비용: 낮음(`convert_control.rs`·프로토콜 요청 3개).
+
+## D-210 (2026-11-30): M13b — 시험 요약·이월(잠정 채택)
+- **시험**: 코어 명령·모달·열기 조건 3 + 설정 마지막 옵션 4(+ 알려진 키 목록 갱신) + UI 대화상자 22(열기·닫기, 안전한 기본값, 실제 변환·원본 불변·요약, 진행, 건너뜀·새 이름, 손상 항목 줄, 취소 → 임시 파일 0, 닫기 확인·계속 변환·취소하고 닫기, 앱 종료, 휴지통(켰을 때만·검증한 항목만), 끌어 놓기, 현재 파일만·빈 대화상자, 잘못된 값, 출력 폴더 상위 없음, 기억, 프리셋, 크기 줄이기, 영어, 접근성·키보드) + 제어 채널 5(기능 `control` 빌드) + 프로토콜 1. 합계 코어 단위 1,479(기본 빌드, 전 1,471)·UI 단위 344(전 322)·`control` 빌드 UI의 대화상자 시험 27. 시험 폴더는 `target/eval-tmp/`.
+- **이월(조용히 빼지 않는다)**: (1) 진행 중 현재 항목 이름·단계(`Stage`)·남은 시간 표시 없음. (2) 여백 색·투명 합성 배경색·방향 정리 끄기·작업 스레드 수·메모리 예산 칸 없음(코어·명령줄에는 있다). (3) 변환 전 계획 미리 보기("이 이름들로 저장됩니다") 없음. (4) 결과 화면에 "출력 폴더 열기" 버튼 없음. (5) 프리셋 순서 바꾸기·이름 바꾸기 없음(지우고 다시 저장). (6) 폴더를 끌어 놓을 때 하위 폴더 옵션 없음(명령줄 `--recursive`만). (7) 진행 막대·요약의 화면 낭독기 읽기는 실기기 확인(M13-11). (8) 압축 안 항목·HEIC·CLIP·AVIF 등은 D-199의 이월 그대로. 실기기: 체크리스트 M13-09~13.
+- 되돌리는 비용: 없음(기록).
+
+## D-211 (2026-11-30): M13 수정 2회차 — 정보를 잃은 변환은 원본을 지우지 않는다(보안 H-1, 잠정 채택)
+- **관문 추가**: 결과에 `Note`가 하나라도 있으면(`Note::loses_information()`: 첫 프레임만·첫 쪽만·투명 합성·메타데이터 못 옮김 **전부**) 원본 삭제를 요청했어도 휴지통을 부르지 않고 `SourceFate::TrashFailed(ErrorKind::InfoLost)`로 남긴다(검증·휴지통 호출 0). 문구: "변환에서 정보가 사라져 원본을 남김"/"Information was lost in the conversion, so the original was kept"(`ReasonInfoLost`, 명령줄·UI 같은 표). 종료 코드는 기존 `trash_failed`와 같다(1). `match`가 빠짐없이라 새 `Note`를 더하면 컴파일이 정하게 한다.
+- **알파 합성도 막는다**: 투명 PNG→JPEG는 흔하지만 투명은 되돌릴 수 없다. 사용자 문구("검증한 파일만 휴지통")가 안전하다고 읽히므로 보수적으로 남긴다. 풀고 싶으면 `loses_information`의 한 줄이다.
+- 새 `ErrorKind` 2개(`InfoLost`, `WriteDenied`)는 격리 프로토콜 `KINDS` 끝에 붙였다(자식이 낼 수 없는 종류라 `Internal`로 읽힌다). JSON 코드: `info_lost`, `write_denied`.
+
+## D-212 (2026-11-30): M13 수정 2회차 — 임시 파일 청소는 우리 이름 전체 모양만(보안 M-1, 잠정 채택)
+- `fileops::is_temp_name`: `.tailview-tmp-<10진>-<10진>-<16진>` 전체가 맞을 때만 참. 쓰기(`temp_name("tmp")`)와 청소(`clean_stale_temps`)가 이 판정 하나를 공유하고, 시험이 "우리가 만든 이름은 판정이 참, `.tailview-tmp-notes.txt`·`-1-2-zz`·`-1-2-3f-4` 등은 거짓"을 고정한다. `.tailview-rename-*`(이름 바꾸기 임시)는 이 판정 밖이다(이월 L-3 그대로).
+
+## D-213 (2026-11-30): M13 수정 2회차 — Rename 계획 상수 시간·취소(보안 M-2, 잠정 채택)
+- 계획자가 이름(`claim_key`)별 다음 ` (n)` 번호를 기억한다(확보한 이름은 늘기만 하므로 건너뛴 번호는 다시 비지 않는다). 같은 이름 6,000개: 수십 초(제곱) → 0.3 s(debug). `RefCell` 우회 제거.
+- `plan_batch_with(job, &CancelToken)`이 항목 사이마다 취소를 본다(`plan_batch`는 취소 없는 호출). `run_batch`는 계획 도중 취소면 "모든 항목 취소됨 + `Cancelled`" 보고서를 돌려주고 **출력 폴더도 만들지 않는다**(이전엔 폴더를 만든 뒤 취소). 시험 시한 2 s는 느슨한 상한이다.
+
+## D-214 (2026-11-30): M13 수정 2회차 — 일괄 변환의 SVG·AVIF 격리(보안 M-3, 잠정 채택)
+- `ConvertEnv::new()`의 격리 기본을 뷰어와 같은 `service::default_isolation()`(공개로 바꿈)으로 한다: 기능 `svg`/`avif` 빌드는 자기 재실행 자식, 기본 빌드는 `InProcess`(동작 불변). UI는 `ConvertEnv::new()`를 그대로 써서 같은 길이다.
+- **명령줄은 거부 쪽을 골랐다**: `tailview-cli`는 `--decode-worker`를 모르는 실행 파일이라 `product_env()`가 `InProcess`를 고르고, 코어는 "격리 없음 + SVG·AVIF 입력 + 기능 켜짐"이면 `FeatureOff`("이 빌드에서는 지원하지 않는 형식")로 거부한다(같은 프로세스에서 풀지 않는다). 기본 빌드는 원래 같은 오류라 사용자에게 보이는 동작은 같다. 시험: 환경 기본값(두 빌드), `svg` 빌드의 거부.
+- `run.rs` 주석을 사실대로 고쳤다.
+
+## D-215 (2026-11-30): M13 수정 2회차 — 시험이 진짜 휴지통·`caffeinate`를 쓰지 않게(평가 1, Rust M-3, 잠정 채택)
+- `ConvertEnv::new()`의 `keep_awake` 기본을 **꺼짐**으로, `with_keep_awake()` 추가. 제품 경로만 켠다: 명령줄 `product_env`, UI `convert_env()`. 명령줄 이진을 부르는 통합 시험은 `TAILVIEW_KEEP_AWAKE=0`을 준다(이 환경 변수는 사용자도 쓸 수 있는 끄기 스위치이고 도움말에는 싣지 않았다).
+- UI 시험 빌드의 앱 기본 휴지통은 `system::ForbiddenTrash`(부르면 횟수를 세고 `NoTrash`로 거절). `Harness`가 끝날 때 횟수가 0이 아니면 시험을 실패시킨다("`set_trasher`로 가짜를 꽂아라"). 이 방어를 켠 첫 실행에서 `the_last_options_are_remembered…` 한 시험만 걸렸고(나머지 UI 시험은 이미 가짜를 썼다) 가짜 휴지통을 꽂고 "켜 둔 삭제가 이번 실행에서만 일어났다"를 단언한다. `ConvertUi.env_hook`(시험 빌드 한정)이 단계 훅·환경을 손본다.
+- UI 취소·닫기·종료 시험 4개는 시간 경주에서 결정적으로: `Hold`(첫 `Stage::Write`에서 임시 파일이 만들어진 채 문이 열릴 때까지 항목을 붙잡음)로 "진행 중"을 보장한 뒤 취소·닫기를 하고 문을 연다. 입력은 12장×700²에서 4장×16×12로 줄어 모듈 시험이 1.6 s에 끝난다. 코어 `a_spawned_task…can_be_cancelled`는 이름대로 실제 취소하고(첫 쓰기에서 붙잡은 뒤 취소) 결과 기다림에 10 s 시한을 둔다.
+- **못 한 것**: `~/.Trash` 목록 비교는 이 환경에서 목록 읽기가 막혀(`Operation not permitted`, macOS 개인정보 보호) 하지 못했다. 대신 위 방어로 UI 시험이 진짜 휴지통을 부르면 실패함을 확인했고, 코어·명령줄 시험은 처음부터 가짜 휴지통을 쓴다(진짜 휴지통 시험은 `#[ignore]`).
+
+## D-216 (2026-11-30): M13 수정 2회차 — 명령줄 출력·쓰기 권한 문구·원자적 `convert.set`·오류 처리(잠정 채택)
+- **제어 문자 이스케이프**(평가 2): 사람이 읽는 출력의 모든 이름·경로·사용법 오류의 사용자 입력은 `text::plain`을 거친다: 제어 문자는 `\x1b`·`\n`·`\r`·`\t`·`\x07`, 그 밖의 제어·방향 바꿈 문자는 `\u{202e}`처럼. JSON 모드는 이미 안전해 그대로다.
+- **쓰기 권한**(평가 3): 쓰기 단계(`Failure::Write`·출력 폴더 만들기)의 `PermissionDenied`는 `ErrorKind::WriteDenied`("쓸 권한이 없음"/"No permission to write")로 바꾼다(`ViewerError::as_write`). 원본 읽기 권한은 그대로 "읽을 권한이 없음". 연속 실패 상한 대상에도 포함. UI·명령줄이 같은 표를 쓴다.
+- **`convert.set` 원자적**(평가 5): 모든 줄을 칸 사본에 먼저 적용해 보고, 하나라도 거절되면 상태·입력 목록을 바꾸지 않는다(입력 모으기 같은 칸 밖의 일은 모든 줄이 통과한 뒤에 한다).
+- **`--no-fix-orientation`**은 `--copy-exif` 없이 주면 사용법 오류(종료 2, `UsageError::Requires`): 도움말에 이미 "함께일 때만"이라고 적혀 있다.
+- **패닉**(Rust H-1): `ConvertTask`의 항목 밖 패닉은 빈 성공 보고서가 아니라 `BatchError::Internal`이다: 명령줄 종료 1("오류: internal error", JSON `error:"internal"`), UI는 "변환을 시작하지 못함: 내부 오류"를 보인다. 시험을 위해 `ConvertTask::spawn_runner`(크레이트 안 공개)로 실행 함수를 끼운다. `BatchError::Cancelled`도 더했다(계획 중 취소, `run_batch`는 보고서로 바꿔 돌려주고 명령줄 `batch_error`는 종료 3).
+- **stdout 쓰기 오류**(Rust M-5): `run_with_env`가 stdout을 포장해 쓰기 오류를 기억하고, 그 밖에 성공(0)이었다면 종료 1로 바꾼다(`BrokenPipe` 포함). stderr는 알릴 곳이 없어 무시. `run`은 제품 환경, `run_with_env`는 환경을 받는다(시험).
+
+## D-217 (2026-11-30): M13 수정 2회차 — EXIF를 못 실을 때 방향·메모리(Rust M-1·M-2, 잠정 채택)
+- **방향 태그**: `--copy-exif --no-fix-orientation`에서 방향 태그를 "실어 보낼 수 있다"는 판단을 `can_carry_exif(포맷, EXIF 길이)`(JPEG 65,000 B 상한 포함, `attach_exif`와 같은 함수)로 한다. 못 실으면 픽셀을 돌리고(방향 정보가 사라진 눕힌 그림 방지) `MetaNotCopied(TooLarge)` 알림이 붙는다. 인코더가 상한 안의 블록을 거부하는 드문 경우는 알림(`MetaNotCopied`)이 남을 뿐 다시 인코드하지 않는다.
+- **메모리**: `write_new` 바로 뒤에 `drop(reader); drop(encoded)`로 검증이 출력을 다시 읽기 전에 인코드 결과를 놓는다(항목당 최대 3a → 2a). `stage_peak`의 마지막 항이 JPEG·GIF·BMP에서 알파를 뺀 RGB 사본(3/4)을 센다(2a → 2.75a, 시험으로 고정). 출력 `Vec` 증가 순간의 겹침(`with_capacity`)과 `flatten`·`rgb_of` 한 패스 합치기는 이월.
+
+## D-218 (2026-11-30): M13 수정 2회차 — 시험 수·이월(기록)
+- **시험**(새로 더한 것): 코어 16(+`svg` 빌드 1) · 명령줄 9 · UI 5(제어 채널 1 포함). 바꾼 것: 코어 `cancelling_before_the_start…`(출력 폴더를 만들지 않음)·읽기 전용 폴더(`WriteDenied`)·`a_spawned_task…`(둘로 나눔), 명령줄 취소 시험, UI 취소·닫기·종료·기억 시험 5개.
+- **이월(조용히 빼지 않는다)**: (1) 보안 L-2 제어 채널 `convert.start`가 사용자가 켜 둔 삭제·덮어쓰기를 막지 않음, L-3 UI가 임시 파일을 청소하지 않음·`.tailview-rename-*` 청소 없음, L-4 Windows(하드 링크·8.3 별칭·`identity`), L-5 메모리 예산 1 GiB 고정·`--memory` 없음, L-7 출력 파일 권한이 원본을 따르지 않음, L-8 입력 모으기 상한. (2) 평가 4 오류 문구가 실제 원인과 어긋남(`-o <파일>`의 "허용되지 않는 경로", 0바이트 "지원하지 않는 형식", 덮을 뻔한 입력의 "원본과 같은 파일")·평가 7 불투명 원본도 RGBA로 씀(`has_translucent`로 해결 가능)·평가 8 실제 ENOSPC 위치 주입 시험. (3) Rust M-4 오류 코드를 `Debug` 이름에서 만든 점과 같은 표가 두 곳(`SameFile` 판별이 `detail` 문자열), M-6 큰 함수 둘(`convert_write` 155줄·`parse_convert` 175줄), M-7 설정이 위험 필드를 담은 타입을 쥠, M-8 `grow`의 `Busy` 처리·`reserve_wait` 5 ms 폴링, 그 밖의 LOW(진행 이벤트 순서·`results` 구조·수집 오류 조용히 삼킴 등). (4) 이 환경에서 `~/.Trash` 비교 불가(D-215).
+- 되돌리는 비용: 낮음(대부분 한 줄 판정·시험).

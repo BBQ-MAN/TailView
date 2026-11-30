@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod collection;
 pub mod color;
 pub mod command;
+pub mod convert;
 pub mod decode;
 pub mod delete;
 pub mod editor;

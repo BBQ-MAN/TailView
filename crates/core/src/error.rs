@@ -50,6 +50,10 @@ pub enum ErrorKind {
     SourceChanged,
     /// 이 위치에는 휴지통이 없음(네트워크 폴더 등, M8).
     NoTrash,
+    /// 쓰기 단계에서 권한이 없음(읽기 권한 오류 `PermissionDenied`와 문구를 가른다, M13).
+    WriteDenied,
+    /// 변환으로 정보(프레임·쪽·투명·메타데이터)가 사라져 원본을 지우지 않고 남김(M13 보안 H-1).
+    InfoLost,
 }
 
 impl ErrorKind {
@@ -82,6 +86,8 @@ impl ErrorKind {
             Self::SameFile => MsgKey::ReasonSameFile,
             Self::SourceChanged => MsgKey::ReasonSourceChanged,
             Self::NoTrash => MsgKey::ReasonNoTrash,
+            Self::WriteDenied => MsgKey::ReasonWriteDenied,
+            Self::InfoLost => MsgKey::ReasonInfoLost,
         }
     }
 }
@@ -100,6 +106,15 @@ impl ViewerError {
             kind,
             detail: detail.into(),
         }
+    }
+
+    /// 쓰기 단계의 오류로 바꾼다: 권한 오류는 "쓸 권한이 없음"(읽기 권한 오류와 문구가 다르다).
+    #[must_use]
+    pub fn as_write(mut self) -> Self {
+        if self.kind == ErrorKind::PermissionDenied {
+            self.kind = ErrorKind::WriteDenied;
+        }
+        self
     }
 
     /// 화면용 한 줄: "열 수 없음: <이유>".

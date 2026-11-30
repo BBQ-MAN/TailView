@@ -52,6 +52,7 @@
 | 24 | AVIF·SVG 하위 프로세스 격리(ISO-2·3, ISO-4 macOS) | tdd-guide(sonnet) 2회 + 수정 1회 | done | 평가 PASS 8.65 → 보안 리뷰(opus) CRITICAL·HIGH 0·MEDIUM 3·LOW 7 수정 → 재평가 PASS 8.88, Rust 리뷰 반영. D-180~D-196. 코어(기능 켬) 1,458·통합 34·UI worker 3. 기본값 꺼짐 유지, 켜기 전 조건 D-195(ISO-1·footprint·Job Object, 이월). 커밋 b00cfb1 |
 | 25 | M11b Display 모드 복사·저장·섬네일 정합 | tdd-guide(sonnet) | done | 평가 PASS 9.15, Rust 리뷰 CRITICAL·HIGH 0(MEDIUM 6 이월). D-197·D-198. 코어 1,352·UI 322. 커밋 cc48fa4 |
 | 26 | 6회차 보고서 | 직접 | done | docs/review/tailview-review-20261130-4.html |
+| 27 | M13 일괄 변환·명령줄 도구(+UI 대화상자) | tdd-guide(sonnet) 3회 | done | M13a 코어·CLI·벤치(D-199~D-205), M13b 대화상자(D-206~D-210). 평가 1회차 PASS 8.35(변이 8/8)+보안 HIGH 1·MED 3(원본 삭제 관문·임시 파일 청소·Rename O(n²)·격리 우회)·Rust HIGH 1 → 수정 13건(D-211~D-218) → 재평가 PASS 8.78. 코어 1,495·UI 348·CLI 45+8. AVIF 인코더 등은 사용자 판단 대기(D-199). 실기기 M13-01~13 |
 
 ## 메모
 - 4회차: `target/eval-tmp/`(5.7 GB)와 리뷰어가 `/tmp`에 만든 161 MB는 끝에 삭제함. 삭제 훅(Fact-Forcing Gate)은 사실을 적은 뒤 **같은 명령을 한 번 더 보내면** 통과시킨다(첫 시도 직후 사실 제시만으로는 막힘). 하위 에이전트는 이를 우회하지 않고 남겼다.

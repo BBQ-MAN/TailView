@@ -52,6 +52,8 @@ pub enum Reply {
     Done,
     State(serde_json::Value),
     Shot(Shot),
+    /// 요청을 받아들이지 않는다(짧은 이유 코드).
+    Rejected(&'static str),
 }
 
 /// 소켓 쪽이 앱에 보내는 요청 한 건과 답을 받을 길.

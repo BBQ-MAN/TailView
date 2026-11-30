@@ -10,7 +10,11 @@ mod settings;
 mod task;
 mod transfer;
 
-pub use atomic::{Collision, Fs, Io, RealFs, Written, write_bytes, write_new};
+#[cfg(test)]
+pub(crate) use atomic::temp_name;
+pub use atomic::{
+    Collision, Fs, Io, RealFs, TEMP_PREFIX, Written, is_temp_name, write_bytes, write_new,
+};
 pub use name::*;
 pub use path::{extended_path_text, long_path, same_file, usable_dir};
 pub use plan::{Done, MAX_EXTRACT_BYTES, OpKind, Plan, Progress, Report, Step, TransferOp};

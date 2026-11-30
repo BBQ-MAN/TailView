@@ -78,9 +78,9 @@ fn isolate_margin(limit: Duration) -> Duration {
     (limit / 10).min(Duration::from_secs(1))
 }
 
-/// 기능 `svg`·`avif`를 켠 빌드는 자기 실행 파일을 자식으로 쓴다. `current_exe()`가 실패하면 빈 경로라 기동이 실패해 `Internal`로 끝난다
+/// 기능 `svg`·`avif`를 켠 빌드는 자기 실행 파일을 자식으로 쓴다(뷰어와 일괄 변환이 같은 길을 쓴다, M13). `current_exe()`가 실패하면 빈 경로라 기동이 실패해 `Internal`로 끝난다
 /// (같은 프로세스로 대신 푸는 길은 두지 않는다: 격리를 조용히 잃지 않는다).
-fn default_isolation() -> Isolation {
+pub fn default_isolation() -> Isolation {
     #[cfg(any(feature = "svg", feature = "avif"))]
     {
         let exe = std::env::current_exe().unwrap_or_default();

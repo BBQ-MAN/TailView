@@ -542,7 +542,16 @@ fn saved_text_contains_only_known_keys_and_the_users_own_history() {
                 "recent_enabled",
                 "window",
                 "recent",
-                "last_seen"
+                "last_seen",
+                "convert_format",
+                "convert_quality",
+                "convert_resize",
+                "convert_upscale",
+                "convert_pad",
+                "convert_copy_exif",
+                "convert_prefix",
+                "convert_suffix",
+                "convert_on_exists"
             ]
             .contains(&key),
             "{line}"

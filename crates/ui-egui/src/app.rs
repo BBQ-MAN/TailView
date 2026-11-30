@@ -9,6 +9,11 @@ mod canvas;
 mod chrome;
 #[cfg(feature = "control")]
 mod control_glue;
+#[cfg(feature = "control")]
+mod convert_control;
+mod convert_form;
+mod convert_ui;
+mod convert_view;
 mod dialog;
 mod effects;
 mod files;
@@ -24,7 +29,7 @@ mod webtoon;
 use crate::cli::Args;
 use crate::clip::{ClipboardPort, SystemClipboard};
 use crate::renderer::{self, SLOT_COUNT, UploadFailure, take_failure};
-use crate::system::{self, LaunchSpec, SystemTrash};
+use crate::system::{self, LaunchSpec};
 use eframe::egui::{self, Color32};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -135,6 +140,11 @@ pub struct ViewerApp {
     bg_rx: Receiver<files::BgDone>,
     /// 파일 관리 창들의 UI 상태.
     files_ui: files_ui::FilesUi,
+    /// 일괄 변환 대화상자(M13b)의 상태와 도는 변환.
+    convert: convert_ui::ConvertUi,
+    /// 시험 빌드의 기본 휴지통(부르면 센다: 하네스가 끝날 때 0인지 본다).
+    #[cfg(test)]
+    forbidden_trash: Arc<system::ForbiddenTrash>,
     /// 방금 실행한 복사 명령의 종류(성공 알림 문구를 가른다).
     clip_kind: Option<ClipKind>,
     /// 폴더 대화상자(보관함 칸, 보내던 중이면 true)·저장 대화상자(제안 이름)·편집기 고르기 요청.
@@ -247,7 +257,14 @@ impl ViewerApp {
             Arc::clone(&waker),
         );
         let mut viewer = Viewer::with_budget(Arc::clone(&budget));
-        viewer.set_trasher(Arc::new(SystemTrash::new()));
+        // 시험 빌드는 진짜 휴지통을 쓰지 않는다: 시험이 `set_trasher`로 가짜를 꽂아야 하고, 안 꽂고 부르면 하네스가 시험을 실패시킨다.
+        #[cfg(not(test))]
+        let trash: Arc<dyn Trasher> = Arc::new(system::SystemTrash::new());
+        #[cfg(test)]
+        let forbidden_trash = Arc::new(system::ForbiddenTrash::default());
+        #[cfg(test)]
+        let trash: Arc<dyn Trasher> = forbidden_trash.clone();
+        viewer.set_trasher(Arc::clone(&trash));
         viewer.set_meta_service(Arc::new(MetaService::new(
             settings.limits(),
             Arc::clone(&waker),
@@ -298,6 +315,9 @@ impl ViewerApp {
             bg_tx,
             bg_rx,
             files_ui: files_ui::FilesUi::default(),
+            convert: convert_ui::ConvertUi::new(trash),
+            #[cfg(test)]
+            forbidden_trash,
             clip_kind: None,
             pending_pick: None,
             pending_save: None,
@@ -370,6 +390,7 @@ impl ViewerApp {
 
     /// 휴지통 구현을 바꿔 꽂는다(시험용. 앱은 `SystemTrash`로 시작한다).
     pub fn set_trasher(&mut self, trasher: Arc<dyn Trasher>) {
+        self.convert.set_trasher(Arc::clone(&trasher));
         self.viewer.set_trasher(trasher);
     }
 
@@ -491,6 +512,10 @@ impl ViewerApp {
 
     /// 명령을 실행하고 UI·OS가 할 일을 처리한다.
     pub fn run(&mut self, command: Command) {
+        // 변환이 도는 중의 닫기는 닫지 않고 취소 확인을 묻는다(M13b).
+        if matches!(command, Command::ConvertClose) && self.convert_close_gate() {
+            return;
+        }
         // 새 목록(놓기)·닫기가 오면 낡은 폴더 스캔은 쓸모없다.
         if matches!(
             command,
@@ -522,8 +547,17 @@ impl ViewerApp {
             _ => None,
         };
         let closing = matches!(command, Command::Close);
+        let convert_opening = matches!(command, Command::ConvertOpen);
+        let convert_closing = matches!(command, Command::ConvertClose);
+        let was_convert_open = self.viewer.convert_open();
         let effects = self.viewer.execute(command);
         self.apply(effects);
+        if convert_opening && !was_convert_open && self.viewer.convert_open() {
+            self.convert_on_open();
+        }
+        if convert_closing && was_convert_open && !self.viewer.convert_open() {
+            self.convert_on_close();
+        }
         if closing {
             self.cleanup_temp(false);
         }
@@ -619,6 +653,7 @@ impl ViewerApp {
         self.poll_drop();
         self.poll_fileop();
         self.poll_bg();
+        self.poll_convert(ctx);
         self.retry_temp_cleanup();
         self.sync_list_revision();
         self.meta_begin_frame();
@@ -638,6 +673,7 @@ impl ViewerApp {
                 Some("delete") => Some(Command::DeletePermanent),
                 Some("bookmarks") => Some(Command::BookmarksToggle),
                 Some("settings") => Some(Command::FileSettingsToggle),
+                Some("convert") => Some(Command::ConvertOpen),
                 Some("adjust") => Some(Command::AdjustWindowToggle),
                 Some("error") => Some(Command::LibrarySend(0)),
                 _ => None,
@@ -657,7 +693,12 @@ impl ViewerApp {
             (paths, i.modifiers.shift)
         });
         if !dropped.is_empty() {
-            self.handle_drop(dropped, shift);
+            // 일괄 변환 대화상자가 떠 있으면 놓은 파일은 변환 입력에 더한다(열지 않는다).
+            if self.viewer.convert_open() {
+                self.convert_add_dropped(dropped);
+            } else {
+                self.handle_drop(dropped, shift);
+            }
         }
         #[cfg(feature = "control")]
         self.bench_tick(ctx);
@@ -694,6 +735,7 @@ impl ViewerApp {
         self.adjust_window(ctx);
         self.meta_overlay(ctx);
         self.files_overlays(ctx);
+        self.convert_overlay(ctx);
         self.sync_window(ctx);
         self.note_settings(ctx);
     }
@@ -773,6 +815,7 @@ impl eframe::App for ViewerApp {
     }
 
     fn on_exit(&mut self) {
+        self.convert_shutdown();
         self.save_settings_now();
         self.cleanup_temp(true);
     }

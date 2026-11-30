@@ -83,10 +83,29 @@ pub(super) fn check_dir(dir: &Path) -> Result<(), ViewerError> {
     }
 }
 
+/// 쓰기 임시 파일 이름의 앞부분(`temp_name("tmp")`).
+pub const TEMP_PREFIX: &str = ".tailview-tmp-";
+
+/// 우리가 쓰는 임시 파일 이름인가: `.tailview-tmp-<pid>-<카운터>-<16진>` 전체 모양만 맞다(`temp_name("tmp")`가 만드는 모양).
+/// 낡은 임시 파일 청소(`convert::clean_stale_temps`)가 이 판정 하나로 지운다: 접두만 같은 사용자 파일은 지우지 않는다.
+pub fn is_temp_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(TEMP_PREFIX) else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    let all = |p: Option<&str>, ok: fn(&char) -> bool| {
+        p.is_some_and(|s| !s.is_empty() && s.chars().all(|c| ok(&c)))
+    };
+    all(parts.next(), char::is_ascii_digit)
+        && all(parts.next(), char::is_ascii_digit)
+        && all(parts.next(), char::is_ascii_hexdigit)
+        && parts.next().is_none()
+}
+
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// 같은 폴더의 임시 이름(점으로 시작해 목록에 안 보인다).
-pub(super) fn temp_name(tag: &str) -> String {
+pub(crate) fn temp_name(tag: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());

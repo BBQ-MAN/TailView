@@ -3,6 +3,7 @@
 //! 최근 폴더·폴더별 마지막으로 본 이미지는 "끄는 옵션"(`recent_enabled`)이 꺼지면 기록도 저장도 하지 않는다(S10:
 //! 경로는 이 파일에만 있고 로그·오류 문구·외부로 나가지 않는다).
 
+mod convert_last;
 mod store;
 
 pub use store::{
@@ -68,6 +69,10 @@ pub struct Settings {
     pub files: crate::fileops::FileSettings,
     /// 모니터 색공간 변환(`ColorMode::Display`)에 쓸 ICC 파일(M11 B3). 읽을 때는 모양만 본다. 내용 검증은 쓰는 곳(`color::load_display_profile`).
     pub display_profile: Option<PathBuf>,
+    /// 일괄 변환의 크기 프리셋(M13 #L2, 최대 `MAX_PRESETS`개). 읽을 때 개수·이름·값을 다시 검사한다.
+    pub convert_presets: Vec<crate::convert::ResizePreset>,
+    /// 일괄 변환 대화상자의 마지막 옵션(M13b). 원본 삭제·덮어쓰기는 기억하지 않는다(늘 안전한 값에서 시작).
+    pub convert_last: crate::convert::ConvertOptions,
 }
 
 impl Default for Settings {
@@ -90,6 +95,8 @@ impl Default for Settings {
             view: ViewOptions::default(),
             files: crate::fileops::FileSettings::default(),
             display_profile: None,
+            convert_presets: Vec::new(),
+            convert_last: crate::convert::ConvertOptions::new(crate::convert::OutFormat::Png),
         }
     }
 }
@@ -324,6 +331,8 @@ impl Settings {
             .filter(|v| line_safe(v) && Path::new(v).is_absolute())
             .map(PathBuf::from);
         s.parse_files(&pairs);
+        s.parse_presets(&pairs);
+        s.parse_convert_last(&pairs);
         // 기록은 끄면 읽어도 버린다(끈 사용자의 낡은 파일에서도 경로가 되살아나지 않는다).
         if s.recent_enabled {
             for (k, v) in &pairs {
@@ -380,6 +389,16 @@ impl Settings {
         take(&mut self.window, &base.window, &disk.window);
         take(&mut self.view, &base.view, &disk.view);
         take(&mut self.files, &base.files, &disk.files);
+        take(
+            &mut self.convert_last,
+            &base.convert_last,
+            &disk.convert_last,
+        );
+        take(
+            &mut self.convert_presets,
+            &base.convert_presets,
+            &disk.convert_presets,
+        );
         take(
             &mut self.display_profile,
             &base.display_profile,
@@ -488,6 +507,8 @@ impl Settings {
             line("display_profile", t.to_owned());
         }
         self.files_text(&mut out);
+        self.presets_text(&mut out);
+        self.convert_last_text(&mut out);
         if self.recent_enabled {
             let history = self
                 .recent
@@ -575,6 +596,60 @@ impl Settings {
         }
     }
 
+    /// 크기 프리셋 줄(`resize_preset = 이름<TAB>폭<TAB>높이<TAB>fit|max`)을 읽는다. 검사를 통과하지 못한 줄·같은 이름(대소문자
+    /// 무시)·상한을 넘는 줄은 버린다.
+    fn parse_presets(&mut self, pairs: &[(&str, &str)]) {
+        use crate::convert::{MAX_PRESETS, PresetMode, ResizePreset};
+        for (k, v) in pairs {
+            if *k != "resize_preset" || self.convert_presets.len() >= MAX_PRESETS {
+                continue;
+            }
+            let f: Vec<&str> = v.split('\t').collect();
+            let Ok([name, w, h, mode]) = <[&str; 4]>::try_from(f) else {
+                continue;
+            };
+            let mode = match mode {
+                "fit" => PresetMode::Fit,
+                "max" => PresetMode::MaxSide,
+                _ => continue,
+            };
+            let (Ok(width), Ok(height)) = (w.parse::<u32>(), h.parse::<u32>()) else {
+                continue;
+            };
+            let p = ResizePreset {
+                name: name.to_owned(),
+                width,
+                height,
+                mode,
+            };
+            let dup = self
+                .convert_presets
+                .iter()
+                .any(|q| q.name.trim().to_lowercase() == p.name.trim().to_lowercase());
+            if line_safe(name) && p.validate().is_ok() && !dup {
+                self.convert_presets.push(p);
+            }
+        }
+    }
+
+    /// 크기 프리셋 줄들(줄 형식을 깨는 이름·검사를 통과 못 하는 값은 적지 않는다).
+    fn presets_text(&self, out: &mut String) {
+        use crate::convert::{MAX_PRESETS, PresetMode};
+        for p in self.convert_presets.iter().take(MAX_PRESETS) {
+            if line_safe(&p.name) && p.validate().is_ok() {
+                let mode = if p.mode == PresetMode::Fit {
+                    "fit"
+                } else {
+                    "max"
+                };
+                out.push_str(&format!(
+                    "resize_preset = {}\t{}\t{}\t{mode}\n",
+                    p.name, p.width, p.height
+                ));
+            }
+        }
+    }
+
     /// 뷰어에 꽂을 보기 옵션(다크 모드·배경은 이 구조체의 필드에서).
     pub fn view_options(&self) -> ViewOptions {
         ViewOptions {
@@ -655,3 +730,5 @@ impl Settings {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_convert;

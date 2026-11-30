@@ -49,6 +49,8 @@ const KINDS: &[ErrorKind] = &[
     ErrorKind::SameFile,
     ErrorKind::SourceChanged,
     ErrorKind::NoTrash,
+    ErrorKind::WriteDenied,
+    ErrorKind::InfoLost,
 ];
 
 fn kind_to_wire(kind: ErrorKind) -> u8 {

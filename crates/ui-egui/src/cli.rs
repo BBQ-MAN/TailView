@@ -56,7 +56,7 @@ pub struct Args {
     /// `--meta-tab <exif|xmp|prompt>`: 시작하면 사진 정보 창을 그 탭으로 연다(스크린샷용, 제어 채널 빌드만).
     #[cfg(feature = "control")]
     pub meta_tab: Option<tailview_core::MetaTab>,
-    /// `--ui <rename|delete|bookmarks|settings|library>`: 이미지가 뜨면 그 창·대화를 한 번 연다(스크린샷용, 제어 채널 빌드만).
+    /// `--ui <rename|delete|bookmarks|settings|convert|…>`: 이미지가 뜨면 그 창·대화를 한 번 연다(스크린샷용, 제어 채널 빌드만).
     /// 파일을 바꾸는 창은 원격 명령이 아니므로(D-43) 시작 인자로만 연다.
     #[cfg(feature = "control")]
     pub ui_shot: Option<String>,

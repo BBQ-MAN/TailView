@@ -206,6 +206,8 @@ pub struct Viewer {
     help_open: bool,
     /// 보기 처리 창(M11)이 열려 있는가(세션 값).
     adjust_open: bool,
+    /// 일괄 변환 대화상자가 열려 있는가(M13b). 안의 입력·옵션·진행은 UI가 쥔다.
+    convert_open: bool,
     /// 사진 정보 창·탭·메타 서비스(`meta_view.rs`).
     meta: meta_view::MetaUi,
     /// 마지막으로 `tick_animation`에 받은 시각(재생 명령이 쓴다).
@@ -281,6 +283,7 @@ impl Viewer {
             default_zoom: ZoomMode::Fit,
             help_open: false,
             adjust_open: false,
+            convert_open: false,
             meta: meta_view::MetaUi::default(),
             options: ViewOptions::default(),
             fit_hold: None,
@@ -313,6 +316,21 @@ impl Viewer {
     /// 현재 표시할 이미지.
     pub fn image(&self) -> Option<&Arc<DecodedImage>> {
         self.image.as_ref()
+    }
+    /// 일괄 변환 대화상자가 떠 있는가.
+    pub fn convert_open(&self) -> bool {
+        self.convert_open
+    }
+    /// 일괄 변환 대화상자를 지금 열 수 있는가(다른 창·확인이 떠 있지 않다).
+    pub fn convert_can_open(&self) -> bool {
+        !self.convert_open
+            && self.pending_delete.is_none()
+            && self.rename_dialog().is_none()
+            && !self.file_settings_open()
+            && self.bookmark_cursor().is_none()
+            && !self.picker_open()
+            && !self.help_open
+            && !self.meta_open()
     }
     /// 보기 처리 창이 떠 있는가.
     pub fn adjust_open(&self) -> bool {
@@ -586,6 +604,13 @@ impl Viewer {
         {
             return Vec::new();
         }
+        // 일괄 변환 대화상자가 떠 있는 동안은 닫기와 열기·닫기·끝내기만 받는다.
+        if self.convert_open
+            && !shell
+            && !matches!(command, Command::ConvertClose | Command::ConvertOpen)
+        {
+            return Vec::new();
+        }
         if self.file_settings_open()
             && !shell
             && !matches!(
@@ -672,6 +697,8 @@ impl Viewer {
             | Command::SaveVisibleTo { .. }) => return self.files_execute(c),
             Command::HelpToggle => self.help_open = !self.help_open,
             Command::HelpClose => self.help_open = false,
+            Command::ConvertOpen => self.convert_open = true,
+            Command::ConvertClose => self.convert_open = false,
             Command::AdjustWindowToggle => self.adjust_open = !self.adjust_open,
             Command::OpenDialog => return vec![Effect::ShowOpenDialog],
             Command::Quit => return vec![Effect::Quit],

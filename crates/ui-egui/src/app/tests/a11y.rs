@@ -85,7 +85,7 @@ fn the_canvas_has_keyboard_focus_from_the_first_frame() {
 }
 
 /// 접근성 트리의 (역할, 이름) 목록을 한 프레임 돌려 얻는다.
-fn tree(h: &mut Harness) -> Vec<(egui::Role, String)> {
+pub(super) fn tree(h: &mut Harness) -> Vec<(egui::Role, String)> {
     let ctx = h.ctx.clone();
     ctx.enable_accesskit();
     let mut last = Vec::new();

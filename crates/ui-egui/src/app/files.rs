@@ -261,6 +261,7 @@ impl ViewerApp {
                 });
             }
         }
+        self.convert_pick_folder();
         if std::mem::take(&mut self.pending_editor_pick) && self.dialogs {
             let picked = rfd::FileDialog::new()
                 .set_title(text(self.lang, MsgKey::EditorPickTitle))

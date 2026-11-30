@@ -176,6 +176,8 @@ impl ViewerApp {
             "thumbs": self.thumbs_state_json(),
             // 파일 관리(M8b): 읽기 전용(파일을 바꾸는 명령은 모두 원격 불가).
             "files": self.files_state_json(),
+            // 일괄 변환 대화상자(M13b): 열림·단계·진행·칸 값·결과. 읽기 전용(칸 채우기·시작·취소는 별도 요청).
+            "convert": self.convert_state_json(),
             "spread": v.spread().map(|s| json!({ "lead": s.lead, "trail": s.trail })),
             // 웹툰(M5b): 스크롤 위치(논리 px)·줄 전체 길이(추정 포함)·이미지를 쥔 장 수. 웹툰이 아니면 null.
             "webtoon": v.webtoon_scroll().map(|(y, total)| json!({ "y": y, "total": total, "resident": v.webtoon_resident() })),
@@ -223,6 +225,10 @@ impl ViewerApp {
                 Request::Execute(command) => {
                     self.run(command);
                     let _ = call.reply.send(Reply::Done);
+                }
+                req @ (Request::ConvertSet(_) | Request::ConvertStart | Request::ConvertCancel) => {
+                    let reply = self.control_convert(req);
+                    let _ = call.reply.send(reply);
                 }
                 Request::State => {
                     let _ = call.reply.send(Reply::State(self.state_json()));

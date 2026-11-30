@@ -28,7 +28,7 @@ MVP = M1~M3. 이후는 아래 순서. `R*`은 기술 조사 마일스톤(코드 
 | M11 | 색 관리·보기 처리 | #I1 #I2 #I3 #E1 #E2 #E3 #E5 #E6 (보기용, 파일 안 바뀜) | 색 변환 정확도 테스트, 필터 셰이더 골든 이미지 테스트 | P10(신규) | 예 | awaiting-device (평가 PASS 8.1. 보기 처리·ICC→sRGB 변환·모니터 프로파일 파일 지정 완료. 이월: OS 모니터 프로파일 자동 감지(#I2)·색 정책 실시간 전환·애니메이션/HDR ICC — D-169. Display 모드 내보내기·섬네일 정합은 M11b에서 해결: D-197·D-198) |
 | R1 | 조사: HDR 출력 경로 | egui/wgpu HDR 표면(Windows DXGI·macOS EDR) 시제품, 톤 매핑 방식. #H1 #H2의 선행 | 시제품 스크린샷·결정 기록 | - | 예 | todo |
 | M12 | HDR 출력 | #H1 #H2 (R1 결과에 따라 범위 조정) | HDR/SDR 혼합 표시 골든 테스트, 톤 매핑 단위 테스트 | - | 예 | todo |
-| M13 | 일괄 변환·명령줄 도구 | #L1 #L2 #L3 #L4 #L5 #L6 #L7(명령줄) #L8(고속·HEIC·CLIP 변환). 크레이트 `tailview-cli` 추가 | 변환 왕복 테스트, 덮어쓰기 안전 테스트, 처리량 벤치 | P11(신규) | 예 | todo |
+| M13 | 일괄 변환·명령줄 도구 | #L1 #L2 #L3 #L4 #L5 #L6 #L7(명령줄) #L8(고속·HEIC·CLIP 변환). 크레이트 `tailview-cli` 추가 | 변환 왕복 테스트, 덮어쓰기 안전 테스트, 처리량 벤치 | P11(신규) | 예 | awaiting-device (평가 PASS 8.78. 코어 convert·tailview-cli·대화상자 완료. 미도입·이월: AVIF·손실 WebP·TIFF 여러 쪽·Ctrl+C·Windows 화면 보호기·HEIC·CLIP 변환 — D-199·D-204·D-211~D-218) |
 | M14 | 슬라이드쇼·키오스크 | #M1 #M2 | 타이머 테스트, 키오스크 자동 실행 테스트 | - | 예 | todo |
 | R2 | 조사: OS 썸네일 공급자·리모컨 | Windows 셸 확장(IThumbnailProvider)·macOS Quick Look 확장, 외부 제어 방식. #N4 #N5의 선행 | 시제품·결정 기록, unsafe 격리 크레이트 방안 | - | 아니오 | todo |
 | M15 | 설정·단축키 사용자 지정·OS 통합 | #N1 #N2 #N3 #N4 #N5 #A2(창 위치·바로가기 스위치) #A9 #D7 #D9 #D10 #K9 #K10 #L7(우클릭 변환) #N7(Windows ARM64) | 단축키 충돌 테스트, 설정 내보내기·가져오기 왕복 테스트, 파일 연결 등록·해제 실기기 확인 | - | 예 | todo |

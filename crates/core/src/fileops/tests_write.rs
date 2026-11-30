@@ -432,3 +432,29 @@ fn a_case_rename_whose_second_step_fails_puts_the_old_name_back() {
         "숨은 임시 이름이 남지 않는다: {names:?}"
     );
 }
+
+#[test]
+fn the_names_we_write_are_exactly_the_names_the_cleaner_recognises() {
+    for _ in 0..50 {
+        let n = temp_name("tmp");
+        assert!(is_temp_name(&n), "{n}");
+    }
+    // 다른 용도(이름 바꾸기 임시)·사용자 이름은 아니다.
+    assert!(!is_temp_name(&temp_name("rename")));
+    for n in [
+        "",
+        ".tailview-tmp-",
+        ".tailview-tmp-notes.txt",
+        ".tailview-tmp-1-2",
+        ".tailview-tmp-1-2-",
+        ".tailview-tmp-1-2-zz",
+        ".tailview-tmp-1-2-3f-4",
+        ".tailview-tmp-x-2-3f",
+        ".tailview-tmp-1--3f",
+        " .tailview-tmp-1-2-3f",
+    ] {
+        assert!(!is_temp_name(n), "{n:?}");
+    }
+    assert!(is_temp_name(".tailview-tmp-1-0-abc"));
+    assert!(is_temp_name(".tailview-tmp-4242-7-3b9aca00"));
+}

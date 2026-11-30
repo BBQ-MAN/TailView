@@ -4130,6 +4130,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tailview-cli"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde_json",
+ "tailview-core",
+ "trash",
+]
+
+[[package]]
 name = "tailview-core"
 version = "0.1.0"
 dependencies = [

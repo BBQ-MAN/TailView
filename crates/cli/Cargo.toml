@@ -1,0 +1,28 @@
+[package]
+name = "tailview-cli"
+description = "꼬리뷰 명령줄 도구: 일괄 변환(`tailview-cli convert`). 코어에만 의존한다(UI 크레이트 의존 금지: verify.sh layers가 검사)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tailview_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tailview-cli"
+path = "src/main.rs"
+
+[dependencies]
+tailview-core.workspace = true
+# 휴지통(`--delete-source`). 이미 UI 크레이트가 쓰는 같은 판(D-37): 새 패키지 없음.
+trash.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# 시험이 입력 이미지를 코드로 만들고 `--json` 출력이 올바른 JSON인지 본다.
+image = { workspace = true }
+serde_json = { workspace = true }

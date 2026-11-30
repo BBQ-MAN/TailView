@@ -17,6 +17,12 @@ pub enum Request {
     State,
     /// 창 스크린샷(PNG를 소켓으로 돌려준다. 경로 인자는 없다).
     Screenshot,
+    /// 일괄 변환 대화상자(M13b)의 칸을 채운다(`키=값` 줄들). 원본 삭제·덮어쓰기는 원격으로 켤 수 없다.
+    ConvertSet(String),
+    /// 대화상자의 "변환 시작" 버튼을 누른 것과 같다.
+    ConvertStart,
+    /// 도는 변환을 취소한다("취소" 버튼과 같다).
+    ConvertCancel,
 }
 
 /// 요청을 받아들이지 않는 이유.
@@ -127,8 +133,16 @@ pub fn parse_request(line: &[u8]) -> Result<Request, ParseError> {
     };
     match cmd {
         "state" | "screenshot" if arg.is_some() || obj.len() > 1 => Err(ParseError::BadRequest),
+        "convert.start" | "convert.cancel" if arg.is_some() || obj.len() > 1 => {
+            Err(ParseError::BadRequest)
+        }
         "state" => Ok(Request::State),
         "screenshot" => Ok(Request::Screenshot),
+        "convert.start" => Ok(Request::ConvertStart),
+        "convert.cancel" => Ok(Request::ConvertCancel),
+        "convert.set" => arg
+            .map(|a| Request::ConvertSet(a.to_owned()))
+            .ok_or(ParseError::MissingArg),
         id => remote_command(id, arg)
             .map(Request::Execute)
             .map_err(|e| match e {
@@ -269,6 +283,41 @@ mod tests {
             parse_request(br#"  {"cmd" : "state"}  "#),
             Ok(Request::State)
         );
+    }
+
+    #[test]
+    fn the_convert_requests_are_parsed_and_only_set_takes_an_argument() {
+        assert_eq!(
+            parse_request(br#"{"cmd":"convert.start"}"#),
+            Ok(Request::ConvertStart)
+        );
+        assert_eq!(
+            parse_request(br#"{"cmd":"convert.cancel"}"#),
+            Ok(Request::ConvertCancel)
+        );
+        assert_eq!(
+            parse_request(br#"{"cmd":"convert.set","arg":"format=png\nquality=80"}"#),
+            Ok(Request::ConvertSet("format=png\nquality=80".into()))
+        );
+        assert_eq!(
+            parse_request(br#"{"cmd":"convert.set"}"#),
+            Err(ParseError::MissingArg)
+        );
+        for l in [
+            r#"{"cmd":"convert.start","arg":"x"}"#,
+            r#"{"cmd":"convert.cancel","arg":"x"}"#,
+        ] {
+            assert_eq!(
+                parse_request(l.as_bytes()),
+                Err(ParseError::BadRequest),
+                "{l}"
+            );
+        }
+        // 대화상자를 여닫는 코어 명령은 원격 불가다(열려면 `--ui convert`).
+        for id in ["convert.open", "convert.close"] {
+            let line = format!(r#"{{"cmd":"{id}"}}"#);
+            assert_eq!(parse_request(line.as_bytes()), Err(ParseError::NotAllowed));
+        }
     }
 
     #[test]

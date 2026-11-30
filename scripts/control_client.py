@@ -5,6 +5,7 @@
       control_client.py toon <포트> <토큰파일> <경로> <출력.png> <다음 횟수> <축소 횟수> <기대 장 수 이상>   (웹툰: 열고 `nav.next`·`view.zoom_out`을 누른 뒤 찍는다)
       control_client.py thumbs <포트> <토큰파일> <경로> <출력.png> <filled|mixed>   (썸네일: 열고 패널이 `filled`=보이는 칸이 모두 그려짐 / `mixed`=그려진 칸·만드는 중인 칸·실패 칸이 함께 보일 때 찍는다)
       control_client.py files <포트> <토큰파일> <경로> <출력.png> <rename|delete_permanent|bookmarks|settings|none>   (파일 관리 창: 앱을 `--ui`로 띄운다)
+      control_client.py convert <포트> <토큰파일> <사진> <출력.png> <options|result|running> <작업 폴더>   (일괄 변환 대화상자: 앱을 `--ui convert`로 띄운다)
       control_client.py flow <포트> <토큰파일> <폴더> <출력 폴더>   (폴더 탐색 증거: 열기·다음·이전·처음·끝·10장 + state·스크린샷)
 
 앱이 `--control`로 띄운 127.0.0.1 소켓에 토큰으로 인증하고, `file.open` → `state`로 디코드 끝을 기다린 뒤
@@ -210,7 +211,69 @@ def files(port, token_file, path, out, window):
     print(json.dumps({"png": out, "size": [r["width"], r["height"]], "files": f, "notice": st["notice"]}, ensure_ascii=False))
 
 
+def convert(port, token_file, path, out, mode, work):
+    """일괄 변환 증거(M13b): `path`를 열고(앱은 `--ui convert`로 떴다) 대화상자가 열리면 `mode`에 맞는 상태까지 몬 뒤 찍는다.
+    options = 기본 옵션 화면. result = WebP·긴 변 640·이름 뒤 `_web`으로 `<작업>/out`에 변환(미리 둔 같은 이름 파일은 건너뜀,
+    깨진 파일은 실패 줄) 끝난 결과. running = GIF로 큰 그림들을 변환하는 도중(진행 막대) 뒤 취소해 결과까지 기다린다."""
+    ch = Channel(port, token_file)
+    r = ch.call({"cmd": "file.open", "arg": path})
+    if not r.get("ok"):
+        sys.exit(f"열기 거부: {r}")
+    deadline = time.time() + 30
+
+    def wait(pred, what, limit=60):
+        end = time.time() + limit
+        while True:
+            st = ch.call({"cmd": "state"})["state"]
+            if pred(st["convert"]):
+                return st["convert"]
+            if time.time() > end:
+                sys.exit(f"시간 초과({what}): {st['convert']}")
+            time.sleep(0.05)
+
+    wait(lambda c: c["open"] and c["inputs"] >= 1, "대화상자 열림")
+    ch.settle(None)
+    out_dir = os.path.join(work, "out")
+
+    def setv(lines):
+        r = ch.call({"cmd": "convert.set", "arg": lines})
+        if not r.get("ok"):
+            sys.exit(f"칸 채우기 거부: {r}")
+
+    if mode == "options":
+        time.sleep(0.8)
+        r = ch.shot(out)
+        print(json.dumps({"png": out, "size": [r["width"], r["height"]], "convert": wait(lambda c: True, "state")}, ensure_ascii=False))
+        return
+    if mode == "result":
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "photo_web.webp"), "wb") as f:
+            f.write(b"existing file: must stay untouched")
+        setv(f"format=webp\nresize=max:640\nsuffix=_web\nout={out_dir}")
+        ch.call({"cmd": "convert.start"})
+        c = wait(lambda c: c["phase"] == "done", "변환 끝")
+        time.sleep(0.8)
+        r = ch.shot(out)
+        print(json.dumps({"png": out, "size": [r["width"], r["height"]], "convert": c}, ensure_ascii=False))
+        return
+    if mode == "running":
+        setv(f"format=gif\nout={out_dir}")
+        ch.call({"cmd": "convert.start"})
+        c = wait(lambda c: c["phase"] == "running" and c["progress"][0] >= 1, "진행 중", 120)
+        time.sleep(0.3)
+        r = ch.shot(out)
+        shot_state = ch.call({"cmd": "state"})["state"]["convert"]
+        ch.call({"cmd": "convert.cancel"})
+        end = wait(lambda c: c["phase"] == "done", "취소 끝", 120)
+        left = [n for n in os.listdir(out_dir) if n.startswith(".tailview-tmp")]
+        print(json.dumps({"png": out, "size": [r["width"], r["height"]], "while_running": shot_state, "after_cancel": end, "temp_files_left": left}, ensure_ascii=False))
+        return
+    sys.exit(__doc__)
+
+
 def main():
+    if len(sys.argv) == 8 and sys.argv[1] == "convert":
+        return convert(*sys.argv[2:8])
     if len(sys.argv) == 7 and sys.argv[1] == "files":
         return files(*sys.argv[2:7])
     if len(sys.argv) == 8 and sys.argv[1] == "meta":

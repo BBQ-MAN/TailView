@@ -197,6 +197,9 @@ pub enum Command {
         path: PathBuf,
         replace: bool,
     },
+    /// 일괄 변환 대화상자(M13b, 모두 원격 불가): 열기·닫기. 닫기는 도는 변환이 있으면 UI가 취소 확인을 먼저 묻는다.
+    ConvertOpen,
+    ConvertClose,
 }
 
 impl Command {
@@ -366,6 +369,8 @@ impl Command {
             Self::PasteOpen => "clip.paste_open",
             Self::SaveVisible => "file.save_visible",
             Self::SaveVisibleTo { .. } => "file.save_visible_to",
+            Self::ConvertOpen => "convert.open",
+            Self::ConvertClose => "convert.close",
         })
     }
 }
@@ -568,6 +573,12 @@ fn file_settings_is_open(v: &Viewer) -> bool {
 }
 fn file_settings_toggle_ok(v: &Viewer) -> bool {
     !v.picker_open() && !v.help_open() && !v.meta_open() && v.bookmark_cursor().is_none()
+}
+fn convert_open_ok(v: &Viewer) -> bool {
+    v.convert_can_open()
+}
+fn convert_is_open(v: &Viewer) -> bool {
+    v.convert_open()
 }
 fn bookmarks_open(v: &Viewer) -> bool {
     v.bookmark_cursor().is_some()
@@ -812,6 +823,14 @@ pub static COMMANDS: &[CommandDef] = &[
         file_settings_is_open,
         false,
         Command::FileSettingsClose
+    ),
+    row!(
+        "convert.close",
+        CmdConvertClose,
+        &[plain(Key::Escape)],
+        convert_is_open,
+        false,
+        Command::ConvertClose
     ),
     row!(
         "bookmark.open",
@@ -2038,6 +2057,14 @@ pub static COMMANDS: &[CommandDef] = &[
             path: PathBuf::new(),
             replace: false
         }
+    ),
+    row!(
+        "convert.open",
+        CmdConvert,
+        &[chord('e', true, true)],
+        convert_open_ok,
+        false,
+        Command::ConvertOpen
     ),
 ];
 

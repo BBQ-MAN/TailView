@@ -106,6 +106,7 @@ fn every_command_executes_with_and_without_an_image() {
                         | "clip.image"
                         | "clip.visible"
                         | "file.save_visible_to"
+                        | "convert.open"
                 ),
             "{} 효과 없음",
             d.id.as_str()
@@ -322,6 +323,8 @@ fn every_command_variant_maps_to_a_table_row() {
             path: "x.png".into(),
             replace: false,
         },
+        Command::ConvertOpen,
+        Command::ConvertClose,
     ];
     for c in &all {
         assert!(find_command(c.id().as_str()).is_some(), "{c:?}");
@@ -675,6 +678,7 @@ fn only_the_documented_keys_are_shared_and_the_table_order_is_the_priority() {
         "file.rename_cancel",
         "bookmark.close",
         "file.settings_close",
+        "convert.close",
         "file.op_cancel",
         "meta.close",
         "ui.dismiss_error",
@@ -922,4 +926,67 @@ fn display_adjustment_commands_are_found_by_id_and_refused_by_the_control_channe
             "{id}"
         );
     }
+}
+
+// ---- 일괄 변환 대화상자(M13b) ----
+
+#[test]
+fn the_convert_dialog_opens_with_its_key_and_escape_closes_it_first() {
+    let mut v = viewer_with_image();
+    let km = Keymap::default_keymap();
+    let open = KeyChord {
+        key: Key::Char('e'),
+        mods: Mods {
+            primary: true,
+            shift: true,
+            alt: false,
+        },
+    };
+    let def = km.resolve(ViewMode::Single, open, &v).expect("열기 키");
+    assert_eq!(def.id.as_str(), "convert.open");
+    assert!(!def.remote_allowed, "파일을 바꾸는 대화상자는 원격 불가");
+    v.execute(Command::ConvertOpen);
+    assert!(v.convert_open());
+    // 떠 있는 동안 Esc는 이 대화상자를 닫는다(오류 띠·전체 화면보다 먼저).
+    let esc = km
+        .resolve(ViewMode::Single, plain(Key::Escape), &v)
+        .expect("Esc");
+    assert_eq!(esc.id.as_str(), "convert.close");
+    v.execute(Command::ConvertClose);
+    assert!(!v.convert_open());
+}
+
+#[test]
+fn the_convert_dialog_is_modal_for_view_commands_and_only_opens_when_nothing_else_is_open() {
+    let mut v = viewer_with_image();
+    v.execute(Command::ConvertOpen);
+    let before = v.state().clone();
+    for c in [
+        Command::ZoomIn,
+        Command::RotateCw,
+        Command::Next,
+        Command::Rename,
+        Command::HelpToggle,
+        Command::BookmarksToggle,
+    ] {
+        v.execute(c);
+    }
+    assert_eq!(v.state(), &before, "뒤의 그림이 움직이지 않는다");
+    assert!(!v.help_open() && v.rename_dialog().is_none() && v.bookmark_cursor().is_none());
+    v.execute(Command::ConvertClose);
+    // 도움말이 떠 있으면 열리지 않는다.
+    v.execute(Command::HelpToggle);
+    assert!(!v.convert_can_open());
+    v.execute(Command::ConvertOpen);
+    assert!(!v.convert_open());
+    v.execute(Command::HelpClose);
+    assert!(v.convert_can_open());
+}
+
+#[test]
+fn the_convert_dialog_opens_even_without_an_image_so_files_can_be_dropped_in() {
+    let mut v = Viewer::new();
+    assert!(v.convert_can_open());
+    v.execute(Command::ConvertOpen);
+    assert!(v.convert_open());
 }

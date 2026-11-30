@@ -102,6 +102,19 @@ fn count_callbacks(shape: &egui::Shape, n: &mut usize) {
     }
 }
 
+/// 휴지통을 가짜로 바꾸지 않고 부른 시험은 실패한다(진짜 사용자 휴지통을 건드릴 뻔한 것이다).
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(
+                self.app.forbidden_trash.calls(),
+                0,
+                "이 시험이 진짜 휴지통을 부를 뻔했다: set_trasher로 가짜를 꽂아라"
+            );
+        }
+    }
+}
+
 impl Harness {
     fn new(lang: Lang, args: Args) -> Self {
         let ctx = egui::Context::default();
@@ -261,6 +274,7 @@ mod anim;
 mod archive;
 #[cfg(feature = "control")]
 mod bench;
+mod convert;
 mod export;
 mod files;
 mod full;

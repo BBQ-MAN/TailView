@@ -57,6 +57,31 @@ impl Trasher for SystemTrash {
     }
 }
 
+/// 시험 빌드에서 앱이 시작하는 휴지통: 부르면 횟수만 세고 거절한다(진짜 사용자 휴지통을 건드리지 않는다). 하네스가 횟수를 본다.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub struct ForbiddenTrash {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl ForbiddenTrash {
+    pub fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+impl Trasher for ForbiddenTrash {
+    fn trash(&self, _: &Path) -> Result<(), ViewerError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(ViewerError::new(
+            ErrorKind::NoTrash,
+            "tests must inject a fake Trasher",
+        ))
+    }
+}
+
 /// 실행할 다른 프로그램: 절대 경로 실행 파일과 인자.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
