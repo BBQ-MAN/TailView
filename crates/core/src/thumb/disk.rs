@@ -17,7 +17,8 @@ use std::time::{Duration, SystemTime};
 
 const MIB: u64 = 1024 * 1024;
 const MAGIC: &[u8; 4] = b"TVTH";
-const VERSION: u16 = 1;
+/// 2: M11 색 관리(D-197) 이전의 버전 1 섬네일은 ICC를 변환하지 않은 색이라 버린다(읽을 때 버전이 다르면 없는 것으로 본다). 디스크에는 항상 sRGB 섬네일을 둔다.
+const VERSION: u16 = 2;
 /// 플래그: 픽셀이 RGB(알파는 모두 255).
 const FLAG_RGB: u16 = 1;
 /// 머리 길이: 매직 4 + 버전 2 + 플래그 2 + 너비·높이·원본 너비·원본 높이·길이 20 + 키 16 + 검사값 8.

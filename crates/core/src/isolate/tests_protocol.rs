@@ -130,6 +130,7 @@ fn encoder_and_parser_agree() {
             icc: Some(vec![1, 2, 3, 4].into()),
             transfer: Transfer::Pq,
             gain_map: false,
+            display_space: false,
         },
         orientation: Orientation::from_exif(3),
         level: Level::Full,

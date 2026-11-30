@@ -16,6 +16,7 @@ use crate::pixels::{PixelBuffer, PixelFormat, Transfer};
 use moxcms::{
     CmsError, ColorProfile, DataColorSpace, Layout, ParsingOptions, ProfileClass, TransformOptions,
 };
+use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
@@ -219,9 +220,7 @@ pub fn to_target(
     {
         return Ok(Applied::Skipped);
     }
-    let display = (policy.mode == ColorMode::Display)
-        .then(|| policy.display.as_deref().and_then(parse_profile))
-        .flatten();
+    let display = display_profile(policy);
     // 모니터 프로파일이 없으면 ICC 없는 이미지는 할 일이 없다(비용 0).
     if icc.is_none() && display.is_none() {
         return Ok(Applied::Skipped);
@@ -274,6 +273,99 @@ fn plan_for(icc: Option<&[u8]>, channels: usize, display: Option<ColorProfile>) 
     let (exec, gray) = built;
     let same = catch_unwind(AssertUnwindSafe(|| is_identity(&exec, gray))).ok()?;
     Some(if same { None } else { Some((exec, gray)) })
+}
+
+/// 모니터 프로파일: `Display` 모드이고 해석되는 RGB 프로파일일 때만(아니면 `Srgb`와 같다).
+fn display_profile(policy: &ColorPolicy) -> Option<ColorProfile> {
+    (policy.mode == ColorMode::Display)
+        .then(|| policy.display.as_deref().and_then(parse_profile))
+        .flatten()
+        .filter(|p| p.color_space == DataColorSpace::Rgb && usable_source(p))
+}
+
+impl ColorPolicy {
+    /// `Display` 모드이고 모니터 프로파일을 쓸 수 있는가(못 쓰면 `Srgb`와 같다).
+    pub fn display_active(&self) -> bool {
+        display_profile(self).is_some()
+    }
+}
+
+/// 내보내기용(D-197): 모니터 색공간 RGBA8을 sRGB로 되돌린다. 순수 함수다: 입력을 바꾸지 않고, 바꿀 것이 없거나
+/// (모드가 `Display`가 아님·프로파일 없음·못 씀·sRGB와 사실상 같음·모양이 이상함) 변환이 실패하면 **원본을 그대로 빌려 준다**.
+/// 오류는 취소뿐이고 그때도 입력은 그대로다. 모니터 색 영역이 sRGB보다 넓으면 밖의 색은 sRGB 가장자리로 잘린다(한계).
+pub fn display_to_srgb<'a>(
+    px: &'a [u8],
+    width: u32,
+    policy: &ColorPolicy,
+    cancel: &CancelToken,
+) -> Result<Cow<'a, [u8]>, ViewerError> {
+    through_display(px, width, policy, false, cancel)
+}
+
+/// 섬네일 표시용(D-197): sRGB RGBA8을 모니터 색공간으로 바꾼다. 규칙은 `display_to_srgb`와 같다.
+pub fn srgb_to_display<'a>(
+    px: &'a [u8],
+    width: u32,
+    policy: &ColorPolicy,
+    cancel: &CancelToken,
+) -> Result<Cow<'a, [u8]>, ViewerError> {
+    through_display(px, width, policy, true, cancel)
+}
+
+fn through_display<'a>(
+    px: &'a [u8],
+    width: u32,
+    policy: &ColorPolicy,
+    to_display: bool,
+    cancel: &CancelToken,
+) -> Result<Cow<'a, [u8]>, ViewerError> {
+    let keep = Ok(Cow::Borrowed(px));
+    let width = usize::try_from(width).unwrap_or(0);
+    if width == 0 || px.is_empty() || !px.len().is_multiple_of(4) {
+        return keep;
+    }
+    let Some(display) = display_profile(policy) else {
+        return keep;
+    };
+    cancel.check()?;
+    let srgb = ColorProfile::new_srgb();
+    let (from, to) = if to_display {
+        (&srgb, &display)
+    } else {
+        (&display, &srgb)
+    };
+    // 실행기를 만들고 표본으로 항등인지 본다. 외부 크레이트 패닉은 "바꾸지 않음"이다.
+    let exec = catch_unwind(AssertUnwindSafe(|| {
+        let (exec, _, _) = make(from, to).ok()?;
+        (!is_identity(&exec, false)).then_some(exec)
+    }))
+    .ok()
+    .flatten();
+    let Some(exec) = exec else {
+        return keep;
+    };
+    // 새 버퍼에 쓰고 끝까지 성공했을 때만 돌려준다: 취소·실패가 어느 시점에 와도 입력은 원본 그대로다.
+    let mut out = Vec::new();
+    if out.try_reserve_exact(px.len()).is_err() {
+        return keep;
+    }
+    out.resize(px.len(), 0);
+    let row = width.saturating_mul(4).max(4);
+    let band_len = (BAND_BYTES / row).max(1).saturating_mul(row);
+    let done = catch_unwind(AssertUnwindSafe(|| -> Result<bool, ViewerError> {
+        for (src, dst) in px.chunks(band_len).zip(out.chunks_mut(band_len)) {
+            cancel.check()?;
+            if exec.transform(src, dst).is_err() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }));
+    match done {
+        Ok(Ok(true)) => Ok(Cow::Owned(out)),
+        Ok(Ok(false)) | Err(_) => keep,
+        Ok(Err(e)) => Err(e),
+    }
 }
 
 /// 사용자가 지정한 모니터 프로파일(ICC 파일)을 읽고 검증한다. 일반 파일·크기 상한·RGB 출력 프로파일·sRGB에서 변환 가능

@@ -168,6 +168,7 @@ impl ViewerApp {
                         dir.clone(),
                         true,
                         self.settings.limits(),
+                        tailview_core::ColorPolicy::default(),
                     );
                     t.dir = dir;
                     self.run(Command::TogglePicker);
@@ -221,8 +222,12 @@ impl ViewerApp {
                     t.last_cells = (self.thumbs.shown.first, self.thumbs.shown.end);
                     // 서비스를 새로 만들어(메모리 캐시 비움) 같은 디스크 캐시로 처음 화면을 다시 연다.
                     let dir = t.dir.clone();
-                    self.thumbs =
-                        super::super::thumbs::ThumbUi::new(dir, true, self.settings.limits());
+                    self.thumbs = super::super::thumbs::ThumbUi::new(
+                        dir,
+                        true,
+                        self.settings.limits(),
+                        tailview_core::ColorPolicy::default(),
+                    );
                     t.stage = Stage::Fill {
                         began: now,
                         warm: true,

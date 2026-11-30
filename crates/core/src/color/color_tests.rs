@@ -592,3 +592,284 @@ fn a_fifo_display_profile_path_does_not_block() {
     let got = rx.recv_timeout(std::time::Duration::from_secs(5));
     assert!(matches!(got, Ok(None)), "FIFO는 열지 않고 거절해야 한다");
 }
+
+// ---- 내보내기·섬네일 정합(M11b, D-197) ----
+
+fn monitor(profile: Vec<u8>) -> ColorPolicy {
+    ColorPolicy {
+        mode: ColorMode::Display,
+        display: Some(Arc::from(profile)),
+    }
+}
+
+/// 125색 격자(각 채널 0·64·128·192·255) + 회색 256단계 + 알파가 제각각인 픽셀.
+fn probe_pixels() -> Vec<u8> {
+    let mut v = Vec::new();
+    for r in [0u8, 64, 128, 192, 255] {
+        for g in [0u8, 64, 128, 192, 255] {
+            for b in [0u8, 64, 128, 192, 255] {
+                v.extend_from_slice(&[r, g, b, 255 - r / 2]);
+            }
+        }
+    }
+    for g in 0..=255u8 {
+        v.extend_from_slice(&[g, g, g, 255]);
+    }
+    v
+}
+
+fn never_cancelled() -> CancelToken {
+    CancelToken::default()
+}
+
+/// 결과가 입력 버퍼 그 자체인가(= 원본을 그대로 빌려 줬다).
+fn same_buffer(out: &[u8], input: &[u8]) -> bool {
+    std::ptr::eq(out, input)
+}
+
+/// 왕복 허용 오차(RGB 채널당, 8비트 값)의 근거: 중간값(모니터 색공간)을 8비트로 반올림하는 것이 오차의 본체이고 되돌림 변환이 그
+/// 반올림 오차를 키운다(넓은 색 영역 → sRGB 행렬 계수 합 ≈ 1.45, 어두운 채널의 부호화 기울기는 밝은 쪽의 수십 배).
+/// 그래서 오차는 값에 따라 다르다: 모든 채널이 가장자리(0·255)가 아닌 색 = 2 이하, sRGB 색 영역 가장자리(한 채널이 0이고 다른 채널이
+/// 255 근처)는 측정 최대 5(`b = 0`, `g = 255`의 파랑 채널). 이것이 변환 버그가 아니라 반올림의 증폭임은 같은 시험이 라이브러리의
+/// 되돌림 결과를 독립 행렬 참조(`reference`)가 같은 중간값에서 만든 값과 ±1로 맞춰 보여 준다.
+const ROUNDTRIP_TOL_INTERIOR: u8 = 2;
+const ROUNDTRIP_TOL_EDGE: u8 = 5;
+
+#[test]
+fn srgb_to_monitor_and_back_stays_within_the_rounding_tolerance() {
+    let src = probe_pixels();
+    for (name, icc, to_xyz) in [("p3", p3(), Some(P3_TO_XYZ)), ("adobe", adobe(), None)] {
+        let policy = monitor(icc);
+        let there = srgb_to_display(&src, 5, &policy, &never_cancelled()).unwrap();
+        assert!(
+            !same_buffer(&there, &src),
+            "{name}: 모니터 변환이 걸려야 한다"
+        );
+        assert_ne!(&*there, &src[..], "{name}");
+        let back = display_to_srgb(&there, 5, &policy, &never_cancelled()).unwrap();
+        for ((a, m), b) in src.chunks(4).zip(there.chunks(4)).zip(back.chunks(4)) {
+            let rgb = |p: &[u8]| [p[0], p[1], p[2]];
+            let edge = rgb(a).iter().any(|v| *v == 0 || *v == 255);
+            let tol = if edge {
+                ROUNDTRIP_TOL_EDGE
+            } else {
+                ROUNDTRIP_TOL_INTERIOR
+            };
+            assert!(near(rgb(a), rgb(b), tol), "{name}: {a:?} -> {m:?} -> {b:?}");
+            assert_eq!(a.get(3), b.get(3), "{name}: 알파는 그대로");
+            if let Some(m3) = to_xyz {
+                let want = reference(rgb(m), srgb_decode, m3);
+                assert!(near(rgb(b), want, 1), "{name}: {b:?} vs 독립 참조 {want:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_inverse_matches_an_independent_reference_for_p3_pixels() {
+    // 모니터(P3) 픽셀 → sRGB. 표본은 sRGB 영역 안(독립 행렬 참조와 ±1).
+    let mut px = Vec::new();
+    for s in SAMPLES {
+        px.extend_from_slice(&[s[0], s[1], s[2], 77]);
+    }
+    let out = display_to_srgb(&px, 8, &monitor(p3()), &never_cancelled()).unwrap();
+    for (s, o) in SAMPLES.iter().zip(out.chunks(4)) {
+        let want = reference(*s, srgb_decode, P3_TO_XYZ);
+        assert!(
+            near([o[0], o[1], o[2]], want, 1),
+            "{s:?}: {o:?} vs {want:?}"
+        );
+        assert_eq!(o.get(3), Some(&77));
+    }
+}
+
+#[test]
+fn a_monitor_color_outside_srgb_is_clipped_not_wrapped() {
+    // 한계(문서화): 모니터 색 영역이 sRGB보다 넓으면 밖의 색은 sRGB 가장자리로 잘린다.
+    let out = display_to_srgb(&[255, 0, 0, 255], 1, &monitor(p3()), &never_cancelled()).unwrap();
+    assert!(out[0] >= 250 && out[1] <= 5 && out[2] <= 5, "{out:?}");
+}
+
+#[test]
+fn only_display_mode_with_a_usable_profile_touches_export_pixels() {
+    let src = probe_pixels();
+    let junk: Arc<[u8]> = Arc::from(vec![1u8, 2, 3]);
+    let mut cmyk = p3();
+    cmyk.get_mut(16..20).unwrap().copy_from_slice(b"CMYK");
+    let cases = [
+        ColorPolicy::default(),
+        ColorPolicy {
+            mode: ColorMode::Off,
+            display: Some(Arc::from(p3())),
+        },
+        ColorPolicy {
+            mode: ColorMode::Srgb,
+            display: Some(Arc::from(p3())),
+        },
+        ColorPolicy {
+            mode: ColorMode::Display,
+            display: None,
+        },
+        ColorPolicy {
+            mode: ColorMode::Display,
+            display: Some(junk),
+        },
+        monitor(cmyk),
+        monitor(gray22()),
+        monitor(srgb_icc()), // 항등: 바꿀 것이 없다
+    ];
+    for (i, policy) in cases.iter().enumerate() {
+        for f in [display_to_srgb, srgb_to_display] {
+            let out = f(&src, 5, policy, &never_cancelled()).unwrap();
+            assert!(
+                same_buffer(&out, &src),
+                "경우 {i}: 원본을 그대로 빌려 줘야 한다"
+            );
+        }
+    }
+}
+
+#[test]
+fn degenerate_buffers_are_returned_untouched() {
+    let policy = monitor(p3());
+    let odd = [1u8, 2, 3, 4, 5];
+    for (px, w) in [(&odd[..], 1u32), (&[][..], 4), (&[9u8, 9, 9, 9][..], 0)] {
+        for f in [display_to_srgb, srgb_to_display] {
+            assert!(same_buffer(
+                &f(px, w, &policy, &never_cancelled()).unwrap(),
+                px
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_export_conversion_reports_cancellation_and_leaves_the_input_alone() {
+    let src = probe_pixels();
+    let copy = src.clone();
+    let token = CancelToken::default();
+    token.cancel();
+    for f in [display_to_srgb, srgb_to_display] {
+        let e = f(&src, 5, &monitor(p3()), &token).unwrap_err();
+        assert_eq!(e.kind, crate::error::ErrorKind::Cancelled);
+    }
+    assert_eq!(src, copy);
+}
+
+#[test]
+fn a_large_export_is_converted_in_bands_exactly_like_one_whole_transform() {
+    let (w, h) = (1000u32, 700u32); // 2.8 MB: 띠(1 MiB) 3개 이상
+    let src = buf(w, h, |x, y| {
+        [
+            (x % 251) as u8,
+            (y % 241) as u8,
+            ((x + y) % 239) as u8,
+            (x % 256) as u8,
+        ]
+    })
+    .bytes;
+    let dst = ColorProfile::new_from_slice(&p3()).unwrap();
+    let exec = dst
+        .create_transform_8bit(
+            Layout::Rgba,
+            &ColorProfile::new_srgb(),
+            Layout::Rgba,
+            TransformOptions::default(),
+        )
+        .unwrap();
+    let mut whole = vec![0u8; src.len()];
+    exec.transform(&src, &mut whole).unwrap();
+    let out = display_to_srgb(&src, w, &monitor(p3()), &never_cancelled()).unwrap();
+    assert_eq!(&*out, &whole[..]);
+}
+
+#[test]
+fn hostile_monitor_profiles_never_panic_and_never_change_the_pixels_when_they_fail() {
+    let src = probe_pixels();
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut converted = 0;
+    let mut kept = 0;
+    for icc in [p3(), adobe()] {
+        let mut cases: Vec<Vec<u8>> = (0..icc.len())
+            .step_by(11)
+            .map(|n| icc[..n].to_vec())
+            .collect();
+        for i in 0..300 {
+            let mut m = icc.clone();
+            for _ in 0..1 + (rng.next() % 6) as usize {
+                let span = if i % 2 == 0 {
+                    200.min(m.len())
+                } else {
+                    m.len()
+                };
+                let at = (rng.next() as usize) % span.max(1);
+                if let Some(v) = m.get_mut(at) {
+                    *v = rng.next() as u8;
+                }
+            }
+            cases.push(m);
+        }
+        for bytes in cases {
+            let policy = monitor(bytes);
+            for f in [display_to_srgb, srgb_to_display] {
+                let out = f(&src, 5, &policy, &never_cancelled()).unwrap();
+                assert_eq!(out.len(), src.len());
+                if same_buffer(&out, &src) {
+                    kept += 1;
+                } else {
+                    converted += 1;
+                }
+            }
+        }
+    }
+    assert!(converted + kept >= 1_000, "{converted} {kept}");
+    assert!(kept > 0, "깨진 프로파일은 원본을 돌려줘야 한다");
+    assert!(
+        converted > 0,
+        "살아남은 변이는 실제로 변환해야 시험이 의미 있다"
+    );
+}
+
+#[test]
+fn display_active_means_display_mode_with_a_usable_rgb_profile() {
+    assert!(monitor(p3()).display_active());
+    assert!(!ColorPolicy::default().display_active());
+    assert!(
+        !monitor(gray22()).display_active(),
+        "회색 프로파일은 모니터용이 아니다"
+    );
+    assert!(!monitor(vec![1, 2, 3]).display_active());
+    let srgb_mode = ColorPolicy {
+        mode: ColorMode::Srgb,
+        display: Some(Arc::from(p3())),
+    };
+    assert!(!srgb_mode.display_active());
+}
+
+#[test]
+fn decode_marks_pixels_that_were_converted_to_the_monitor_and_only_those() {
+    let policy_for = |mode, display: Option<Vec<u8>>| DecodeOptions {
+        color: ColorPolicy {
+            mode,
+            display: display.map(Arc::from),
+        },
+        ..DecodeOptions::default()
+    };
+    let with_icc = tiff_with_icc(Some(p3()));
+    let without = tiff_with_icc(None);
+    let flag = |bytes: &[u8], o: &DecodeOptions| decode(bytes, o).unwrap().color.display_space;
+    for bytes in [&with_icc, &without] {
+        assert!(flag(bytes, &policy_for(ColorMode::Display, Some(adobe()))));
+        assert!(!flag(bytes, &policy_for(ColorMode::Srgb, Some(adobe()))));
+        assert!(!flag(bytes, &policy_for(ColorMode::Off, Some(adobe()))));
+        assert!(
+            !flag(bytes, &policy_for(ColorMode::Display, None)),
+            "프로파일 없음"
+        );
+        assert!(!flag(
+            bytes,
+            &policy_for(ColorMode::Display, Some(vec![1, 2, 3]))
+        ));
+    }
+    assert!(!flag(&with_icc, &DecodeOptions::default()));
+}

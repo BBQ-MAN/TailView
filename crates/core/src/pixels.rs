@@ -61,6 +61,9 @@ pub struct ColorInfo {
     pub icc: Option<Arc<[u8]>>,
     pub transfer: Transfer,
     pub gain_map: bool,
+    /// 픽셀이 모니터 색공간이다(`Display` 모드에서 `color::to_target`이 모니터 프로파일로 바꿨다, D-197). 내보내기(복사·저장)는
+    /// 이 값이 참일 때만 sRGB로 되돌린다. 애니메이션 프레임·SVG·변환하지 못한 이미지는 거짓이다.
+    pub display_space: bool,
 }
 
 /// 캐시 수준. `Screen`은 화면에 맞게 줄인 본, `Full`은 원본 크기.

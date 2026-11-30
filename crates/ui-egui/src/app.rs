@@ -236,10 +236,11 @@ impl ViewerApp {
         let waker: Waker = Arc::new(move || wake_ctx.request_repaint());
         // 서비스와 뷰어(캐시·GPU 바이트)가 같은 예산을 쓴다.
         let budget = MemoryBudget::with_cache_limit(settings.cache_bytes);
+        let color = color_policy(&settings);
         let service = DecodeService::new(
             ServiceConfig {
                 limits: settings.limits(),
-                color: color_policy(&settings),
+                color: color.clone(),
                 ..ServiceConfig::default()
             },
             Arc::clone(&budget),
@@ -258,6 +259,8 @@ impl ViewerApp {
         viewer.set_options(settings.view_options());
         viewer.set_file_settings(settings.files.clone());
         viewer.set_limits(settings.limits());
+        // 복사·저장이 `Display` 모드의 모니터 색공간 픽셀을 sRGB로 되돌리게 한다(D-197).
+        viewer.set_color_policy(color.clone());
         if let Some(dir) = &settings_dir {
             let (bookmarks, damaged) = tailview_core::bookmark::load(dir);
             viewer.set_bookmarks(bookmarks);
@@ -284,6 +287,7 @@ impl ViewerApp {
                 settings_dir.as_ref().map(|d| d.join("thumbs")),
                 settings.view.thumb_disk_cache,
                 settings.limits(),
+                color,
             ),
             dropping: None,
             fileop: None,

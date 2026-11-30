@@ -976,6 +976,8 @@ impl ImageDecoder {
             )?;
             if applied != crate::color::Applied::Skipped {
                 img.color.icc = None;
+                // 모니터 프로파일로 바꿨다(또는 이미 같았다): 내보낼 때 sRGB로 되돌려야 한다(D-197).
+                img.color.display_space = opts.color.display_active();
             }
         }
         Ok(img)
@@ -1051,6 +1053,7 @@ impl ImageDecoder {
                     icc,
                     transfer,
                     gain_map: false,
+                    display_space: false,
                 },
                 orientation,
                 level: plan.level,

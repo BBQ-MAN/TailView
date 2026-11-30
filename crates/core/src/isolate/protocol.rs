@@ -453,6 +453,7 @@ fn read_image<R: Read>(
                 icc,
                 transfer,
                 gain_map: false,
+                display_space: false,
             },
             orientation,
             level,

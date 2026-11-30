@@ -8,13 +8,15 @@ use super::ViewerApp;
 use super::chrome::FOCUS_RING;
 use eframe::egui::{self, Color32, Rect, pos2, vec2};
 use layout::{GAP, HEADER_H, LABEL_H, POOL_MAX, STRIP_H};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tailview_core::color::srgb_to_display;
 use tailview_core::{
-    Command, DiskCache, DiskConfig, Entry, FileStamp, Lang, Limits, MsgKey, SourceId, Thumb,
-    ThumbConfig, ThumbDemand, ThumbItem, ThumbPriority, ThumbService, ThumbStatus, Viewer, Waker,
-    source_label, text, tr,
+    CancelToken, ColorPolicy, Command, DiskCache, DiskConfig, Entry, FileStamp, Lang, Limits,
+    MsgKey, SourceId, Thumb, ThumbConfig, ThumbDemand, ThumbItem, ThumbPriority, ThumbService,
+    ThumbStatus, Viewer, Waker, source_label, text, tr,
 };
 
 /// 보이는 칸 앞뒤로 미리 만들어 두는 칸 수의 상한(서비스가 받는 총량 `capacity()` 안에서).
@@ -71,6 +73,8 @@ pub(super) struct ThumbUi {
     disk_dir: Option<PathBuf>,
     disk_on: bool,
     limits: Limits,
+    /// 디코드가 따른 색 정책: `Display` 모드면 섬네일을 올릴 때 sRGB → 모니터로 바꾼다(D-197).
+    color: ColorPolicy,
     pool: HashMap<SourceId, PoolTex>,
     tick: u64,
     pub(super) scroll: f32,
@@ -87,12 +91,19 @@ pub(super) struct ThumbUi {
 }
 
 impl ThumbUi {
-    pub(super) fn new(disk_dir: Option<PathBuf>, disk_on: bool, limits: Limits) -> Self {
+    /// `color`: 서비스·디스크 캐시는 늘 sRGB 섬네일을 쥐고, 화면에 올리는 픽셀만 이 정책을 따른다(D-197).
+    pub(super) fn new(
+        disk_dir: Option<PathBuf>,
+        disk_on: bool,
+        limits: Limits,
+        color: ColorPolicy,
+    ) -> Self {
         Self {
             service: None,
             disk_dir,
             disk_on,
             limits,
+            color,
             pool: HashMap::new(),
             tick: 0,
             scroll: 0.0,
@@ -265,12 +276,7 @@ impl ThumbUi {
             p.used = tick;
             return Some(p.handle.id());
         }
-        let (w, h) = (thumb.width as usize, thumb.height as usize);
-        // `ColorImage::from_rgba_unmultiplied`는 길이가 안 맞으면 패닉이다: 먼저 확인한다.
-        if w == 0 || h == 0 || w.checked_mul(h)?.checked_mul(4)? != thumb.rgba.len() {
-            return None;
-        }
-        let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &thumb.rgba);
+        let image = upload_image(thumb, &self.color)?;
         let handle = ctx.load_texture("tailview_thumb", image, egui::TextureOptions::LINEAR);
         let tex = handle.id();
         self.pool.insert(
@@ -297,6 +303,21 @@ impl ThumbUi {
             self.pool.remove(&key);
         }
     }
+}
+
+/// 텍스처로 올릴 이미지. 올릴 수 없는 모양이면 `None`. `Display` 모드면 sRGB 섬네일을 모니터 색공간으로 바꾼 사본을 올린다
+/// (섬네일 자체는 그대로 sRGB다: 메모리·디스크 캐시를 오염시키지 않는다, D-197). 그 밖의 모드는 원본 바이트 그대로다.
+fn upload_image(thumb: &Thumb, color: &ColorPolicy) -> Option<egui::ColorImage> {
+    let (w, h) = (thumb.width as usize, thumb.height as usize);
+    // `ColorImage::from_rgba_unmultiplied`는 길이가 안 맞으면 패닉이다: 먼저 확인한다.
+    if w == 0 || h == 0 || w.checked_mul(h)?.checked_mul(4)? != thumb.rgba.len() {
+        return None;
+    }
+    let width = u32::try_from(w).ok()?;
+    // 실패(취소·프로파일 문제)는 원본 그대로다.
+    let px = srgb_to_display(&thumb.rgba, width, color, &CancelToken::default())
+        .unwrap_or(Cow::Borrowed(&thumb.rgba));
+    Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &px))
 }
 
 /// 칸 안에 비율을 지켜 들어가는 그림 사각형(확대는 원본 크기까지).

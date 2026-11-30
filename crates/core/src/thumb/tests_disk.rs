@@ -498,3 +498,40 @@ fn a_hit_on_an_old_entry_refreshes_its_mtime_but_a_fresh_one_is_left_alone() {
         "새것은 쓰기 I/O를 하지 않는다"
     );
 }
+
+// ---- 색 정책 도입(M11, D-197) 전에 만든 섬네일은 버린다 ----
+
+/// 파일의 버전 바이트를 `version`으로 바꾸고 검사값(머리 앞부분 + 픽셀의 FNV-1a 64)을 다시 계산해, 그 버전이 쓰던 온전한 파일을 흉내 낸다.
+fn forged_with_version(good: &[u8], version: u16) -> Vec<u8> {
+    let mut v = good.to_vec();
+    v[4..6].copy_from_slice(&version.to_le_bytes());
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for &b in v[..HEADER_LEN - 8].iter().chain(&v[HEADER_LEN..]) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    v[HEADER_LEN - 8..HEADER_LEN].copy_from_slice(&h.to_le_bytes());
+    v
+}
+
+#[test]
+fn a_thumbnail_from_before_the_color_policy_is_silently_dropped_and_rebuilt() {
+    let d = TempDir::new();
+    let (c, id, st, p) = put_one(d.path());
+    let good = std::fs::read(&p).unwrap();
+    let current = u16::from_le_bytes([good[4], good[5]]);
+    assert_eq!(
+        current, 2,
+        "M11 이전(변환 전 색) 섬네일은 버전 1이었다: 올렸어야 한다"
+    );
+    // 대조: 같은 방식으로 만든 현재 버전 파일은 읽힌다(그러니 아래의 실패는 버전 때문이다).
+    std::fs::write(&p, forged_with_version(&good, current)).unwrap();
+    assert_eq!(c.get(&id, &st).map(|t| (t.width, t.height)), Some((8, 8)));
+    // 옛 버전의 온전한 파일: 오류 없이 없는 것으로 보고 지운다.
+    std::fs::write(&p, forged_with_version(&good, 1)).unwrap();
+    assert!(c.get(&id, &st).is_none());
+    assert!(!p.exists(), "옛 버전 파일은 지운다");
+    // 같은 자리에 다시 만들고 읽을 수 있다.
+    c.put(&id, &st, &thumb(8, 8, 255)).unwrap();
+    assert_eq!(c.get(&id, &st).map(|t| t.width), Some(8));
+}

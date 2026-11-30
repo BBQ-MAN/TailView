@@ -63,6 +63,8 @@ struct Harness {
     size: egui::Vec2,
     /// 마지막 프레임이 요청한 창 명령 전부(크기·테두리 시험용).
     commands: Vec<egui::ViewportCommand>,
+    /// 지금까지 GPU로 올라간 섬네일 텍스처의 픽셀(M11b: 화면용 픽셀이 어느 색공간인지 본다).
+    thumb_uploads: Vec<Arc<egui::ColorImage>>,
 }
 
 fn key_event(k: egui::Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
@@ -123,12 +125,25 @@ impl Harness {
             repaint_after: Duration::MAX,
             size: SIZE,
             commands: Vec::new(),
+            thumb_uploads: Vec::new(),
         }
     }
 
     fn frame_with(&mut self, mut input: egui::RawInput) {
         input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size));
         let mut out = self.ctx.run_ui(input, |ui| self.app.draw(ui));
+        for (id, deltas) in &out.textures_delta.set {
+            let is_thumb = self
+                .ctx
+                .tex_manager()
+                .read()
+                .meta(*id)
+                .is_some_and(|m| m.name == "tailview_thumb");
+            for delta in deltas.iter().filter(|_| is_thumb) {
+                let egui::ImageData::Color(image) = &delta.image;
+                self.thumb_uploads.push(Arc::clone(image));
+            }
+        }
         out.textures_delta.clear();
         self.text_pos.clear();
         self.callbacks = 0;
@@ -246,6 +261,7 @@ mod anim;
 mod archive;
 #[cfg(feature = "control")]
 mod bench;
+mod export;
 mod files;
 mod full;
 mod help;

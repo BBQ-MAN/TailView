@@ -4,8 +4,10 @@
 
 use super::Viewer;
 use crate::bookmark::{AddResult, Bookmark, Bookmarks};
+use crate::cancel::CancelToken;
 use crate::clipboard::{ClipImage, render_visible};
 use crate::collection::Entry;
+use crate::color::{ColorPolicy, display_to_srgb};
 use crate::command::{Command, Effect};
 use crate::editor::EditTarget;
 use crate::error::{ErrorKind, ViewerError};
@@ -18,6 +20,7 @@ use crate::limits::Limits;
 use crate::notice::{ClipKind, Notice};
 use crate::pixels::{Frames, PixelBuffer};
 use crate::source::{FileStamp, SourceId, stat_stamp};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -76,6 +79,8 @@ pub(super) struct FileState {
     pub confirm_frames: u32,
     /// 클립보드 복사·보이는 그대로 만들기의 상한(설정의 한도, 기본은 `Limits::default()`).
     pub limits: Limits,
+    /// 디코드가 따른 색 정책(내보내기가 모니터 색공간 픽셀을 sRGB로 되돌릴 때 쓴다, D-197).
+    pub color: ColorPolicy,
 }
 
 fn now_secs() -> u64 {
@@ -95,6 +100,10 @@ impl Viewer {
     /// 복사·저장용 이미지를 만들 때의 크기·메모리 상한(설정에서 낮춘 값). 시작 때 UI가 정한다.
     pub fn set_limits(&mut self, limits: Limits) {
         self.fm.limits = limits;
+    }
+    /// 디코드 서비스에 준 색 정책과 같은 값(시작 때 UI가 정한다). `Display` 모드에서 복사·저장이 sRGB 픽셀을 내보내게 한다.
+    pub fn set_color_policy(&mut self, policy: ColorPolicy) {
+        self.fm.color = policy;
     }
     /// 파일 관리 설정(보관함·묶기 우선순위·편집기).
     pub fn file_settings(&self) -> &FileSettings {
@@ -706,22 +715,39 @@ impl Viewer {
 
     // ---- 클립보드·저장 ----
 
-    /// 지금 보이는 한 장의 (버퍼, 방향 포함 배치). 두 쪽·웹툰은 리드 한 장.
-    fn shown_buffer(&self) -> Option<(&PixelBuffer, crate::view::Placement)> {
+    /// 지금 보이는 한 장의 (버퍼, 방향 포함 배치, 버퍼가 모니터 색공간인가). 두 쪽·웹툰은 리드 한 장.
+    fn shown_buffer(&self) -> Option<(&PixelBuffer, crate::view::Placement, bool)> {
         let placement = self.layout().into_iter().next()?;
         let img = self.full_img.as_ref().or(self.image.as_ref())?;
-        let buf = match &img.frames {
-            Frames::Still(p) => p,
-            Frames::Animated(a) => a.poster(),
+        let (buf, monitor) = match &img.frames {
+            Frames::Still(p) => (p, img.color.display_space),
+            Frames::Animated(a) => (&**a.poster(), false), // 애니메이션 프레임은 색 변환을 하지 않는다(D-169)
         };
-        Some((buf, placement))
+        Some((buf, placement, monitor))
+    }
+
+    /// 모니터 색공간 픽셀이면 sRGB로 되돌린다(`Display` 모드의 복사·저장, D-197). 그 밖에는 그대로다.
+    fn srgb_for_export(&self, mut img: ClipImage, monitor: bool) -> Result<ClipImage, ViewerError> {
+        if monitor
+            && let Cow::Owned(px) = display_to_srgb(
+                &img.rgba,
+                img.width,
+                &self.fm.color,
+                &CancelToken::default(),
+            )?
+        {
+            img.rgba = px;
+        }
+        Ok(img)
     }
 
     fn copy_image(&mut self) -> Vec<Effect> {
-        let Some((buf, placement)) = self.shown_buffer() else {
+        let Some((buf, placement, monitor)) = self.shown_buffer() else {
             return self.nothing_to_copy();
         };
-        match ClipImage::from_buffer(buf, placement.orientation, &self.fm.limits) {
+        let made = ClipImage::from_buffer(buf, placement.orientation, &self.fm.limits)
+            .and_then(|img| self.srgb_for_export(img, monitor));
+        match made {
             Ok(img) => vec![Effect::CopyImage(Arc::new(img))],
             Err(e) => {
                 self.notice = Some(Notice::ClipboardFailed(e.kind));
@@ -732,19 +758,20 @@ impl Viewer {
 
     fn visible_image(&self) -> Result<ClipImage, ViewerError> {
         let none = || ViewerError::new(ErrorKind::NotFound, "nothing shown");
-        let (buf, p) = self.shown_buffer().ok_or_else(none)?;
+        let (buf, p, monitor) = self.shown_buffer().ok_or_else(none)?;
         if self.layout().len() != 1 {
             return Err(none()); // 두 쪽·웹툰은 한 장이 아니다
         }
         let vp = self.viewport();
-        render_visible(
+        let img = render_visible(
             buf,
             p.orientation,
             p.rect,
             vp.size,
             vp.pixels_per_point,
             &self.fm.limits,
-        )
+        )?;
+        self.srgb_for_export(img, monitor)
     }
 
     fn copy_visible(&mut self) -> Vec<Effect> {

@@ -1255,3 +1255,95 @@ fn view_adjustments_never_reach_copy_save_or_thumbnails() {
     // 디코드 결과의 픽셀 자체도 그대로.
     assert_eq!(f.v.image().unwrap().still(), image.still());
 }
+
+// ---- Display 모드의 복사·저장은 sRGB 픽셀을 내보낸다(M11b, D-197) ----
+
+fn p3_policy(mode: crate::ColorMode) -> crate::ColorPolicy {
+    crate::ColorPolicy {
+        mode,
+        display: Some(Arc::from(
+            moxcms::ColorProfile::new_display_p3().encode().unwrap(),
+        )),
+    }
+}
+
+/// 모든 픽셀이 (200, 100, 50, 255)인 `w`×`h` 그림. `monitor`는 "픽셀이 모니터 색공간"이라는 표지.
+fn flat(w: u32, h: u32, monitor: bool) -> Arc<DecodedImage> {
+    let mut img = (*rgba(w, h)).clone();
+    img.frames = Frames::Still(PixelBuffer {
+        format: PixelFormat::Rgba8,
+        width: w,
+        height: h,
+        bytes: [200, 100, 50, 255].repeat((w * h) as usize),
+    });
+    img.color.display_space = monitor;
+    Arc::new(img)
+}
+
+/// 내보내는 길(복사·보이는 대로 복사·보이는 대로 저장).
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    Copy,
+    CopyVisible,
+    Save,
+}
+
+/// 정책·표지·길을 주고 내보낸 첫 픽셀.
+fn exported(policy: crate::ColorPolicy, monitor: bool, way: Way) -> [u8; 4] {
+    let mut f = fx(&["a.png"], "a.png");
+    f.v.set_color_policy(policy);
+    f.v.set_viewport(Viewport {
+        size: Vec2::new(80.0, 60.0),
+        pixels_per_point: 1.0,
+    });
+    f.v.on_decoded(&f.id("a.png"), flat(8, 6, monitor));
+    let c = match way {
+        Way::Copy => Command::CopyImage,
+        Way::CopyVisible => Command::CopyVisible,
+        Way::Save => Command::SaveVisibleTo {
+            path: f.path("out.png"),
+            replace: false,
+        },
+    };
+    let eff = f.run(c);
+    match eff.as_slice() {
+        [Effect::CopyImage(img)] => img.pixel(0, 0).unwrap(),
+        [Effect::SaveImage { image, .. }] => image.pixel(0, 0).unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn display_mode_exports_srgb_pixels_from_copy_visible_and_save() {
+    let raw = [200, 100, 50, 255];
+    let policy = p3_policy(crate::ColorMode::Display);
+    let px = crate::color::display_to_srgb(&raw, 1, &policy, &CancelToken::default()).unwrap();
+    let want = [px[0], px[1], px[2], px[3]];
+    assert_ne!(want, raw, "모니터(P3)→sRGB 변환이 걸려야 시험이 의미 있다");
+    for way in [Way::Copy, Way::CopyVisible, Way::Save] {
+        assert_eq!(exported(policy.clone(), true, way), want, "{way:?}");
+    }
+}
+
+#[test]
+fn srgb_off_and_unmarked_pixels_are_exported_unchanged() {
+    let raw = [200, 100, 50, 255];
+    for way in [Way::Copy, Way::CopyVisible, Way::Save] {
+        // 기본·끔 모드, 그리고 Display여도 모니터 색공간이 아닌 그림(애니메이션 포스터·SVG·변환 못 한 이미지)은 그대로.
+        for (policy, monitor) in [
+            (crate::ColorPolicy::default(), false),
+            (p3_policy(crate::ColorMode::Srgb), true),
+            (p3_policy(crate::ColorMode::Off), true),
+            (p3_policy(crate::ColorMode::Display), false),
+            (
+                crate::ColorPolicy {
+                    mode: crate::ColorMode::Display,
+                    display: None,
+                },
+                true,
+            ),
+        ] {
+            assert_eq!(exported(policy, monitor, way), raw, "{way:?}");
+        }
+    }
+}
