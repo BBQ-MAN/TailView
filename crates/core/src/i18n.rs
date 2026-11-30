@@ -40,7 +40,7 @@ macro_rules! msg_keys {
 }
 
 msg_keys! {
-    AppName => ("꼬리뷰", "tailview"),
+    AppName => ("꼬리보기", "TailView"),
     OpenFailed => ("열 수 없음: {reason}", "Cannot open: {reason}"),
     Details => ("자세히", "Details"),
     FilterImages => ("이미지 파일", "Image files"),
@@ -460,7 +460,7 @@ msg_keys! {
     PrefsWhyUnreadable => ("파일을 읽거나 쓸 수 없음", "the file cannot be read or written"),
     PrefsWhyExists => ("같은 이름의 파일이 이미 있음", "a file with that name already exists"),
     PrefsWhyTooLarge => ("파일이 너무 큼", "the file is too large"),
-    PrefsWhyFormat => ("꼬리뷰 설정 파일이 아님", "not a tailview settings file"),
+    PrefsWhyFormat => ("꼬리보기 설정 파일이 아님", "not a TailView settings file"),
     PrefsWhyVersion => ("지원하지 않는 버전", "unsupported version"),
     PrefsWhyChecksum => ("파일이 손상됨(검사값 불일치)", "the file is damaged (checksum mismatch)"),
     PrefsWhyContent => ("설정 내용이 올바르지 않음", "the settings content is invalid"),
@@ -535,8 +535,8 @@ msg_keys! {
         "{name}   {position}   {sort} {order}"
     ),
     PanicNotice => (
-        "예기치 않은 오류로 꼬리뷰를 종료합니다. 열려 있던 파일은 바뀌지 않았습니다.",
-        "tailview hit an unexpected error and will close. Your files were not changed."
+        "예기치 않은 오류로 꼬리보기를 종료합니다. 열려 있던 파일은 바뀌지 않았습니다.",
+        "TailView hit an unexpected error and will close. Your files were not changed."
     ),
     CmdConvert => ("일괄 변환…", "Batch convert…"),
     CmdConvertClose => ("일괄 변환 닫기", "Close batch convert"),
@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn app_name_matches_spec() {
-        assert_eq!(text(Lang::Ko, MsgKey::AppName), "꼬리뷰");
-        assert_eq!(text(Lang::En, MsgKey::AppName), "tailview");
+        assert_eq!(text(Lang::Ko, MsgKey::AppName), "꼬리보기");
+        assert_eq!(text(Lang::En, MsgKey::AppName), "TailView");
     }
 }

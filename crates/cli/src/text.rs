@@ -143,7 +143,7 @@ pub fn usage_error(lang: Lang, e: &UsageError) -> String {
 }
 
 pub const HELP_KO: &str = "\
-꼬리뷰 명령줄 도구 (tailview-cli)
+꼬리보기 명령줄 도구 (tailview-cli)
 
 사용법:
   tailview-cli convert <입력...> --to <형식> [옵션]

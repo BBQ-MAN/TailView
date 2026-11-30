@@ -529,7 +529,7 @@ fn ordinary_documents_keep_rendering_at_full_raster_size() {
     assert!(some.is_some());
     // 텍스트·큰 `style`(255 선언)·회전·`skewX(30)` 필터.
     assert!(renders(&doc(
-        "<text x=\"5\" y=\"50\" font-size=\"20\">꼬리뷰 tailview</text><g transform=\"rotate(45)\"><rect style=\"fill:red;opacity:0.5\" width=\"9\" height=\"9\"/></g>"
+        "<text x=\"5\" y=\"50\" font-size=\"20\">꼬리보기 tailview</text><g transform=\"rotate(45)\"><rect style=\"fill:red;opacity:0.5\" width=\"9\" height=\"9\"/></g>"
     )));
     let big_style = format!(
         "<rect width=\"9\" height=\"9\" style=\"{}\"/>",

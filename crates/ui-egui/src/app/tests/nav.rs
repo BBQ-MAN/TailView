@@ -96,7 +96,7 @@ fn opening_a_file_lists_its_folder_in_the_background_and_shows_name_position_sor
     let title = h.last_title.clone().unwrap_or_default();
     assert!(
         title.starts_with("사진 10.png (16×8, ")
-            && title.ends_with(&format!(" - 꼬리뷰 {}", tailview_core::version())),
+            && title.ends_with(&format!(" - 꼬리보기 {}", tailview_core::version())),
         "{title}"
     );
 }
@@ -143,7 +143,7 @@ fn arrow_keys_home_end_and_shift_arrows_move_through_the_folder_and_stop_at_the_
     let title = h.last_title.clone().unwrap_or_default();
     assert!(
         title.starts_with("img1.png (")
-            && title.ends_with(&format!(" - 꼬리뷰 {}", tailview_core::version())),
+            && title.ends_with(&format!(" - 꼬리보기 {}", tailview_core::version())),
         "{title}"
     );
 }

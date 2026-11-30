@@ -1821,3 +1821,10 @@ D-152·D-158의 번호와 본문은 그대로 두고 이 항목이 사실을 덧
 - **이월**: (a) 방향 바꿈 글자와 함께 U+200C·U+200D(제로폭 비결합·결합자)도 거부 목록에 있어, 이모지 연속·페르시아어 같은 폴더 이름은 설정 읽기에서 최근 폴더·마지막 본 이미지 항목이 조용히 버려진다 — 이름이 정상적으로 쓰는 ZWJ/ZWNJ만 풀고 RLO·제로폭 공백만 거부하도록 좁히기. (b) 가져오기의 "무시한 항목" 안내에 `extra_ext`(실행 파일 확장자를 버림)와 `cache_bytes` 4 GiB(상한 안이라 적용)가 나오지 않는다. (c) ARM64: `verify.sh --windows`의 `winarm` 단계는 이 Mac에 타깃이 없어 건너뛰고 "ok"를 낸다 — 실제 컴파일 확인은 안 됐다(`rustup target add aarch64-pc-windows-msvc` 뒤 확인).
 - 되돌리는 비용: 없음(기록).
 
+## D-247 (2026-11-30): 이름을 꼬리보기(TailView)로 변경 + 아이콘·README 이미지 교체 (사용자 결정)
+- 사용자 표시 이름: 한국어 `꼬리보기`, 영어 `TailView`(기존 `꼬리뷰`/`tailview` 대체). 적용: 창 제목·정보 창·문구 표(`AppName` 등)·macOS `CFBundleDisplayName`(꼬리보기)/`CFBundleName`(TailView)·Windows 리소스 `ProductName`/`FileDescription`·`.reg` 표시 문구·Quick Action 이름·CLI 도움말·README·CLAUDE.md 제목.
+- **바꾸지 않은 것**: 크레이트·바이너리(`tailview`, `tailview-cli`)·설정/캐시 폴더·번들 ID `kr.tailview.app`·레지스트리 키(`Software\tailview`, `tailview.image`)·명령줄 사용법 문구 속 실행 파일 이름. 과거 문서(결정·진행표·검토 보고서·벤치마킹)의 옛 표기는 기록이라 그대로 둔다.
+- 아이콘은 사용자 승인 원본으로 교체하고 `scripts/make-icons.sh`로 `.icns`·`.ico`·256 px을 다시 만들었다(둥근 모서리 투명화는 하지 않음, 기존 방식 유지).
+- **결정 대기 D-248(사용자)**: 크레이트·바이너리·설정 폴더·번들 ID·레지스트리 키도 `tailview`에서 바꿀 것인가. 바꾸면 기존 설정·캐시 경로가 달라져 마이그레이션이 필요하다. 추천: 바꾸지 않는다(영문 소문자 식별자는 이름과 별개로 유지).
+- 되돌리는 비용: 낮음(문자열 치환).
+

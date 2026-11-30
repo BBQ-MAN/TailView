@@ -1,6 +1,6 @@
 [package]
 name = "tailview-cli"
-description = "꼬리뷰 명령줄 도구: 일괄 변환(`tailview-cli convert`). 코어에만 의존한다(UI 크레이트 의존 금지: verify.sh layers가 검사)."
+description = "꼬리보기 명령줄 도구: 일괄 변환(`tailview-cli convert`). 코어에만 의존한다(UI 크레이트 의존 금지: verify.sh layers가 검사)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

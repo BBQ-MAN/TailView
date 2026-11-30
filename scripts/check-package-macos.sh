@@ -18,8 +18,8 @@ no_control() { [ "$(strings "$BIN" | grep -c 'tailview-control')" -eq 0 ]; }
 
 check "번들 폴더 이름이 tailview.app" test "$(basename "$APP")" = "tailview.app"
 check "Info.plist 문법" plutil -lint "$PLIST"
-check "CFBundleName = tailview" plist_is CFBundleName tailview
-check "CFBundleDisplayName = 꼬리뷰" plist_is CFBundleDisplayName 꼬리뷰
+check "CFBundleName = TailView" plist_is CFBundleName TailView
+check "CFBundleDisplayName = 꼬리보기" plist_is CFBundleDisplayName 꼬리보기
 check "CFBundleExecutable = tailview" plist_is CFBundleExecutable tailview
 check "CFBundleIdentifier = kr.tailview.app(잠정, D-42)" plist_is CFBundleIdentifier kr.tailview.app
 check "CFBundlePackageType = APPL" plist_is CFBundlePackageType APPL

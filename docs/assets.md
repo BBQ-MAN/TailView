@@ -23,12 +23,17 @@
 
 | 파일 | 방법 | 프롬프트·생성 코드 | 날짜 | 라이선스 |
 |------|------|--------------------|------|----------|
-| `assets/icon-1024.png` | Codex CLI | "Create a 1024x1024 square app icon for a photo viewer app. Design: a soft rounded fox-like bushy tail, curved in a gentle S shape, in warm orange with a cream-white tip, placed inside a rounded photo-frame (rounded rectangle border) on a deep teal background. Flat modern vector style, subtle shadow, centered with safe margins for a macOS squircle mask. Absolutely no text, no letters, no logos, no trademarks. Do not imitate any existing app icon. Save the result as assets/icon-1024.png" | 2026-11-18 | 직접 생성(타사 자산 없음). 글자·로고 없음 확인(눈으로). .icns/.ico 변환과 연결은 M3 패키징 |
+| `assets/icon-1024.png` | Codex CLI (2026-11-30 교체본: 사용자 승인 원본 `_inbox/brand/icon-1024.png`, 글자·로고 없음) | "Create a 1024x1024 square app icon for a photo viewer app. Design: a soft rounded fox-like bushy tail, curved in a gentle S shape, in warm orange with a cream-white tip, placed inside a rounded photo-frame (rounded rectangle border) on a deep teal background. Flat modern vector style, subtle shadow, centered with safe margins for a macOS squircle mask. Absolutely no text, no letters, no logos, no trademarks. Do not imitate any existing app icon. Save the result as assets/icon-1024.png" | 2026-11-18(최초) → **2026-11-30 교체** | 직접 생성(타사 자산 없음). 글자·로고 없음 확인(눈으로). 교체본은 Codex CLI 생성(2026-11-30), 사용자 승인. .icns/.ico 변환과 연결은 M3 패키징 |
 | `assets/icon.icns` | `scripts/make-icons.sh`(sips + iconutil): 16·32·128·256·512 px와 각 @2x | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음(직접 생성) |
 | `assets/icon.ico` | `scripts/make_ico.py`: sips로 만든 PNG 7장을 PNG-in-ICO로 조립(새 의존성 없음). Windows exe 아이콘은 `crates/ui-egui/build.rs`(winresource)가 박는다 | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음 |
 | `assets/icon-256.png` | 같은 스크립트의 256 px 결과. `ViewportBuilder::with_icon`이 `include_bytes!`로 쓴다 | 위 원본 변환(코드·스크립트) | 2026-11-18 | 원본과 같음 |
 
 변환물의 알려진 한계: 원본 `icon-1024.png`가 8비트 RGB(알파 없음, 꽉 찬 정사각형 배경)라 `.icns`·`.ico`도 투명 모서리가 없다. macOS Dock에서 둥근 사각형(squircle) 마스크가 자동으로 안 씌워질 수 있다 → 실기기 확인(M3P-02), 필요하면 M15에서 모서리를 투명하게 다시 만든다.
+
+## README 이미지(2026-11-30)
+
+- `docs/images/readme-hero.png`: Codex CLI 생성(2026-11-30, 사용자 승인 원본 `_inbox/brand/readme-hero.png`), 글자·로고 없음.
+- `docs/images/screens/*.png`: 앱 스크린샷(`_workspace/gan/M*/shots/`)을 `sips -Z 720`으로 줄인 것. 입력은 전부 코드가 만든 합성 이미지(개인 파일·경로 없음).
 
 ## M4b 두 쪽 보기 시험 입력
 

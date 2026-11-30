@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const EXE: &str = r"C:\Program Files\꼬리뷰\tailview.exe";
+const EXE: &str = r"C:\Program Files\꼬리보기\tailview.exe";
 const ID: &str = "kr.tailview.app";
 
 fn sample() -> Vec<String> {
@@ -127,9 +127,9 @@ fn hostile_executable_paths_and_ids_are_refused_not_escaped_into_the_files() {
     }
     // 정상 경로(공백·한글·괄호)는 통과하고 역슬래시가 이스케이프된다.
     let ok =
-        windows_install_reg(r"D:\Apps (x86)\꼬리뷰 뷰어\tailview.exe", &sample()).expect("정상");
+        windows_install_reg(r"D:\Apps (x86)\꼬리보기 뷰어\tailview.exe", &sample()).expect("정상");
     assert!(
-        ok.contains(r#"@="\"D:\\Apps (x86)\\꼬리뷰 뷰어\\tailview.exe\" \"%1\"""#),
+        ok.contains(r#"@="\"D:\\Apps (x86)\\꼬리보기 뷰어\\tailview.exe\" \"%1\"""#),
         "{ok}"
     );
 }

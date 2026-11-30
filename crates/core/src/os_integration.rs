@@ -139,11 +139,11 @@ pub fn windows_install_reg(exe: &str, exts: &[String]) -> Result<String, Integra
     let cmd = |args: &str| format!("\"\\\"{q}\\\" {args}\"");
     key(
         &format!(r"{CLASSES}\{PROG_ID}"),
-        &[("", s("꼬리뷰 이미지"))],
+        &[("", s("꼬리보기 이미지"))],
     );
     key(
         &format!(r"{CLASSES}\{PROG_ID}\shell\open"),
-        &[("", s("꼬리뷰로 열기"))],
+        &[("", s("꼬리보기로 열기"))],
     );
     key(
         &format!(r"{CLASSES}\{PROG_ID}\shell\open\command"),
@@ -152,8 +152,8 @@ pub fn windows_install_reg(exe: &str, exts: &[String]) -> Result<String, Integra
     key(
         &format!(r"HKEY_CURRENT_USER\{APP_KEY}\Capabilities"),
         &[
-            ("ApplicationName", s("꼬리뷰")),
-            ("ApplicationDescription", s("꼬리뷰 이미지 뷰어")),
+            ("ApplicationName", s("꼬리보기")),
+            ("ApplicationDescription", s("꼬리보기 이미지 뷰어")),
         ],
     );
     let assoc: Vec<(String, String)> = exts.iter().map(|e| (format!(".{e}"), s(PROG_ID))).collect();
@@ -174,7 +174,7 @@ pub fn windows_install_reg(exe: &str, exts: &[String]) -> Result<String, Integra
         let verbs = format!(r"{CLASSES}\SystemFileAssociations\.{e}\shell");
         key(
             &format!(r"{verbs}\{VERB_OPEN}"),
-            &[("", s("꼬리뷰로 열기"))],
+            &[("", s("꼬리보기로 열기"))],
         );
         key(
             &format!(r"{verbs}\{VERB_OPEN}\command"),
@@ -182,7 +182,7 @@ pub fn windows_install_reg(exe: &str, exts: &[String]) -> Result<String, Integra
         );
         key(
             &format!(r"{verbs}\{VERB_CONVERT}"),
-            &[("", s("꼬리뷰로 변환…"))],
+            &[("", s("꼬리보기로 변환…"))],
         );
         key(
             &format!(r"{verbs}\{VERB_CONVERT}\command"),
@@ -270,8 +270,8 @@ pub fn macos_info_plist(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
 <plist version=\"1.0\">\n<dict>\n\
-\t<key>CFBundleName</key><string>tailview</string>\n\
-\t<key>CFBundleDisplayName</key><string>꼬리뷰</string>\n\
+\t<key>CFBundleName</key><string>TailView</string>\n\
+\t<key>CFBundleDisplayName</key><string>꼬리보기</string>\n\
 \t<key>CFBundleIdentifier</key><string>{id}</string>\n\
 \t<key>CFBundleExecutable</key><string>tailview</string>\n\
 \t<key>CFBundleIconFile</key><string>icon</string>\n\
@@ -295,14 +295,14 @@ pub fn macos_info_plist(
 /// 최소 macOS 버전(잠정, D-236).
 pub const MIN_MACOS: &str = "11.0";
 
-/// "꼬리뷰로 변환…" Quick Action(`.workflow`) 파일들: `(번들 안 상대 경로, 내용)`. **고정 템플릿**이고 파일 경로는 들어가지 않는다:
+/// "꼬리보기로 변환…" Quick Action(`.workflow`) 파일들: `(번들 안 상대 경로, 내용)`. **고정 템플릿**이고 파일 경로는 들어가지 않는다:
 /// 선택한 파일은 실행 때 셸 인자(`"$@"`)로만 넘어가며, 앱은 번들 id로 찾는다(`open -b`).
 pub fn macos_quick_action(bundle_id: &str) -> Result<Vec<(String, String)>, IntegrationError> {
     if !bundle_id_ok(bundle_id) {
         return Err(IntegrationError::BadBundleId);
     }
     let script = format!("/usr/bin/open -b {bundle_id} --args --convert -- \"$@\"");
-    let info = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>NSServices</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>NSMenuItem</key>\n\t\t\t<dict><key>default</key><string>꼬리뷰로 변환…</string></dict>\n\t\t\t<key>NSMessage</key><string>runWorkflowAsService</string>\n\t\t\t<key>NSRequiredContext</key>\n\t\t\t<dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>\n\t\t\t<key>NSSendFileTypes</key>\n\t\t\t<array><string>public.image</string></array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n".to_owned();
+    let info = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>NSServices</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>NSMenuItem</key>\n\t\t\t<dict><key>default</key><string>꼬리보기로 변환…</string></dict>\n\t\t\t<key>NSMessage</key><string>runWorkflowAsService</string>\n\t\t\t<key>NSRequiredContext</key>\n\t\t\t<dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>\n\t\t\t<key>NSSendFileTypes</key>\n\t\t\t<array><string>public.image</string></array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n".to_owned();
     let wflow = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>AMApplicationBuild</key><string>523</string>\n\t<key>AMApplicationVersion</key><string>2.10</string>\n\t<key>AMDocumentVersion</key><string>2</string>\n\t<key>actions</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>action</key>\n\t\t\t<dict>\n\t\t\t\t<key>AMActionVersion</key><string>2.0.3</string>\n\t\t\t\t<key>AMApplication</key><array><string>Automator</string></array>\n\t\t\t\t<key>AMBundleIdentifier</key><string>com.apple.RunShellScript</string>\n\t\t\t\t<key>ActionBundlePath</key><string>/System/Library/Automator/Run Shell Script.action</string>\n\t\t\t\t<key>ActionName</key><string>Run Shell Script</string>\n\t\t\t\t<key>ActionParameters</key>\n\t\t\t\t<dict>\n\t\t\t\t\t<key>COMMAND_STRING</key><string>{script}</string>\n\t\t\t\t\t<key>inputMethod</key><integer>1</integer>\n\t\t\t\t\t<key>shell</key><string>/bin/zsh</string>\n\t\t\t\t</dict>\n\t\t\t\t<key>BundleIdentifier</key><string>com.apple.RunShellScript</string>\n\t\t\t\t<key>Class Name</key><string>RunShellScriptAction</string>\n\t\t\t</dict>\n\t\t</dict>\n\t</array>\n\t<key>workflowMetaData</key>\n\t<dict>\n\t\t<key>serviceInputTypeIdentifier</key><string>com.apple.Automator.fileSystemObject.image</string>\n\t\t<key>serviceApplicationBundleID</key><string>com.apple.finder</string>\n\t\t<key>workflowTypeIdentifier</key><string>com.apple.Automator.servicesMenu</string>\n\t</dict>\n</dict>\n</plist>\n",
         script = xml(&script)

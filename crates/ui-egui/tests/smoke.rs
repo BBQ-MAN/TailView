@@ -23,11 +23,11 @@ fn draws_frames_without_window() {
 fn title_is_kkoriview_with_version_in_korean() {
     assert_eq!(
         window_title(Lang::Ko),
-        format!("꼬리뷰 {}", tailview_core::version())
+        format!("꼬리보기 {}", tailview_core::version())
     );
-    assert!(window_title(Lang::Ko).starts_with("꼬리뷰 "));
+    assert!(window_title(Lang::Ko).starts_with("꼬리보기 "));
     assert_eq!(
         window_title(Lang::En),
-        format!("tailview {}", tailview_core::version())
+        format!("TailView {}", tailview_core::version())
     );
 }

@@ -1,8 +1,19 @@
-# 꼬리뷰 (tailview)
+# 꼬리보기 (TailView)
+
+<p align="center"><img src="docs/images/readme-hero.png" alt="꼬리보기 (TailView)" width="720"></p>
 
 Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더러). 한국어 UI 우선, 영어 지원.
 
 > **상태:** MVP(M1~M3) 코드 완료, 실기기 확인 대기(2026-11-19). 한 장·폴더 보기, 애니메이션, 삭제(휴지통), 설정, 도움말, macOS .app 패키징. 다음: M4 압축·만화. 검토 보고서: [docs/review/tailview-review-20261119.html](docs/review/tailview-review-20261119.html)
+
+## 주요 화면
+
+<table>
+<tr><td align="center"><img src="docs/images/screens/01-view.png" width="240"><br><sub>사진 보기: 한 장 보기, 폴더 안에서 넘기기</sub></td><td align="center"><img src="docs/images/screens/02-thumbnails.png" width="240"><br><sub>썸네일 선택기: 천 장 폴더도 빠르게 탐색</sub></td><td align="center"><img src="docs/images/screens/03-spread-archive.png" width="240"><br><sub>압축 파일(CBZ) 두 쪽 보기</sub></td></tr>
+<tr><td align="center"><img src="docs/images/screens/04-webtoon.png" width="240"><br><sub>웹툰 모드: 세로 이어 보기</sub></td><td align="center"><img src="docs/images/screens/05-metadata.png" width="240"><br><sub>메타데이터: EXIF·XMP·AI 프롬프트</sub></td><td align="center"><img src="docs/images/screens/06-convert.png" width="240"><br><sub>일괄 변환: 형식·크기·저장 위치</sub></td></tr>
+</table>
+
+> 화면은 저장소의 합성 테스트 이미지로 찍었다(개인 파일 없음).
 
 ## 계획
 

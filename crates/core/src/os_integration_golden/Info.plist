@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>tailview</string>
-	<key>CFBundleDisplayName</key><string>꼬리뷰</string>
+	<key>CFBundleName</key><string>TailView</string>
+	<key>CFBundleDisplayName</key><string>꼬리보기</string>
 	<key>CFBundleIdentifier</key><string>kr.tailview.app</string>
 	<key>CFBundleExecutable</key><string>tailview</string>
 	<key>CFBundleIconFile</key><string>icon</string>

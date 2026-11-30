@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS .app 번들을 만든다: release 빌드(`control` 기능 없음) → target/package/tailview.app → ad-hoc 서명 → 구조 검증.
-# 번들 폴더 이름은 파일 시스템 안전을 위해 tailview.app, 표시 이름(CFBundleDisplayName)은 "꼬리뷰".
+# 번들 폴더 이름은 파일 시스템 안전을 위해 tailview.app, 표시 이름(CFBundleDisplayName)은 "꼬리보기".
 # 식별자 kr.tailview.app은 잠정값(docs/decisions.md D-42, 사용자 확인 대기). 최소 시스템 버전·HighResolutionCapable·문서 유형은 M15에서 코어 생성기(`os-integration plist`)로 옮겼다.
 # 사용: scripts/package-macos.sh        (아이콘은 assets/icon.icns, 다시 만들려면 scripts/make-icons.sh)
 set -euo pipefail

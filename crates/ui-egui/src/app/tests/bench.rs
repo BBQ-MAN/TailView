@@ -143,11 +143,11 @@ fn the_control_state_reports_file_position_sort_title_and_notice_read_only() {
         s["sort"],
         serde_json::json!({"key": "Name", "descending": false})
     );
-    // 제목줄에는 크기 정보가 붙는다(#D5): "p001.png (9×8, 151 B) - 꼬리뷰 <버전>".
+    // 제목줄에는 크기 정보가 붙는다(#D5): "p001.png (9×8, 151 B) - 꼬리보기 <버전>".
     let title = s["title"].as_str().unwrap_or_default();
     assert!(
         title.starts_with("p001.png (9×8, ")
-            && title.ends_with(&format!(" - 꼬리뷰 {}", tailview_core::version())),
+            && title.ends_with(&format!(" - 꼬리보기 {}", tailview_core::version())),
         "{title}"
     );
     assert!(s["notice"].is_null());

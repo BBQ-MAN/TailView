@@ -11,8 +11,8 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/icon.ico")
-        .set("ProductName", "tailview")
-        .set("FileDescription", "tailview image viewer");
+        .set("ProductName", "TailView")
+        .set("FileDescription", "TailView image viewer");
     if let Err(e) = res.compile() {
         // 아이콘을 못 박아도 앱은 동작한다. 빌드를 막지 않고 경고만 낸다.
         println!("cargo:warning=exe 아이콘을 박지 못함: {e}");

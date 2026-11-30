@@ -1,4 +1,4 @@
-# 꼬리뷰 (tailview)
+# 꼬리보기 (TailView)
 
 Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu). 한국어 UI 우선. 벤치마킹: 반디뷰(클린룸).
 
@@ -23,5 +23,6 @@ Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu). 한�
 | --- | --- | --- | --- |
 | 2026-11-03 | ECC 기반으로 처음 구성: orch-*·gan-style-harness를 감싼 오케스트레이터, 도메인 에이전트 3·스킬 3, 참고 저장소 쓰기 차단 훅, verify.sh, CI 초안 | 전체 | - |
 | 2026-11-03 | harness-audit 지적 반영(결과는 `docs/harness-audit.md`) | 하네스 | 점검 결과 |
-| 2026-11-18 | 앱 이름 확정(꼬리뷰/tailview), 크레이트·바이너리 이름 변경, 모델 배정 규칙 추가(`.claude/rules/model-routing.md`) | 전체 | 사용자 결정 D-01 |
+| 2026-11-18 | 앱 이름 확정(꼬리보기/tailview), 크레이트·바이너리 이름 변경, 모델 배정 규칙 추가(`.claude/rules/model-routing.md`) | 전체 | 사용자 결정 D-01 |
 | 2026-11-26 | 기준 커밋 후 마일스톤마다 로컬 커밋(GATE 2 변경), push는 요청 때만 | CLAUDE.md, 오케스트레이터 | 사용자 결정(단계별 되돌릴 지점) |
+| 2026-11-30 | 사용자 표시 이름을 꼬리보기/TailView로 변경(크레이트·바이너리·설정 폴더·번들 ID는 `tailview` 유지), 오케스트레이터 설명의 이름 갱신 | CLAUDE.md, 오케스트레이터 | 사용자 결정 D-247 |

@@ -317,11 +317,11 @@ fn empty_app_shows_hint_and_open_button_from_message_table() {
 fn window_title_uses_message_table() {
     assert_eq!(
         crate::window_title(Lang::Ko),
-        format!("꼬리뷰 {}", tailview_core::version())
+        format!("꼬리보기 {}", tailview_core::version())
     );
     assert_eq!(
         crate::window_title(Lang::En),
-        format!("tailview {}", tailview_core::version())
+        format!("TailView {}", tailview_core::version())
     );
 }
 

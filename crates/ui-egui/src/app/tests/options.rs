@@ -25,14 +25,14 @@ fn the_title_shows_size_and_file_size_and_the_i_key_hides_it() {
     let len = std::fs::metadata(d.0.join("a.png")).unwrap().len();
     let version = tailview_core::version();
     let want = format!(
-        "a.png (300×200, {}) - 꼬리뷰 {version}",
+        "a.png (300×200, {}) - 꼬리보기 {version}",
         dialog::format_size(len)
     );
     assert_eq!(h.last_title.as_deref(), Some(want.as_str()));
     press(&mut h, egui::Key::I, NONE);
     assert_eq!(
         h.last_title.as_deref(),
-        Some(format!("a.png - 꼬리뷰 {version}").as_str())
+        Some(format!("a.png - 꼬리보기 {version}").as_str())
     );
     assert!(
         !h.app.settings().view.title_details,

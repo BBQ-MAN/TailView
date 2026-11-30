@@ -15,7 +15,7 @@ pub use app::ViewerApp;
 
 use tailview_core::{Lang, MsgKey, text};
 
-/// 창 제목: ko "꼬리뷰 <버전>", en "tailview <버전>"(문구 표 `AppName`).
+/// 창 제목: ko "꼬리보기 <버전>", en "TailView <버전>"(문구 표 `AppName`).
 pub fn window_title(lang: Lang) -> String {
     format!(
         "{} {}",
@@ -32,7 +32,7 @@ pub fn window_title_with(lang: Lang, file_name: Option<&str>, details: Option<&s
     }
 }
 
-/// 창 제목에 현재 파일 이름을 앞에 붙인다: "사진 10.png - 꼬리뷰 0.1.0". 파일이 없으면 `window_title`과 같다.
+/// 창 제목에 현재 파일 이름을 앞에 붙인다: "사진 10.png - 꼬리보기 0.1.0". 파일이 없으면 `window_title`과 같다.
 pub fn window_title_for(lang: Lang, file_name: Option<&str>) -> String {
     match file_name {
         Some(name) => format!("{name} - {}", window_title(lang)),
