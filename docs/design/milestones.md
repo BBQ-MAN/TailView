@@ -25,7 +25,7 @@ MVP = M1~M3. 이후는 아래 순서. `R*`은 기술 조사 마일스톤(코드 
 | M8 | 파일 관리 | #A4 #A10 #K1(완전 삭제·긴 경로) #K2 #K3 #K4 #K5 #K6 #K7 #K8 #J6 | 덮어쓰기·이동 안전 테스트(원본 보존), 클립보드 왕복 테스트 | - | 예 | awaiting-device |
 | M9 | 포맷 확장 | #G1(PSD·DDS·JXR·J2K·JP2·TGA·TIFF·PCX·PNM·BPG·CgBI) #G2 #G3 #G4 #F1(AVIF·BPG 애니·UGOIRA) #H3(HDR 이미지를 SDR로 톤 매핑) | 포맷별 디코드·손상 테스트, 크레이트 라이선스 판정 | P1 | 아니오 | awaiting-device (M9a·M9b·M9c 커밋. AVIF·SVG는 기본 꺼짐 기능 `avif`·`svg`(D-152·D-158, 켜는 조건은 사용자 판단). 미지원·이월: BPG·애니 AVIF·TIFF 여러 쪽·DNG JXL 미리보기·실물 RAW 확인 — D-132·D-144·D-157·D-161) |
 | M10 | HEIC·CLIP | #G6 #G7 (HEIC 방식·CLIP 해석 범위는 `tech-candidates.md` 판정을 따른다) | 포맷별 디코드·손상 테스트, 특허·라이선스 결정 기록 | P1 | 아니오 | todo |
-| M11 | 색 관리·보기 처리 | #I1 #I2 #I3 #E1 #E2 #E3 #E5 #E6 (보기용, 파일 안 바뀜) | 색 변환 정확도 테스트, 필터 셰이더 골든 이미지 테스트 | P10(신규) | 예 | awaiting-device (평가 PASS 8.1. 보기 처리·ICC→sRGB 변환·모니터 프로파일 파일 지정 완료. 이월: OS 모니터 프로파일 자동 감지(#I2)·색 정책 실시간 전환·애니메이션/HDR ICC·Display 모드 내보내기·섬네일 정합 — D-169) |
+| M11 | 색 관리·보기 처리 | #I1 #I2 #I3 #E1 #E2 #E3 #E5 #E6 (보기용, 파일 안 바뀜) | 색 변환 정확도 테스트, 필터 셰이더 골든 이미지 테스트 | P10(신규) | 예 | awaiting-device (평가 PASS 8.1. 보기 처리·ICC→sRGB 변환·모니터 프로파일 파일 지정 완료. 이월: OS 모니터 프로파일 자동 감지(#I2)·색 정책 실시간 전환·애니메이션/HDR ICC — D-169. Display 모드 내보내기·섬네일 정합은 M11b에서 해결: D-197·D-198) |
 | R1 | 조사: HDR 출력 경로 | egui/wgpu HDR 표면(Windows DXGI·macOS EDR) 시제품, 톤 매핑 방식. #H1 #H2의 선행 | 시제품 스크린샷·결정 기록 | - | 예 | todo |
 | M12 | HDR 출력 | #H1 #H2 (R1 결과에 따라 범위 조정) | HDR/SDR 혼합 표시 골든 테스트, 톤 매핑 단위 테스트 | - | 예 | todo |
 | M13 | 일괄 변환·명령줄 도구 | #L1 #L2 #L3 #L4 #L5 #L6 #L7(명령줄) #L8(고속·HEIC·CLIP 변환). 크레이트 `tailview-cli` 추가 | 변환 왕복 테스트, 덮어쓰기 안전 테스트, 처리량 벤치 | P11(신규) | 예 | todo |

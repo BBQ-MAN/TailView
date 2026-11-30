@@ -49,8 +49,12 @@
 | 21 | M11 색 관리·보기 처리 | tdd-guide(sonnet) | done | 평가 PASS 8.1, Rust 리뷰 CRITICAL·HIGH 없음, 평가·리뷰 지적 3건 수정. D-162~D-169. 코어 1334·UI 317. awaiting-device(M11-01~03). 커밋 3d57cde |
 | 22 | AVIF·SVG 격리 설계 문서 | general-purpose(opus) | done | docs/design/subprocess-isolation.md, D-179. 구현은 다음 회차. 커밋 f900f35 |
 | 23 | 5회차 보고서 | 직접 | done | docs/review/tailview-review-20261130-3.html |
+| 24 | AVIF·SVG 하위 프로세스 격리(ISO-2·3, ISO-4 macOS) | tdd-guide(sonnet) 2회 + 수정 1회 | done | 평가 PASS 8.65 → 보안 리뷰(opus) CRITICAL·HIGH 0·MEDIUM 3·LOW 7 수정 → 재평가 PASS 8.88, Rust 리뷰 반영. D-180~D-196. 코어(기능 켬) 1,458·통합 34·UI worker 3. 기본값 꺼짐 유지, 켜기 전 조건 D-195(ISO-1·footprint·Job Object, 이월). 커밋 b00cfb1 |
+| 25 | M11b Display 모드 복사·저장·섬네일 정합 | tdd-guide(sonnet) | done | 평가 PASS 9.15, Rust 리뷰 CRITICAL·HIGH 0(MEDIUM 6 이월). D-197·D-198. 코어 1,352·UI 322. 커밋 cc48fa4 |
+| 26 | 6회차 보고서 | 직접 | done | docs/review/tailview-review-20261130-4.html |
 
 ## 메모
 - 4회차: `target/eval-tmp/`(5.7 GB)와 리뷰어가 `/tmp`에 만든 161 MB는 끝에 삭제함. 삭제 훅(Fact-Forcing Gate)은 사실을 적은 뒤 **같은 명령을 한 번 더 보내면** 통과시킨다(첫 시도 직후 사실 제시만으로는 막힘). 하위 에이전트는 이를 우회하지 않고 남겼다.
 - 4회차: M9b·M9c는 수정 뒤 전체 재평가를 하지 않았다 → 5회차에서 재평가·수정 완료(20a·20b).
 - 5회차: 평가 PASS 뒤에만 커밋(M9b·M9c 수정, M11). 삭제 훅은 사실(대상·되돌리기·사용자 지시 원문)을 적고 같은 명령을 다시 보내면 통과.
+- 6회차: 평가 PASS 뒤에만 커밋(ISO, M11b). 보안 리뷰(opus)는 격리에만. 생성자가 `/tmp`의 옛 백업으로 `thumb/service.rs`를 덮어쓴 일이 있어(복구·diff 확인) 하위 에이전트 프롬프트에 `/tmp` 백업 금지를 넣을 것. 삭제 훅은 대상·되돌리는 방법·사용자 지시 원문을 적고 같은 명령 재전송.
