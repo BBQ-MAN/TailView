@@ -1,0 +1,48 @@
+// R2 스케치(컴파일하지 않음, 2026-11-30). 대상: crates/ffi (`tailview-ffi`, crate-type = ["staticlib"], macOS 전용).
+// Swift .appex가 부르는 C ABI 한 함수. unsafe는 이 크레이트에만(D-26/D-27). 근거: docs/design/os-integration-r2.md 2절.
+//
+// 헤더(macos/QuickLook/tailview_ffi.h, 손으로 쓴다. cbindgen을 쓰지 않는다: 새 의존성 없음):
+//   int32_t tailview_thumbnail(const uint8_t *bytes, size_t len, uint32_t max_side,
+//                              uint32_t *out_w, uint32_t *out_h, uint8_t **out_rgba, size_t *out_len);
+//   void    tailview_free(uint8_t *rgba, size_t len);
+// 반환: 0 성공, 1 입력 오류, 2 지원 안 함, 3 한도 초과, 4 내부 오류(패닉 포함).
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+const MAX_INPUT: usize = 128 * 1024 * 1024;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tailview_thumbnail(
+    bytes: *const u8, len: usize, max_side: u32,
+    out_w: *mut u32, out_h: *mut u32, out_rgba: *mut *mut u8, out_len: *mut usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if bytes.is_null() || out_w.is_null() || out_h.is_null() || out_rgba.is_null() || out_len.is_null() || len > MAX_INPUT || max_side == 0 {
+            return 1;
+        }
+        // SAFETY: 호출자가 bytes[0..len]이 유효하다고 약속(C 규약). 널·상한은 위에서 확인.
+        let input = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let opts = tailview_core::DecodeOptions::default();
+        let Ok(img) = tailview_core::decode(input, &opts) else { return 2 };
+        let Ok(t) = tailview_core::make_thumb(&img, max_side) else { return 3 };
+        let boxed: Box<[u8]> = t.rgba.into_boxed_slice();
+        let n = boxed.len();
+        let p = Box::into_raw(boxed).cast::<u8>();
+        // SAFETY: 출력 포인터 널 아님 확인. 소유권은 tailview_free로 돌려받는다.
+        unsafe { *out_w = t.width; *out_h = t.height; *out_rgba = p; *out_len = n; }
+        0
+    })).unwrap_or(4)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tailview_free(rgba: *mut u8, len: usize) {
+    let _ = catch_unwind(|| {
+        if !rgba.is_null() {
+            // SAFETY: tailview_thumbnail이 Box<[u8]>로 만든 같은 포인터·길이만 받는다.
+            drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rgba, len)) });
+        }
+    });
+}
+
+// 빌드: cargo build --release -p tailview-ffi --target aarch64-apple-darwin / x86_64-apple-darwin → lipo -create → libtailview_ffi.a
+// (Xcode Run Script 빌드 단계 또는 scripts/에서). 코어 기능은 기본(jxr)만. svg·avif는 끈다(하위 프로세스 격리가 .appex 안에서는 불가).

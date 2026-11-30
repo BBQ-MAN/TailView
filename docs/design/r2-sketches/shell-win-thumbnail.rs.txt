@@ -1,0 +1,147 @@
+// R2 스케치(컴파일하지 않음, 2026-11-30). 확장자 .txt: cargo·워크스페이스가 보지 못한다.
+// 대상: crates/shell-win (`tailview-shell-win`, cdylib, Windows 전용). 근거: docs/design/os-integration-r2.md 1절.
+//
+// Cargo.toml 뼈대(워크스페이스 lint를 상속하지 않는다. D-26: unsafe 허용 크레이트는 자체 lint):
+//   [package] name = "tailview-shell-win"  publish = false
+//   [lib] crate-type = ["cdylib"]
+//   [target.'cfg(windows)'.dependencies]
+//   tailview-core = { workspace = true, default-features = false }   # 기본 기능 jxr만. svg·avif는 켜지 않는다(아래 3번)
+//   windows = { version = "=0.62.2", features = [
+//       "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com",
+//       "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem" ] }       # MIT OR Apache-2.0(로컬 레지스트리 Cargo.toml·license-mit 확인)
+//   [lints.rust] unsafe_op_in_unsafe_fn = "deny"   # 워크스페이스 forbid(unsafe_code)를 쓰지 않으므로 직접 정한다
+//   [lints.clippy] undocumented_unsafe_blocks = "deny"  unwrap_used = "deny"  expect_used = "deny"  indexing_slicing = "deny"
+//   (비 Windows 호스트에서는 아래 전체를 #![cfg(windows)]로 비워 `cargo build --workspace`가 깨지지 않게 한다.)
+
+#![cfg(windows)]
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_NOINTERFACE, E_POINTER, S_FALSE, S_OK};
+use windows::Win32::Graphics::Gdi::{CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP};
+use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl, IStream};
+use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithStream, IInitializeWithStream_Impl};
+use windows::Win32::UI::Shell::{IThumbnailProvider, IThumbnailProvider_Impl, WTSAT_ARGB, WTS_ALPHATYPE};
+use windows::core::{implement, ComObject, Interface, GUID, HRESULT, Ref, Result as WinResult};
+
+/// 우리 CLSID. 새로 만든 GUID로 바꾼다(스케치 값).
+const CLSID_TAILVIEW_THUMB: GUID = GUID::from_u128(0x00000000_0000_0000_0000_000000000000);
+
+/// DLL이 살아 있어야 하는 객체·잠금 수(DllCanUnloadNow).
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+
+/// 썸네일 입력 상한. 압축 파일·1 GiB 상한(S3)보다 낮게 잡는다(탐색기가 폴더 전체를 한꺼번에 요청한다).
+const MAX_INPUT: usize = 128 * 1024 * 1024;
+
+#[implement(IInitializeWithStream, IThumbnailProvider)]
+#[derive(Default)]
+struct Provider {
+    bytes: std::sync::Mutex<Vec<u8>>, // Initialize에서 상한까지만 읽어 둔다. 경로는 받지 않는다(스트림 초기화 = 격리 유지 조건).
+}
+
+impl IInitializeWithStream_Impl for Provider_Impl {
+    fn Initialize(&self, pstream: Ref<'_, IStream>, _grfmode: u32) -> WinResult<()> {
+        let stream = pstream.ok()?;
+        let buf = guard(|| read_limited(stream, MAX_INPUT))??; // 패닉도 HRESULT로 바꾼다
+        *self.bytes.lock().map_err(|_| E_FAIL)? = buf;
+        Ok(())
+    }
+}
+
+impl IThumbnailProvider_Impl for Provider_Impl {
+    fn GetThumbnail(&self, cx: u32, phbmp: *mut HBITMAP, pdwalpha: *mut WTS_ALPHATYPE) -> WinResult<()> {
+        if phbmp.is_null() || pdwalpha.is_null() { return Err(E_POINTER.into()); }
+        let bytes = self.bytes.lock().map_err(|_| E_FAIL)?;
+        let thumb = guard(|| {
+            // 코어의 동기 디코드 + 썸네일 축소를 그대로 쓴다(상한·catch_unwind·방향 적용이 이미 있다).
+            let opts = tailview_core::DecodeOptions::default(); // 실제로는 Level::Screen, screen_max_side = cx, 썸네일 한도
+            let img = tailview_core::decode(&bytes, &opts)?;
+            tailview_core::make_thumb(&img, cx)
+        })?.map_err(|_| E_FAIL)?;
+        let hbmp = dib_from_rgba(thumb.width, thumb.height, &thumb.rgba)?;
+        // SAFETY: 위에서 널이 아님을 확인한 호출자 소유 출력 포인터.
+        unsafe { *phbmp = hbmp; *pdwalpha = WTSAT_ARGB; }
+        Ok(())
+    }
+}
+
+/// 32bpp DIB 섹션(문서: "The image must be a DIB section and 32 bits per pixel").
+/// 직선 알파 RGBA -> BGRA 변환. 미리 곱한 알파가 필요한지는 문서에서 확인하지 못했다(실기기 확인 항목).
+fn dib_from_rgba(w: u32, h: u32, rgba: &[u8]) -> WinResult<HBITMAP> {
+    let mut hdr = BITMAPINFOHEADER::default();
+    hdr.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    hdr.biWidth = w as i32;
+    hdr.biHeight = -(h as i32); // 위에서 아래
+    hdr.biPlanes = 1; hdr.biBitCount = 32; hdr.biCompression = BI_RGB.0;
+    let info = BITMAPINFO { bmiHeader: hdr, ..Default::default() };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: info는 유효한 BITMAPINFO, bits는 유효한 출력 포인터.
+    let hbmp = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)? };
+    let n = (w as usize).checked_mul(h as usize).and_then(|p| p.checked_mul(4)).ok_or(E_FAIL)?;
+    if bits.is_null() || rgba.len() < n { return Err(E_FAIL.into()); }
+    // SAFETY: CreateDIBSection이 w*h*4 바이트를 할당했고 n이 그 크기다. rgba는 n바이트 이상임을 위에서 확인했다.
+    let dst = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), n) };
+    for (d, s) in dst.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        if let ([db, dg, dr, da], [sr, sg, sb, sa]) = (d, s) { (*db, *dg, *dr, *da) = (*sb, *sg, *sr, *sa); }
+    }
+    Ok(hbmp)
+}
+
+#[implement(IClassFactory)]
+struct Factory;
+
+impl IClassFactory_Impl for Factory_Impl {
+    fn CreateInstance(&self, outer: Ref<'_, windows::core::IUnknown>, riid: *const GUID, ppv: *mut *mut core::ffi::c_void) -> WinResult<()> {
+        if ppv.is_null() || riid.is_null() { return Err(E_POINTER.into()); }
+        // SAFETY: 널 아님 확인. COM 규약상 실패 때도 *ppv는 널로 둔다.
+        unsafe { *ppv = std::ptr::null_mut(); }
+        if outer.as_ref().is_some() { return Err(windows::Win32::Foundation::CLASS_E_NOAGGREGATION.into()); }
+        let obj: ComObject<Provider> = ComObject::new(Provider::default());
+        LIVE.fetch_add(1, Ordering::SeqCst); // 실제로는 Drop에서 빼는 가드를 둔다
+        // SAFETY: riid·ppv는 위에서 검사한 유효 포인터.
+        unsafe { obj.as_interface::<IThumbnailProvider>().query(riid, ppv).ok() }
+    }
+    fn LockServer(&self, lock: windows::core::BOOL) -> WinResult<()> {
+        LIVE.fetch_add(if lock.as_bool() { 1 } else { -1 }, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// 내보내는 함수는 전부 본문을 catch_unwind로 감싼다(architecture.md "Never crash 보강").
+#[unsafe(no_mangle)]
+pub extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GUID, ppv: *mut *mut core::ffi::c_void) -> HRESULT {
+    catch_unwind(AssertUnwindSafe(|| {
+        if rclsid.is_null() || riid.is_null() || ppv.is_null() { return E_POINTER; }
+        // SAFETY: 널 아님 확인 뒤 읽기.
+        if unsafe { *rclsid } != CLSID_TAILVIEW_THUMB { return CLASS_E_CLASSNOTAVAILABLE; }
+        let factory: IClassFactory = Factory.into();
+        // SAFETY: riid·ppv 유효.
+        unsafe { factory.query(riid, ppv) }
+    })).unwrap_or(E_FAIL)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DllCanUnloadNow() -> HRESULT {
+    catch_unwind(|| if LIVE.load(Ordering::SeqCst) <= 0 { S_OK } else { S_FALSE }).unwrap_or(S_FALSE)
+}
+
+// DllRegisterServer·DllUnregisterServer는 만들지 않는다(regsvr32를 쓰지 않는다). 등록은 .reg 생성물(문자열)로만:
+//   [HKEY_CURRENT_USER\Software\Classes\CLSID\{CLSID}\InprocServer32]
+//   @="C:\\...\\tailview_shell_win.dll"
+//   "ThreadingModel"="Apartment"
+//   [HKEY_CURRENT_USER\Software\Classes\.psd\shellex\{E357FCCD-A995-4576-B01F-234630154E96}]
+//   @="{CLSID}"
+// 등록·해제 뒤 SHChangeNotify(SHCNE_ASSOCCHANGED)가 필요하다(MS 문서). .reg만으로는 부르지 못하므로 안내 문구에 "탐색기 다시 시작" 포함.
+
+fn guard<T>(f: impl FnOnce() -> T) -> WinResult<T> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|_| E_FAIL.into())
+}
+
+fn read_limited(_s: &IStream, _max: usize) -> WinResult<Vec<u8>> {
+    // IStream::Read를 64 KiB씩 반복, 합계가 max를 넘으면 Err. try_reserve로 늘린다. (unsafe: Read의 포인터 인자 한 곳)
+    Err(E_FAIL.into()) // 스케치: 본문 생략
+}
+
+// 아직 정하지 못한 것(실기기): 미리 곱한 알파 여부, 요청 크기 cx별 캐시 효율, 한 DLL 프로세스 안 동시 요청 수·메모리 상한,
+// 코어 의존성 포함 DLL 크기(기능 최소화 후 측정). 코어 `isolate`(자기 exe를 자식으로 다시 실행)는 dllhost.exe 안에서는 쓸 수 없으므로 svg·avif는 끈다.

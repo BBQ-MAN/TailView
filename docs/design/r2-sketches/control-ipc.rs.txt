@@ -1,0 +1,51 @@
+// R2 스케치(컴파일하지 않음, 2026-11-30). 대상: crates/ui-egui/src/remote/ (기능 `remote`, 새 의존성 없음). 근거: docs/design/os-integration-r2.md 3절.
+// 목표 최소안: (1) 단일 인스턴스 열기 전달 (2) `tailview --remote <명령 id> [인자]`. 전송은 현재 `control` 서버와 같은 loopback TCP + 토큰.
+// 현재 구현(`crates/ui-egui/src/control/`, 읽기 전용으로 확인)에서 가져다 쓰는 것:
+//   - protocol.rs: read_line_limited(64 KiB 상한), check_auth(상수 시간 비교), parse_request, 비 JSON 첫 줄 끊기
+//   - server.rs: 임시 포트 바인드(127.0.0.1:0), 연결 1개, 인증 5초·유휴 시한, 토큰 파일 create_new + 유닉스 0600
+//   - core: remote_command(id, arg) + COMMANDS의 remote_allowed 허용 목록(`file.open`만 경로 인자)
+// 바꾸는 것: (a) 엔드포인트 파일을 temp_dir이 아니라 사용자 전용 폴더(설정 폴더 옆 `run/`, 0700)에 고정 이름으로 둔다
+//           (b) 허용 목록을 배포용으로 더 좁힌다(screenshot·convert.* 제외, S1 "삭제·쓰기·실행 불가" 유지)
+//           (c) 서버 쪽은 기본 꺼짐 설정 스위치 `remote.enabled`(설정 > 일반). 꺼져 있으면 두 번째 실행은 지금처럼 새 창.
+
+use std::{io::Read, net::{Ipv4Addr, SocketAddr, TcpStream}, path::PathBuf, time::Duration};
+
+/// 엔드포인트 파일: 한 줄 `port token`(토큰 64 hex). 같은 사용자 폴더, 파일 0600.
+fn endpoint_path(settings_dir: &std::path::Path) -> PathBuf {
+    settings_dir.join("run").join("remote.endpoint")
+}
+
+/// 두 번째 실행이 부른다. 기존 인스턴스가 있으면 true(= 이 프로세스는 곧 종료), 없거나 응답이 이상하면 false(= 새 인스턴스가 된다).
+pub fn forward_open(settings_dir: &std::path::Path, args: &[std::ffi::OsString]) -> bool {
+    // 파일은 4 KiB까지만 읽는다(실제 코드).
+    let Ok(text) = std::fs::read_to_string(endpoint_path(settings_dir)) else { return false };
+    let mut it = text.split_whitespace();
+    let (Some(port), Some(token)) = (it.next().and_then(|p| p.parse::<u16>().ok()), it.next()) else { return false };
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    // 낡은 파일(비정상 종료) = 연결 실패 = 새 인스턴스가 된다.
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+    // 첫 줄 `auth <token>`, 다음 줄 {"cmd":"file.open","arg":"<경로>"}. JSON 이스케이프는 serde_json(이미 control 기능의 의존성; remote 기능에도 연결).
+    // 경로는 UTF-8이 아닐 수 있다(PathBuf): 비 UTF-8이면 전달하지 않고 false(= 새 창에서 연다). lossy 변환 금지(S3).
+    // 인자가 여러 개(여러 파일 선택)여도 첫 파일만 전달한다. 나머지는 이월.
+    let mut reply = String::new();
+    write_lines(&mut s, token, args).is_ok()
+        && s.take(4096).read_to_string(&mut reply).is_ok()
+        && reply.contains("\"ok\":true")
+}
+
+fn write_lines(_s: &mut TcpStream, _token: &str, _args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    Ok(()) // 스케치
+}
+
+// 서버 쪽(기존 control::server::start를 일반화):
+//   1) 시작 때 엔드포인트 파일을 "임시 이름으로 쓰고 rename"으로 원자 교체. 이미 살아 있는 서버가 있으면(연결 성공) 이 프로세스는 서버를 열지 않는다.
+//   2) 요청 하나 = 허용 목록 명령 하나. 결과는 {"ok":true}/{"ok":false,"err":"<코드>"}. 경로는 Command::Open -> 기존 열기 경로(S3 검사: 일반 파일·크기·UNC 거부)를 그대로 지난다.
+//   3) 종료 때 엔드포인트 파일 삭제(Drop). 비정상 종료로 남은 파일은 2번 연결 실패로 무시된다.
+//   4) 상한: 줄 <= 64 KiB(기존 MAX_LINE), 인증 5초, 유휴 30초, 동시 연결 1개, 초당 요청 수 상한(예 20)을 새로 둔다.
+// 같은 사용자만: 폴더 0700 + 파일 0600(Windows는 사용자 프로필 폴더의 기본 ACL).
+//   같은 사용자 권한의 다른 프로세스는 이미 같은 권한이라 이 경계로 막지 않는다.
+//   다른 사용자·웹 페이지(교차 프로토콜)는 토큰(256비트)과 "JSON이 아닌 첫 줄은 끊기"로 막는다(S1이 이미 구현).
+// 후속(채택 안 함): Unix 도메인 소켓/Windows 이름 있는 파이프. 새 의존성 `interprocess`(저장소 README: 0BSD OR Apache-2.0,
+//   LICENSE 원문·전이 의존 미확인) 또는 platform 크레이트의 unsafe가 필요하다.

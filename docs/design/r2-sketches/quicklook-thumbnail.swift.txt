@@ -1,0 +1,57 @@
+// R2 스케치(컴파일하지 않음, 2026-11-30). 대상: macos/QuickLook/ThumbnailExtension (Xcode 타깃, Swift).
+// API: QLThumbnailProvider.provideThumbnail(for:_:) — developer.apple.com/documentation/quicklookthumbnailing/qlthumbnailprovider
+// 근거: docs/design/os-integration-r2.md 2절. Rust는 tailview-ffi(C ABI) 한 함수만 부른다.
+//
+// Info.plist(확장 타깃):
+//   NSExtension
+//     NSExtensionPointIdentifier = com.apple.quicklook.thumbnail   // 이 값은 Apple 문서 본문에서 확인하지 못했다(공개 샘플·Xcode 템플릿 기준 기억). 템플릿이 만드는 값을 따른다.
+//     NSExtensionPrincipalClass  = $(PRODUCT_MODULE_NAME).ThumbnailProvider
+//     NSExtensionAttributes
+//       QLSupportedContentTypes  = [ "com.example.tailview.clip", ... ]   // 정확한 UTI만. 부모 UTI로는 호출되지 않는다(Apple 문서).
+//       QLThumbnailMinimumDimension = 32
+//   주의: public.jpeg 같은 시스템 UTI는 넣지 않는다(포럼 DTS 답: "system-wide default UTIs are given priority", iOS 검증은 거부).
+//   우리가 다룰 형식의 UTI는 앱 Info.plist의 UTExportedTypeDeclarations에 선언해야 한다(M15 `os-integration plist` 생성물에 이미 문서 유형 있음).
+// 권한(.entitlements): com.apple.security.app-sandbox = true. App Group은 쓰지 않는다(호스트 앱과 데이터를 나누지 않음, 실기기 확인).
+
+import QuickLookThumbnailing
+import CoreGraphics
+
+class ThumbnailProvider: QLThumbnailProvider {
+    override func provideThumbnail(for request: QLFileThumbnailRequest,
+                                   _ handler: @escaping (QLThumbnailReply?, Error?) -> Void) {
+        // 파일 경로를 Rust에 넘기지 않는다: 읽기는 Swift가 하고 바이트만 넘긴다(경로 신뢰 문제 없음).
+        guard let data = try? Data(contentsOf: request.fileURL, options: .mappedIfSafe),
+              data.count <= 128 * 1024 * 1024 else { handler(nil, CocoaError(.fileReadTooLarge)); return }
+
+        let side = UInt32(max(request.maximumSize.width, request.maximumSize.height) * request.scale)
+        var w: UInt32 = 0, h: UInt32 = 0
+        var px: UnsafeMutablePointer<UInt8>? = nil
+        var n: Int = 0
+        let rc = data.withUnsafeBytes { raw -> Int32 in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 1 }
+            return tailview_thumbnail(base, data.count, side, &w, &h, &px, &n)
+        }
+        guard rc == 0, let px = px else { handler(nil, CocoaError(.fileReadCorruptFile)); return }
+        defer { tailview_free(px, n) }
+
+        // Rust가 준 RGBA(직선 알파)를 CGImage로 감싼다. 복사해 두고 곧 해제한다.
+        let copy = Data(bytes: px, count: n)
+        guard let provider = CGDataProvider(data: copy as CFData),
+              let image = CGImage(width: Int(w), height: Int(h), bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: Int(w) * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { handler(nil, CocoaError(.fileReadCorruptFile)); return }
+
+        // 비율을 유지한 크기로 그린다(요청 크기 안).
+        let scale = min(request.maximumSize.width / CGFloat(w) * request.scale, request.maximumSize.height / CGFloat(h) * request.scale, 1)
+        let size = CGSize(width: CGFloat(w) * scale / request.scale, height: CGFloat(h) * scale / request.scale)
+        handler(QLThumbnailReply(contextSize: size, drawing: { ctx in
+            ctx.draw(image, in: CGRect(origin: .zero, size: size)); return true
+        }), nil)
+    }
+}
+
+// Preview 확장(후속, 스페이스바): QLPreviewProvider + QLPreviewingController.providePreview(for:completionHandler:), Info.plist에
+// QLIsDataBasedPreview = true, QLSupportedContentTypes, NSExtensionPrincipalClass(Apple 문서 확인). 같은 tailview_thumbnail을 큰 max_side로 부른다.
+// 시험: qlmanage -t / pluginkit은 이 저장소 시험에서 실행하지 않는다. 실기기 확인(device-checklist R2-*). 포럼 보고: qlmanage -t가 확장을 안 부르고 재부팅 뒤에야 동작한 사례.
