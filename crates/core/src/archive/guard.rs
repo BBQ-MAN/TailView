@@ -125,9 +125,14 @@ pub(super) fn from_io(e: io::Error) -> ViewerError {
         io::ErrorKind::OutOfMemory => {
             ViewerError::new(ErrorKind::ArchiveBomb, "decoder memory limit")
         }
-        io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-            ViewerError::new(ErrorKind::Corrupt, format!("{:?}", e.kind()))
+        // 디코더 크레이트(lzma-rust2 등)는 깨진 입력을 `io::Error::other`로 올린다. 읽기 장치 오류는 이 종류로 오지 않는다.
+        io::ErrorKind::Unsupported => {
+            ViewerError::new(ErrorKind::UnsupportedArchive, "unsupported by the decoder")
         }
+        io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::InvalidData
+        | io::ErrorKind::InvalidInput
+        | io::ErrorKind::Other => ViewerError::new(ErrorKind::Corrupt, format!("{:?}", e.kind())),
         _ => ViewerError::from(e),
     }
 }

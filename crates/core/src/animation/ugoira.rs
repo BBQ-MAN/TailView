@@ -19,7 +19,7 @@ use crate::meta::json::{self, Json};
 use crate::pixels::{Frames, Level, PixelBuffer};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use zip::ZipArchive;
+use zip::{CompressionMethod, ZipArchive};
 
 pub const JSON_NAME: &str = "animation.json";
 const JSON_MAX: u64 = 1 << 20;
@@ -44,6 +44,16 @@ fn read_entry<R: Read + Seek>(
     let file = zip
         .by_index(index)
         .map_err(|_| ViewerError::new(ErrorKind::Corrupt, "ugoira entry unreadable"))?;
+    // 프레임·JSON은 저장 또는 Deflate뿐이다. ZIPX 방식(PPMd 등)은 선언한 디코더 메모리를 검사 없이 잡으므로 여기서 거른다(M16 M-1).
+    if !matches!(
+        file.compression(),
+        CompressionMethod::Stored | CompressionMethod::Deflated
+    ) {
+        return Err(ViewerError::new(
+            ErrorKind::Corrupt,
+            "ugoira entry compression method",
+        ));
+    }
     let size = file.size();
     if file.is_dir() || size > cap {
         return Err(bomb("ugoira entry exceeds the size limit"));

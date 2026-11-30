@@ -2,6 +2,9 @@
 
 use crate::i18n::{Lang, MsgKey, text, tr};
 
+/// `UnsupportedArchive`의 `detail`이 이 접두사로 시작하면 뒤는 지원하지 않는 형식의 이름(RAR·ISO…)이다. 안내 문구에 들어간다.
+pub const UNSUPPORTED_FORMAT_PREFIX: &str = "unsupported format: ";
+
 /// 실패 종류. 화면 문구는 `msg_key`가 정한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -28,7 +31,7 @@ pub enum ErrorKind {
     /// 라이브러리 패닉 등 예상 밖 실패.
     Internal,
     Io,
-    /// 지원하지 않는 압축 형식(RAR·bz2·LZH 등, D-09·D-19·D-20).
+    /// 지원하지 않는 압축 형식(RAR·bz2·ISO 등, D-09·D-19·D-20). `detail`에 `UNSUPPORTED_FORMAT_PREFIX`가 있으면 형식 이름을 안내에 넣는다.
     UnsupportedArchive,
     /// 암호가 걸린 압축 항목(암호 입력은 지원하지 않는다).
     EncryptedArchive,
@@ -119,11 +122,19 @@ impl ViewerError {
 
     /// 화면용 한 줄: "열 수 없음: <이유>".
     pub fn message(&self, lang: Lang) -> String {
-        tr(
-            lang,
-            MsgKey::OpenFailed,
-            &[("reason", text(lang, self.kind.msg_key()))],
-        )
+        let named = match self.kind {
+            ErrorKind::UnsupportedArchive => self.detail.strip_prefix(UNSUPPORTED_FORMAT_PREFIX),
+            _ => None,
+        };
+        let reason = match named {
+            Some(name) => tr(
+                lang,
+                MsgKey::ReasonUnsupportedArchiveNamed,
+                &[("name", name)],
+            ),
+            None => text(lang, self.kind.msg_key()).to_owned(),
+        };
+        tr(lang, MsgKey::OpenFailed, &[("reason", &reason)])
     }
 }
 
@@ -161,6 +172,33 @@ mod tests {
         assert_eq!(e.message(Lang::Ko), "열 수 없음: 메모리 부족");
         assert!(e.message(Lang::En).starts_with("Cannot open: "));
         assert!(!e.message(Lang::Ko).contains("raw library text"));
+    }
+
+    #[test]
+    fn an_unsupported_archive_names_its_format_when_the_detail_carries_one() {
+        let named = ViewerError::new(
+            ErrorKind::UnsupportedArchive,
+            format!("{UNSUPPORTED_FORMAT_PREFIX}RAR"),
+        );
+        assert_eq!(
+            named.message(Lang::Ko),
+            "열 수 없음: RAR 형식은 아직 지원하지 않습니다"
+        );
+        assert_eq!(
+            named.message(Lang::En),
+            "Cannot open: RAR format is not supported yet"
+        );
+        // 이름이 없으면 기존 문구, 다른 종류의 오류는 `detail`이 무엇이든 영향이 없다.
+        let plain = ViewerError::new(ErrorKind::UnsupportedArchive, "not a supported archive");
+        assert_eq!(
+            plain.message(Lang::Ko),
+            "열 수 없음: 지원하지 않는 압축 형식"
+        );
+        let other = ViewerError::new(
+            ErrorKind::Corrupt,
+            format!("{UNSUPPORTED_FORMAT_PREFIX}RAR"),
+        );
+        assert_eq!(other.message(Lang::Ko), "열 수 없음: 손상된 파일");
     }
 
     #[test]

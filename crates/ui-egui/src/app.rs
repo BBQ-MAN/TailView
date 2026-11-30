@@ -48,7 +48,8 @@ use tailview_core::{
 
 /// 대화상자가 보여 줄 압축 확장자(M4: 열면 안의 첫 이미지가 뜬다). `gz`·`xz`는 `.tar.gz`·`.tar.xz`용.
 const ARCHIVE_EXTENSIONS: &[&str] = &[
-    "zip", "cbz", "7z", "cb7", "tar", "tgz", "txz", "tzst", "zst", "gz", "xz",
+    "zip", "zipx", "cbz", "7z", "cb7", "tar", "tgz", "txz", "tzst", "zst", "gz", "xz", "lzh",
+    "lha", "cab",
 ];
 /// `Level::Screen` 축소본 한 변의 상한. 장치 텍스처 한도에 묶이지 않는다: 큰 이미지는 `TileGrid`가 타일로 올리고
 /// (D-40이 D-33의 6144 상한을 대체), 100% 이상 확대는 `Level::Full`이 맡는다. 실제 크기는 창 크기가 정한다

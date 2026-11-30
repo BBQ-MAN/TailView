@@ -31,6 +31,8 @@ unicode-normalization = { workspace = true }
 # M4a 압축 읽기(D-46). 목차만 `Read+Seek`로 읽고 항목은 메모리로 푼다(디스크에 풀지 않는다).
 zip = { workspace = true }
 sevenz-rust2 = { workspace = true }
+delharc = { workspace = true }
+cab = { workspace = true }
 tar = { workspace = true }
 flate2 = { workspace = true }
 lzma-rust2 = { workspace = true }

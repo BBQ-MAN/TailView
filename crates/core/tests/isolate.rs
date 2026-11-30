@@ -921,8 +921,12 @@ mod imp {
             );
         }
         // 허용 목록(OS별, L6) + 시험이 일부러 넘긴 둘 + 재귀 방지 표지(L7) 밖의 변수는 하나도 없다.
+        // macOS: 이 시험 바이너리가 CoreFoundation을 링크하면(M16: delharc → chrono `clock` → iana-time-zone) CoreFoundation이
+        // 자식 프로세스 안에서 스스로 `__CF_USER_TEXT_ENCODING`을 설정한다. 부모가 넘긴 것이 아니다(부모에서 지워도 나온다).
         let os: &[&str] = if cfg!(windows) {
             &["SystemRoot", "USERPROFILE"]
+        } else if cfg!(target_os = "macos") {
+            &["HOME", "__CF_USER_TEXT_ENCODING"]
         } else {
             &["HOME"]
         };

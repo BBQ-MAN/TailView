@@ -118,26 +118,61 @@ CLIP 위험:
 | 형식 | 후보 | 최신 | 라이선스(원 출처) | 순수 Rust | unsafe/FFI | 메모 | 판정 | 근거 |
 |---|---|---|---|---|---|---|---|---|
 | ZIP/CBZ | zip (`default-features = false`) | 9.7.0 (2026-11-17) | MIT (확인) | 기능 선택 시 예 | 내부 | 기본 기능 `zstd`가 C(zstd-sys) → 끈다 | 추천(M4) | https://github.com/zip-rs/zip2 |
-| ZIPX | zip `lzma`,`xz`(lzma-rust2 Apache 확인), `ppmd`(ppmd-rust CC0 확인), `deflate64`(MIT 확인), `bzip2`(D-20) | — | 위 | 예 | 내부 | zstd 항목은 `by_index_raw` + ruzstd로 직접. AES 암호는 범위 밖 | 추천(M16) | 위 |
+| ZIPX | zip `=9.8.2`(최신 9.9.0, RustSec 9건 모두 ≥9.0.5에서 해결) 기능 `lzma`,`xz`(lzma-rust2 0.25.0 Apache-2.0, 이미 사용), `ppmd`(ppmd-rust 1.5.2 CC0-1.0 OR MIT-0, 저장소 LICENSE·소스 헤더 확인), `deflate64`(deflate64 0.1.12 MIT, .NET 런타임 MIT 코드 포팅, LICENSE에 .NET Foundation 저작권). `bzip2`는 끔(D-20) | 2026-11-30 확인 | 위. ppmd-rust는 deny 예외 필요 | 예(C 빌드 없음) | ppmd-rust·deflate64 둘 다 `forbid(unsafe_code)` | PPMd 메모리(헤더가 최대 256 MiB 지정)·LZMA 사전 크기를 zip이 제한하지 않음 → 우리가 raw 앞부분을 먼저 읽어 거른다. zstd 항목은 `by_index_raw` + ruzstd. AES는 범위 밖 | **구현 OK(M16, D-251)** | 위, https://github.com/hasenbanck/ppmd-rust , https://github.com/anatawa12/deflate64-rs |
 | 7Z/CB7 | sevenz-rust2 | 0.25.0 (2026-11-06) | Apache-2.0 (확인) | 예 | 내부 | 솔리드 지원 | 추천(M4) | https://github.com/hasenbanck/sevenz-rust |
 | TAR/TGZ/TBZ/TXZ/TZST | tar + flate2(zlib-rs) + bzip2 + lzma-rust2 + ruzstd | 0.4.46 / 1.1.11 / 0.6.1 / 0.25.0 / 0.9.1 | 모두 MIT/Apache 계열 (확인). bzip2 백엔드는 D-20 | 예 | 내부 | 메모리 스트림만, 디스크에 안 풂 | 추천(M4, bz2는 D-20 뒤) | https://github.com/composefs/tar-rs |
 | ZSTD(.zst 단일) | ruzstd | 0.9.1 | MIT (확인) | 예 | 내부 | 디코더 순수 Rust. zstd 크레이트는 C | 추천(M4) | https://github.com/KillingSpark/zstd-rs |
 | bzip2 | bzip2 0.6(기본 libbz2-rs-sys) | 0.6.1 / 0.2.6 | 바인딩 MIT OR Apache-2.0. libbz2-rs-sys는 **bzip2-1.0.6**(LICENSE 확인, BSD형 4조항) → 허용 목록 밖 | 예 | 내부 | D-20 | 보류(D-20) | https://github.com/trifectatechfoundation/libbzip2-rs |
-| LZH/LHA | delharc | 0.8.0 | MIT OR Apache-2.0 (확인) | 예 | 내부 | lh1~lh7 등 기능 선택 | 추천(M16) | https://github.com/royaltm/rust-delharc |
-| CAB | cab (+lzxd) | 0.6.0 (2024) / 0.2.7 | MIT (확인) / MIT OR Apache-2.0 (필드) | 예(flate2 rust_backend) | 내부 | MSZIP·LZX. Quantum 미지원 | 추천(M16) | https://github.com/mdsteele/rust-cab |
-| ISO | hadris-iso | 3.0.0-rc.3 | MIT (LICENSE-MIT 확인) | 예 | 내부 | 정식판 아님 | 보류(M16) | https://github.com/hxyulin/hadris |
+| LZH/LHA | delharc `=0.8.0`, `default-features = false`, 기능 `std`,`lh1`,`no-unsafe-assertions` | 0.8.0 (2026-07-22, MSRV 1.95) | MIT OR Apache-2.0 (crates.io 필드 + LICENSE-MIT·LICENSE-APACHE 확인) | 예 | 내부 unsafe: 릴리스 빌드의 `assert_unchecked`(→ `no-unsafe-assertions`로 끔), 헤더 읽기의 미초기화 버퍼, `next_file()`의 미초기화 싱크(→ `seek_next_file()` 사용) | lh0·lh4~lh7·lz4·pm0은 항상 켜짐. lh1만 추가. lzs·lz5·pm1·pm2·lhx는 끄고 "지원하지 않는 압축 방식" 안내. 이름은 바이트로 옴(Shift_JIS/CP949 해석은 우리 encoding_rs) | **구현 OK(M16, D-249)** | https://github.com/royaltm/rust-delharc |
+| CAB | cab `=0.6.0` + lzxd 0.2.7(전이) + flate2 `rust_backend`(기존) | 0.6.0 (2024-04) / 0.2.7 (2026-06) | cab MIT (LICENSE 확인) / lzxd MIT OR Apache-2.0 (LICENSE-MIT·LICENSE-APACHE 확인) | 예(C 빌드 없음) | cab의 unsafe는 Windows 시험 코드에만. lzxd unsafe 없음 | MSZIP·LZX. Quantum·여러 CAB에 걸친 폴더는 미지원 → 안내. **알려진 패닉**: 빈 폴더(#41, 고침은 미출시)·조작 CAB의 뺄셈 넘침(#43, 미해결) → catch_unwind 필수. lzxd GitHub는 보관됨(Codeberg로 이전) | **구현 OK(M16, D-250, 조건부)** | https://github.com/mdsteele/rust-cab , https://github.com/mdsteele/rust-cab/issues/43 , https://codeberg.org/Lonami/lzxd |
+| ISO | hadris-iso | 3.0.0-rc.4 (2026-11-22) / 정식 2.5.0 | MIT (LICENSE-MIT 확인) | 예 | 내부 | 2.2→2.5→3.0 rc 4개가 석 달 사이에 나옴(API 흔들림). 이미지 뷰어에서 ISO 안 그림은 드묾 | 보류(D-252) | https://github.com/hxyulin/hadris |
 | ISO | iso9660_simple | 0.2.7 | 필드 MIT, 저장소에 LICENSE 파일 없음 | 예 | — | — | 미확인→미채택 | https://github.com/NDRAEY/iso9660_simple |
 | ISO | cdfs | 0.2.3 (2023) | 필드 MIT OR Apache-2.0, 저장소 미확인(sr.ht) | 예 | — | — | 미확인→미채택 | https://git.sr.ht/~az1/iso9660-rs |
-| UDF | hadris-udf | 3.0.0-rc.3 | MIT (확인) | 예 | 내부 | 정식판 아님 | 보류(M16) | 위 |
-| ALZ | unalz | 0.2.1 (2026-07) | MIT (확인) | 예 | 내부 미확인 | Store·Deflate·ALZ 변형 Bzip2, CP949 이름, 분할. 별 8개. bzip2 의존(D-20) | 보류(M16, 자체 퍼징 뒤) | https://github.com/alkegi/unalz |
+| UDF | hadris-udf | 3.0.0-rc.4 / 2.5.0 | MIT (확인) | 예 | 내부 | 위와 같음 | 보류(D-252) | 위 |
+| ALZ | unalz | 0.2.1 (2026-08-02) | MIT (LICENSE 확인). 참고 원본 kippler/unalz는 zlib 라이선스(LICENSE 확인) | 예 | unsafe 없음(소스 확인) | Store·Deflate·ALZ 변형 Bzip2, CP949 이름, 분할. 별 8개, 내려받기 1.6천. **bzip2가 필수 의존**(D-20), `rpassword`·`chrono/clock`도 필수, API가 파일 전체를 메모리로(`open`/`from_bytes`). 퍼징 디렉터리 없음 | 보류(D-252: D-20 확정 + 자체 퍼징 뒤) | https://github.com/alkegi/unalz |
 | ALZ | newtua-alz / newtua-core | 0.1.2 / 0.3.0 | LGPL-3.0-or-later | — | — | LGPL | 제외 | https://github.com/new-the-unarchiver/newtua-core |
-| EGG | — | — | — | — | — | crates.io에 Rust 구현 없음 | 미지원(안내만) | crates.io 검색 "egg" |
+| EGG | unegg (+libazo) | 0.2.1 (2026-08-02) / 0.1.1 | 둘 다 MIT (crates.io 필드·저장소 라이선스). libazo의 참고 원본 kippler/xunazo는 zlib(LICENSE 확인) | 예 | 미검토 | 2026-11-30 확인: Rust 구현이 생김(alkegi 프로젝트, unalz와 같은 저자). Store·Deflate·Bzip2·LZMA(lzma-rs)·AZO, 솔리드·분할·AES/LEA. **bzip2·aes·rpassword·filetime 필수 의존**, 내려받기 2천, 별 11개. AZO 알고리즘 특허 여부 미조사 | 안내만 유지(D-252, ALZ와 함께 재평가) | https://github.com/alkegi/unegg , https://github.com/kippler/xunazo |
 | ZPAQ | zpaq_rs | 1.0.4 | CC0 (확인), 내부 libzpaq C++ 라이선스 미확인 | 아니오 | FFI(C++ 빌드) | — | 미확인→미채택 | https://github.com/turtle261/zpaq-rs |
 | ZPAQ | omnizip-zpaq | 0.21.117 | MIT OR Apache-2.0 (확인) | 예 | `forbid` 주장 | Ruby 원본(omnizip) 줄 단위 포팅. 원본 출처 미검토. 3개월에 237판 | 보류(출처) | https://github.com/omnizip/omnizip-rs |
 | RAR/CBR | unrar | 0.5.8 (2025-02) | 바인딩 MIT OR Apache-2.0, 내장 C++는 UnRAR 라이선스(비OSI, 4.2) | 아니오 | FFI(C++ 빌드) | 실사용 표준 | 보류(D-09) | https://github.com/muja/unrar.rs |
 | RAR/CBR | rars | 0.13.0 (2026-11-17) | Apache-2.0 (COPYING 확인) | 예, `forbid` | 없음 | RAR1~7. "에이전트 개발 실험"으로 시작(README). 저자 블로그: 명세를 unar(LGPL) 등 소스에서 추출 → 파생 여부 불명 | 보류(출처 검토 전 미채택) | https://bitplane.net/log/2026/05/rars/ |
 | RAR | omnizip-rar | — | MIT OR Apache-2.0 | 예 | — | Ruby 원본 포팅. 원본의 RAR 구현 출처 미검토 | 보류(출처) | 위 omnizip |
 | 여럿 | compress-tools | 0.16.1 | MIT OR Apache-2.0 | 아니오 | FFI(libarchive) | Windows 배포 부담 | 제외 | crates.io |
+
+#### M16 구현 직전 판정 (2026-11-30, D-249~D-252)
+
+방법: crates.io API(라이선스 필드·최신판·`rust_version`), GitHub API로 저장소 라이선스·활동·이슈, 크레이트 원본의 LICENSE·소스 헤더·`unsafe` 위치 확인. `target/eval-tmp/` 아래 임시 크레이트에 워크스페이스 `Cargo.lock`을 복사해 `cargo tree`·`cargo metadata`·우리 `deny.toml`로 `cargo deny check licenses bans sources`, 호스트 `cargo build --release`, `x86_64-pc-windows-msvc`·`x86_64-apple-darwin` `cargo check`(모두 성공). 워크스페이스 `Cargo.toml`·`Cargo.lock`은 건드리지 않았고 임시 크레이트는 지웠다.
+
+켤 의존성(정확한 값):
+
+```toml
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2", "lzma", "xz", "ppmd", "deflate64"] }
+delharc = { version = "=0.8.0", default-features = false, features = ["std", "lh1", "no-unsafe-assertions"] }
+cab = "=0.6.0"   # 전이: lzxd 0.2.7, flate2(rust_backend, 기존), time 0.3.55, byteorder(기존)
+```
+
+`deny.toml` 예외 한 줄 필요: `{ crate = "ppmd-rust", allow = ["CC0-1.0"] }`(유일한 실패 항목. 나머지는 통과).
+
+새로 들어오는 전이 의존성(우리 대상 기준): cab, lzxd, delharc, chrono 0.4.45(+macOS iana-time-zone 0.1.65), time 0.3.55, time-core, deranged, num-conv, powerfmt, ppmd-rust, deflate64. 모두 MIT/Apache 계열(ppmd-rust만 CC0-1.0 OR MIT-0). C/C++ 컴파일 없음. `cc`는 Haiku 대상(iana-time-zone-haiku)에서만 나타난다. MSRV 최대 1.95(delharc) → 1.99와 충돌 없음. `unsafe_code = "forbid"`는 우리 크레이트에만 걸리고, 우리 코드에 unsafe는 필요 없다.
+
+특허 공개 상태(법률 판단 아님):
+
+| 알고리즘 | 요약 | 출처 |
+|---|---|---|
+| MSZIP | CAB 블록마다 Deflate(RFC 1951). RFC 1951은 특허에 걸리지 않게 구현할 수 있다고 적음. 알려진 Deflate 특허는 만료 | https://www.rfc-editor.org/rfc/rfc1951 |
+| LZX | 1995년 Amiga 압축기로 공개(Forbes·Poutanen), 1996년쯤 CAB에 들어감. 특정 특허 번호는 찾지 못함. 공개·도입 시점으로 보아 그 무렵 출원 특허는 20년 만료. MS-CAB은 OSP·Community Promise 목록에 없음. MS-PATCH(LZX DELTA)의 권리 고지는 "특허가 있을 수 있다"는 일반 문구 | https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-patch/cc78752a-b4af-4eee-88cb-01f4d8a4c2bf , https://learn.microsoft.com/en-us/openspecs/dev_center/ms-devcentlp/1c24c7c8-28b0-4ce1-a47d-95fe1ff504bc , https://en.wikipedia.org/wiki/LZX |
+| Quantum | 1993년 알고리즘. cab 크레이트가 지원하지 않아 구현하지 않음(안내만) | cab `src/lib.rs` 지원 표 |
+| PPMd(var.I rev.1) | Shkarin 원본(2001~2002)과 7-Zip 판(Pavlov) 모두 퍼블릭 도메인 선언. 알려진 특허 주장 없음 | ppmd-rust README "Acknowledgement" |
+| Deflate64 | PKWARE APPNOTE 6.3.10이 특허 기술로 표시한 항목은 강력 암호화·중앙 디렉터리 암호화·PKPatchMaker 등이고 Deflate64는 없다. "Deflate64"는 PKWARE **상표**(1.3.1) → 화면에는 설명용으로만 씀 | https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT |
+| LZH(lh1~lh7) | 1988~1990년대 초 공개(LHarc/LHA). 20년 넘게 지남 | — |
+
+구현 조건(평가자가 확인할 것):
+1. **패닉 격리**: cab·delharc·lzxd 호출은 기존 `catch_unwind` 경로(`archive/solid.rs`와 같은 방식) 안에서만. cab 0.6.0에는 빈 폴더 패닉(#41, 고침 미출시)과 조작 CAB 뺄셈 넘침 패닉(#43, 미해결)이 있다.
+2. **메모리 사전 검사(ZIPX)**: zip은 PPMd 메모리(헤더 1바이트 → 1~256 MiB)와 LZMA 사전 크기(최대 약 4 GiB)를 제한 없이 넘긴다. `by_index_raw`로 앞 2~9바이트를 읽어 디코드 버퍼 상한(256 MiB, 진행 중 합계 512 MiB)을 넘으면 열기 전에 거부한다. XZ는 블록 헤더의 사전 크기로 같게.
+3. **delharc**: `seek_next_file()`만 쓴다(`next_file()`은 미초기화 버퍼에 읽는다). 헤더 확장 합계가 파일 크기까지 할당될 수 있으니 입력 상한(1 GiB)과 항목 수 상한을 앞에 둔다.
+4. **CAB 범위**: 한 파일 안의 폴더만. 이어지는 CAB(폴더 번호 0xFFFD~0xFFFF)·Quantum은 "지원하지 않는 CAB" 안내. 이름이 UTF 플래그 없이 오면 cab이 해석한 문자열을 그대로 표시만 하고 경로로 쓰지 않는다.
+5. **퍼징**: `fuzzing-plan.md`에 LZH·CAB·ZIPX(PPMd·Deflate64·LZMA) 목표 추가. lzxd는 GitHub 저장소가 보관됐다(Codeberg 이전) → 고침이 늦을 수 있다.
+6. zip 9.9.0이 나왔지만 이번 회차는 `=9.8.2` 유지(RustSec 해당 없음). 올릴 때 별도 판정.
 
 ### 2.8 HDR 출력·톤 매핑 (R1, M12, D-22, D-23)
 
@@ -343,6 +378,12 @@ zip = { version = "9.7.0", default-features = false, features = ["deflate-flate2
 C/C++를 빌드하는 크레이트는 없다. `build.rs`가 있는 새 크레이트(`constant_time_eq`·`filetime`·`nix`·`encoding_rs`)는 모두 `cfg`만 설정한다(소스 확인). RAR·bz2는 의존성에 없다(D-09·D-19·D-20).
 
 `image`의 디코더 `zune-jpeg`·`image-webp`는 순수 Rust이고 `build.rs`가 없다(레지스트리 소스 확인 2026-11-18).
+
+#### M16 채택 의존성 (2026-11-30, D-249~D-251 판정을 구현으로 옮김, D-254~D-256)
+
+`Cargo.toml` 고정값은 위 "M16 구현 직전 판정"과 같다(`zip` 기능 `lzma`·`xz`·`ppmd`·`deflate64` 추가, `delharc =0.8.0`, `cab =0.6.0`). 위 M4a 표의 zip 행 "전부 끈다"는 M4a 시점 기록이고 지금은 이 네 기능만 켠다(`bzip2`·`zstd`·`aes-crypto`·`legacy-zip`은 여전히 끔). `Cargo.lock` 추가는 cab·chrono·deflate64·delharc·deranged·iana-time-zone(-haiku)·lzxd·num-conv·powerfmt·ppmd-rust·time·time-core뿐(추가만, 기존 패키지 변경 없음). `deny.toml`: ppmd-rust `CC0-1.0` 예외 1줄. 구현에서 새로 확인한 사실: cab 0.6.0은 LZX 창 코드 15~25(32 MiB까지)를 받는다(D-250의 "2 MiB"는 명세 범위이고 크레이트는 더 넓다, D-259). 코어는 delharc·cab으로 **디스크에 풀지 않고** 메모리로만 푼다.
+**구현에서 새로 드러난 것(D-259)**: delharc `std`가 `chrono/clock`을 켜서 `RUSTSEC-2026-0543`(chrono unmaintained, 안전한 업그레이드 없음)이 `cargo deny` advisories에 걸리고(deny.toml 무시 항목으로 처리: D-264), macOS에서는 iana-time-zone → CoreFoundation이 링크된다.
+
 
 공개 6개월 미만·채택 적은 크레이트 없음(`trash`는 7년 된 크레이트이나 최신 릴리스가 하루 전이라 위에 주의를 적었다). C/C++를 빌드하는 크레이트 없음.
 

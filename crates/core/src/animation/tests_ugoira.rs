@@ -339,3 +339,32 @@ fn a_central_directory_claiming_too_many_entries_is_refused_before_the_zip_crate
         let _ = ugoira::directory_is_small(&ok[..n]);
     }
 }
+
+#[test]
+fn a_ugoira_json_with_a_zipx_method_is_refused_before_any_decoder_is_made() {
+    // PPMd(98) 본문 머리 `F7 0F`: 차수 8·메모리 256 MiB 선언. 읽으면 256 MiB를 잡는 입력이다(M16 보안 리뷰 M-1).
+    let frames = [
+        Z::new("000000.png", &solid_png(8, 4, [255, 0, 0])),
+        Z::new("000001.png", &solid_png(8, 4, [0, 255, 0])),
+    ];
+    let d = crate::testutil::TempDir::new();
+    for (method, body) in [
+        (98u16, vec![0xF7, 0x0F, 0, 0, 0, 0]),
+        (14, vec![0; 16]),
+        (95, vec![0; 16]),
+    ] {
+        let mut entries = frames.to_vec();
+        entries.push(Z::new("animation.json", b"{}").packed(method, body));
+        let z = zip(&entries);
+        assert!(z.len() < 1024);
+        // 디코더가 깨진 본문에 `Corrupt`를 내는 것과 구별하려고 detail까지 본다(방식 검사를 지우면 detail이 달라진다).
+        let e = scan(&z).expect_err("ZIPX 방식은 거부");
+        assert_eq!(e.kind, ErrorKind::Corrupt, "method {method}");
+        assert_eq!(
+            e.detail, "ugoira entry compression method",
+            "method {method}"
+        );
+        let p = d.write(&format!("anim{method}.zip"), &z);
+        assert!(!ugoira::is_ugoira_file(&p), "method {method}");
+    }
+}

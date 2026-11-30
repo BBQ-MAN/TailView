@@ -30,9 +30,9 @@ MVP = M1~M3. 이후는 아래 순서. `R*`은 기술 조사 마일스톤(코드 
 | M12 | HDR 출력 | #H1 #H2 (R1 결과에 따라 범위 조정) | HDR/SDR 혼합 표시 골든 테스트, 톤 매핑 단위 테스트 | - | 예 | todo |
 | M13 | 일괄 변환·명령줄 도구 | #L1 #L2 #L3 #L4 #L5 #L6 #L7(명령줄) #L8(고속·HEIC·CLIP 변환). 크레이트 `tailview-cli` 추가 | 변환 왕복 테스트, 덮어쓰기 안전 테스트, 처리량 벤치 | P11(신규) | 예 | awaiting-device (평가 PASS 8.78. 코어 convert·tailview-cli·대화상자 완료. 미도입·이월: AVIF·손실 WebP·TIFF 여러 쪽·Ctrl+C·Windows 화면 보호기·HEIC·CLIP 변환 — D-199·D-204·D-211~D-218) |
 | M14 | 슬라이드쇼·키오스크 | #M1 #M2 | 타이머 테스트, 키오스크 자동 실행 테스트 | - | 예 | awaiting-device (평가 PASS 8.58. 슬라이드쇼·키오스크·명령줄 완료. 이월: Windows 화면 보호기·OS 키·다중 모니터·키오스크 일시정지 영구 — D-219~D-235) |
-| R2 | 조사: OS 썸네일 공급자·리모컨 | Windows 셸 확장(IThumbnailProvider)·macOS Quick Look 확장, 외부 제어 방식. #N4 #N5의 선행 | 시제품·결정 기록, unsafe 격리 크레이트 방안 | - | 아니오 | todo |
+| R2 | 조사: OS 썸네일 공급자·리모컨 | Windows 셸 확장(IThumbnailProvider)·macOS Quick Look 확장, 외부 제어 방식. #N4 #N5의 선행 | 시제품·결정 기록, unsafe 격리 크레이트 방안 | - | 아니오 | done(조사) (2026-11-30: Windows 썸네일 가능·조건부(마일스톤 2개, `tailview-shell-win` cdylib, svg·avif 제외), macOS Quick Look 가능하나 보류(서명 환경·시스템 UTI 충돌, `.appex`+`tailview-ffi`), 외부 제어 최소안 가능(명령줄+단일 인스턴스, 기존 loopback 채널 재사용, 새 의존성 0). `docs/design/os-integration-r2.md`·D-260~D-263) |
 | M15 | 설정·단축키 사용자 지정·OS 통합 | #N1 #N2 #N3 #N4 #N5 #A2(창 위치·바로가기 스위치) #A9 #D7 #D9 #D10 #K9 #K10 #L7(우클릭 변환) #N7(Windows ARM64) | 단축키 충돌 테스트, 설정 내보내기·가져오기 왕복 테스트, 파일 연결 등록·해제 실기기 확인 | - | 예 | awaiting-device (평가 PASS 8.1. 단축키 키맵·설정 내보내기/가져오기·OS 통합 생성물(.reg·plist·Quick Action)·확장자 목록·--pos/--size/--renderer·창 위치 복원 완료. 실제 레지스트리·LaunchServices·ARM64 컴파일은 실기기. 이월: #N4·#N5(R2)·#D10·#K9·#K10·#D2·마우스 단축키·.lnk — D-236~D-246) |
-| M16 | 압축 확장·플러그인 | #A5(RAR·LZH·ALZ·EGG·CAB·ISO·UDF·ZPAQ·ZIPX·ZSTD) #G5(런타임 플러그인) (라이선스 결정에 따라 일부는 안내만) | 형식별 압축 안전 테스트, 플러그인 격리 방식 결정 기록 | - | 아니오 | todo |
+| M16 | 압축 확장·플러그인 | #A5(RAR·LZH·ALZ·EGG·CAB·ISO·UDF·ZPAQ·ZIPX·ZSTD) #G5(런타임 플러그인) (라이선스 결정에 따라 일부는 안내만) | 형식별 압축 안전 테스트, 플러그인 격리 방식 결정 기록 | - | 아니오 | awaiting-device (평가 1회차 PASS 8.6 → 보안·Rust 리뷰 반영(CRITICAL·HIGH 0) → 재평가 PASS 8.95. 실기기 M16-01~04 남음. 2026-11-30: ZIPX(LZMA·XZ·PPMd·Deflate64)·LZH/LHA·CAB 읽기와 안전 시험·전수 훑기, 지원 밖 형식 이름을 넣은 안내 문구. ZSTD는 M4a에서 완료. 안내만: RAR(D-09)·ALZ·EGG·ISO·UDF·ZPAQ(D-252). 플러그인은 구현 없음(D-253). 이월: 실제 WinZip·makecab·lha 파일 확인. — D-249~D-259) |
 
 ## 비 목표
 

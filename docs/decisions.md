@@ -178,7 +178,8 @@
 - 넣음(M4): ZIP·CBZ(zip, 순수 Rust 기능만), 7Z·CB7(sevenz-rust2), TAR·TGZ·TXZ·TZST(tar + flate2·lzma-rust2·ruzstd), ZSTD 단일(ruzstd).
 - 넣음(M16): ZIPX(zip의 lzma·xz·ppmd·deflate64, zstd 항목은 raw + ruzstd), LZH(delharc), CAB(cab).
 - 보류(M16): ALZ(unalz, MIT, 신생 → 자체 퍼징 뒤), ISO·UDF(hadris, 정식판 아님).
-- 안내만: EGG(Rust 구현 없음), ZPAQ(C++ 바인딩 또는 출처 불명 포팅), RAR(D-09).
+- 안내만: EGG(Rust 구현 없음 → 2026-11-30 unegg가 생겼지만 안내만 유지, D-252), ZPAQ(C++ 바인딩 또는 출처 불명 포팅), RAR(D-09).
+- M16 구현 직전 판정(2026-11-30): LZH D-249, CAB D-250, ZIPX D-251, ALZ·ISO·UDF·EGG·ZPAQ D-252.
 - 되돌리는 비용: 낮음. 아카이브 트레잇 뒤 형식별 모듈.
 
 ## D-20 bzip2-1.0.6 라이선스
@@ -1828,3 +1829,135 @@ D-152·D-158의 번호와 본문은 그대로 두고 이 항목이 사실을 덧
 - **결정 대기 D-248(사용자)**: 크레이트·바이너리·설정 폴더·번들 ID·레지스트리 키도 `tailview`에서 바꿀 것인가. 바꾸면 기존 설정·캐시 경로가 달라져 마이그레이션이 필요하다. 추천: 바꾸지 않는다(영문 소문자 식별자는 이름과 별개로 유지).
 - 되돌리는 비용: 낮음(문자열 치환).
 
+## D-249 (2026-11-30): M16 LZH/LHA — delharc 기능 묶음 (잠정 채택)
+- 번호: D-248은 D-247 안의 사용자 결정 대기 항목(식별자 변경)이 이미 쓰고 있어 D-249부터 잇는다.
+- 선택지: (a) 기본 기능(`std`,`lh1`,`lz`,`pm`) (b) **최소 묶음** `std`,`lh1`,`no-unsafe-assertions` (c) 전부(+`lhx`).
+- 추천 (b): `delharc = { version = "=0.8.0", default-features = false, features = ["std", "lh1", "no-unsafe-assertions"] }`. lh0·lh4·lh5·lh6·lh7·lz4·pm0은 기능 없이 항상 켜진다. lh1은 옛 일본 LZH에 흔해서 켠다. lzs·lz5(LArc)·pm1·pm2(CP/M PMarc)·lhx(UNLHA32 확장)는 이미지 묶음에 드물어 끄고 "지원하지 않는 압축 방식"으로 안내(공격면 축소).
+- 근거: MIT OR Apache-2.0(crates.io 필드 + LICENSE 두 파일). 순수 Rust, C 빌드 없음, MSRV 1.95. 릴리스 빌드에서 `core::hint::assert_unchecked`를 쓰는 `unsafe_assert!`가 여러 디코더에 있어, 가정이 틀린 적대적 입력이면 정의되지 않은 동작이 된다 → `no-unsafe-assertions`로 끈다(검사 없는 디버그 단언과 같아짐). `next_file()`은 미초기화 버퍼를 `Read`에 넘기므로 `seek_next_file()`만 쓴다. 남는 unsafe(헤더 읽기의 미초기화 여유 공간, ASCII 확인 뒤 `from_utf8_unchecked`)는 std `File`/`Cursor` 리더에서는 문제없다.
+- 조건: catch_unwind 격리, 항목 수·입력 크기 상한 먼저, 이름 바이트는 우리가 Shift_JIS/CP949로 해석(기존 encoding_rs), 퍼징 목표 추가.
+- 되돌리는 비용: 낮음(기능 플래그, 형식 모듈 하나).
+
+## D-250 (2026-11-30): M16 CAB — cab 0.6.0 + lzxd, 패닉 격리 조건부 (잠정 채택)
+- 선택지: (a) **cab 0.6.0 그대로 + 격리·사전 검사** (b) 저장소 main(고침 2건 포함)을 git 의존으로 — `deny.toml`이 git 출처를 막는다 (c) CAB 컨테이너를 직접 파싱하고 lzxd·flate2만 쓰기 (d) 보류.
+- 추천 (a): `cab = "=0.6.0"`(전이 lzxd 0.2.7, time 0.3.55, flate2는 이미 `rust_backend`). 지원은 무압축·MSZIP·LZX. Quantum·여러 CAB에 걸친 폴더는 안내만.
+- 근거: cab MIT, lzxd MIT OR Apache-2.0(LICENSE 원문 확인). 순수 Rust, cab의 unsafe는 Windows 시험 코드뿐, lzxd는 unsafe 없음. 블록 크기가 u16이라 블록당 메모리는 64 KiB, LZX 창은 최대 2 MiB.
+- 특허(법률 판단 아님): MSZIP은 Deflate. LZX는 1995년 공개, 1996년쯤 CAB 도입 → 그 무렵 출원 특허는 만료. 특정 특허 번호는 찾지 못했고 MS-CAB은 Microsoft OSP·Community Promise 목록에 없다. Quantum은 구현하지 않는다. 출처는 tech-candidates 2.7 "M16 구현 직전 판정".
+- 위험: cab 0.6.0(2024-04)에 알려진 패닉 2건 — 빈 폴더 읽기 인덱스 초과(#41, 2026-07 고침 미출시), 조작 CAB의 뺄셈 넘침(#43, 릴리스에서도 슬라이스 패닉). lzxd GitHub 저장소는 보관됨(Codeberg 이전). → catch_unwind 안에서만 호출, 퍼징 필수, 새 cab 출시 때 재판정.
+- 되돌리는 비용: 낮음~중간. (c)로 바꾸면 컨테이너 파서(헤더·CFFOLDER·CFFILE·CFDATA 체크섬)를 새로 써야 한다.
+
+## D-251 (2026-11-30): M16 ZIPX — zip 기능과 ppmd-rust 라이선스 예외 (잠정 채택)
+- 선택지: (a) **`lzma`·`xz`·`ppmd`·`deflate64` 켜기, bzip2·zstd·aes-crypto·legacy-zip 끔** (b) (a)에서 ppmd 빼기(deny 예외 없음, PPMd ZIPX 못 엶) (c) bzip2까지(D-20 확정 뒤).
+- 추천 (a): `zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2", "lzma", "xz", "ppmd", "deflate64"] }`. zstd 항목은 지금처럼 `by_index_raw` + ruzstd. `deny.toml`에 `{ crate = "ppmd-rust", allow = ["CC0-1.0"] }` 추가(cargo deny에서 유일한 실패).
+- 근거: 새 전이는 ppmd-rust 1.5.2(CC0-1.0 OR MIT-0, `forbid(unsafe_code)`, 7-Zip PPMd 포팅, 원본 둘 다 퍼블릭 도메인)와 deflate64 0.1.12(MIT, .NET 런타임 MIT 코드 포팅, `forbid(unsafe_code)`). lzma-rust2 0.25.0은 이미 있다. C 빌드 없음. zip 9.8.2는 RustSec 9건 모두 해결된 판(최신 9.9.0, 이번엔 올리지 않음). 특허: PPMd 알려진 주장 없음. Deflate64는 PKWARE APPNOTE 6.3.10에서 특허 표시 대상이 아니고 상표만 → 화면 문구는 설명용 이름으로만.
+- 조건: zip이 PPMd 메모리(헤더가 1~256 MiB 지정)·LZMA 사전 크기(최대 약 4 GiB)를 제한 없이 디코더에 넘긴다. 열기 전에 raw 앞부분으로 읽어 디코드 버퍼 상한을 넘으면 거부(시험 필수). legacy-zip(Shrink·Reduce·Implode)은 범위 밖.
+- 되돌리는 비용: 낮음(기능 플래그·deny 한 줄).
+
+## D-252 (2026-11-30): M16 ALZ·ISO·UDF 보류 유지, EGG·ZPAQ·RAR 안내만 (잠정 채택)
+- ALZ(unalz 0.2.1): 보류. MIT·unsafe 없음은 좋지만 bzip2가 필수 의존이라 D-20 확정 전엔 deny를 통과 못 하고, `rpassword`·`chrono/clock`도 끌려오며, API가 파일 전체를 메모리에 올린다. 신생(내려받기 1.6천). D-20 확정 + 자체 퍼징 뒤 재평가.
+- ISO·UDF(hadris 2.5.0 / 3.0.0-rc.4): 보류. MIT지만 석 달 사이 2.2→2.5→3.0 rc 4개로 API가 흔들린다. 3.0 정식판 뒤 재평가. 이미지 뷰어에서 수요도 낮다.
+- EGG: 안내만 유지하되 근거를 바꾼다. "Rust 구현 없음"은 더는 사실이 아니다 — unegg 0.2.1(MIT, AZO는 libazo MIT, 참고 원본 xunazo는 zlib)이 2026-08에 나왔다. 그러나 bzip2·aes·rpassword·filetime이 필수 의존이고, 신생이며, AZO 특허 여부를 조사하지 않았다. ALZ와 같은 저자라 함께 재평가.
+- ZPAQ: 안내만 유지(변경 근거 없음. zpaq_rs는 C++ 빌드, omnizip-zpaq는 Ruby 원본 포팅 출처 미검토).
+- RAR/CBR: D-09 사용자 결정 대기. 판정하지 않음, 안내만.
+- 되돌리는 비용: 없음(기록).
+
+## D-253 (2026-11-30): M16 런타임 플러그인(#G5) 격리 방식 — 이번 회차는 "안내만", 구현은 사용자 판단 대기 (잠정 채택)
+- 선택지: (a) 네이티브 DLL·dylib을 앱 프로세스에 로드 (b) 사용자가 설치한 외부 실행 파일을 하위 프로세스로(6회차 `isolate` 재사용) (c) WASM 샌드박스(순수 Rust 런타임, 호스트 함수·WASI 권한 없음, 메모리·연료 상한) (d) 플러그인 없이 정적 포함만(M16의 LZH·CAB·ZIPX가 이 방식).
+- 추천: **(d) 지금, (c) 나중.** (a)는 threat-model M16 행대로 지원하지 않는다(적대적 입력을 푸는 코드가 앱과 같은 주소 공간·권한). (b)는 격리는 되지만 임의 실행 파일 신뢰·서명·배포 경로(어디서 받는가)가 새 위협이고, 6회차 프로토콜은 RGBA 결과 전용이라 압축 목록·항목 스트림용 프로토콜을 새로 만들어야 한다. (c)는 순수 Rust 런타임(wasmi 등)의 라이선스·성숙도 판정(`codec-license-analyst`)과 플러그인 ABI 설계가 먼저다.
+- 이번 회차 구현: 없음. 플러그인 설치·내려받기·로드 경로를 만들지 않는다(벤치마킹 #G5의 "받아서 처리"는 미구현으로 남긴다). 지원하지 않는 형식은 형식 이름을 넣은 안내 문구를 보인다.
+- 사용자 판단 대기: (c) WASM 플러그인을 로드맵에 넣을지, 넣는다면 플러그인 출처(번들만 / 사용자 폴더 / 내려받기)와 서명. 되돌리는 비용: 없음(미구현).
+
+## D-254 (2026-11-30): M16 ZIPX 읽기 — 본문 앞 선검사·XZ 직접 풀기·오류 분류 (잠정 채택)
+- 번호: D-254~D-259는 M16 구현이 쓴다(D-260~D-263은 같은 날 R2 조사가 먼저 잡았다).
+- 구현: zip 기능 `lzma`·`xz`·`ppmd`·`deflate64`만 켠다(D-251대로. 새 전이: ppmd-rust·deflate64뿐, `Cargo.lock`에 bzip2·zstd·aes 없음). 확장자 `.zipx`는 힌트·중첩 압축 이름에만 더했다(내용은 ZIP 매직).
+- **선검사(디코더가 메모리를 잡기 전)**: 항목을 읽을 때 본문 앞 9바이트를 먼저 읽는다. LZMA(14)의 사전 > `SEVENZ_MAX_DICT`(256 MiB), PPMd(98)의 메모리 > `ZIPX_MAX_PPMD_MEM`(**128 MiB**)이면 `ArchiveBomb`. PPMd 상한을 256 MiB로 두면 헤더 최대값이 256 MiB라 검사가 의미 없어 절반으로 잡았다. 근거: PPMd는 선언한 메모리를 데이터와 상관없이 잡고, lzma-rust2도 첫 사용 때 선언한 사전 전체를 `try_reserve`한다(소스 주석 기준). **위험**: 128 MiB 넘는 PPMd 메모리를 고른 ZIPX는 열리지 않는다(WinZip의 PPMd 기본 메모리는 확인하지 못했다. 실기기 확인 M16-03). **또 하나**: PPMd는 선언한 메모리를 읽을 때마다 0으로 채워 접촉하므로, 작업자·썸네일·메타 서비스가 PPMd ZIPX를 동시에 읽으면 128 MiB × 동시 읽기 수가 `MemoryBudget`(파일 몫 예약) 밖에서 순간 점유된다(보안 리뷰 L-3). 상한을 낮추거나 디코더 메모리를 예산에 선언하는 것은 이월.
+- **XZ(95)는 zip에 맡기지 않고 직접 푼다**: zip은 `XzReader::new`(메모리 한도 없음)를 쓰고 사전은 블록마다 선언되므로 첫 블록만 보는 선검사로는 뒤 블록을 못 막는다. tar.xz와 같은 `XzReader::new_mem_limit`(256 MiB, 모든 블록)로 `Take(압축 크기)`를 풀고, zip 크레이트가 하던 CRC-32 대조는 전체를 읽었을 때 중앙 디렉터리 값과 직접 한다(xz 자체 검사도 있다).
+- **`from_io` 분류 변경(archive/guard.rs)**: 디코더 크레이트가 깨진 입력을 `io::Error::other`로 올리므로 `Other`를 `Corrupt`로, `Unsupported`를 `UnsupportedArchive`로 분류한다(이전엔 `Io` "읽기 오류"). 7z·tar에도 적용된다(기존 시험 통과). 읽기 장치 오류는 이 종류로 오지 않는다.
+- **같은 크레이트를 직접 쓰는 UGOIRA 경로도 막는다(M16 보안 리뷰 M-1)**: 기능 플래그가 크레이트 전체에 켜져 `animation/ugoira.rs`의 `zip.by_index`가 PPMd 256 MiB 선언 `animation.json`(132바이트)을 검사 없이 풀었다. `read_entry`가 저장·Deflate 외 방식을 `Corrupt`로 거부한다(프레임·JSON은 ZIPX 방식을 쓸 이유가 없다). 목록 백엔드의 `read`도 `contained`로 감싼다(L-4).
+- 시험 한계: PPMd·XZ는 zip 크레이트 쓰기, LZMA는 lzma-rust2 인코더 + 헤더 손코딩, Deflate64는 저장 블록(Deflate와 바이트가 같다)만 만들 수 있다. Deflate64 고유 부호(길이 부호 285 = 16비트 확장)·폭탄은 시험이 없다(진짜 WinZip 파일은 실기기 확인).
+- 되돌리는 비용: 낮음(기능 플래그·상수 둘·`read_xz` 한 함수).
+
+## D-255 (2026-11-30): M16 LZH/LHA 읽기 — 머리만 훑는 목차·머리 읽기 예산·잘림 검사 (잠정 채택)
+- 구현(`archive/lzh.rs`): delharc(D-249 기능 묶음). 목차는 `seek_next_file`로 머리만 훑고(본문은 건너뛴다) 항목마다 머리 위치를 적는다. 읽을 때는 그 위치로 가서 머리를 다시 읽고(선언 크기가 목록과 다르면 `Corrupt`) 푼다. 파일 CRC-16은 전체를 읽었을 때만 대조한다(앞쪽 읽기는 계산이 끝나지 않는다). **솔리드가 아니다**(항목마다 독립이라 `read`만).
+- **머리 하나를 읽는 동안의 입력 예산 1 MiB**(`LZH_HEADER_MAX`): delharc는 수준 3 머리 길이(u32)나 수준 1 확장 헤더 사슬이 가리키는 만큼 파일 크기까지 메모리로 읽을 수 있어(1 GiB 입력이면 1 GiB), 입력을 감싼 `Metered`가 머리 파싱 중 읽기를 세고 넘으면 `ArchiveBomb`로 끝낸다(본문 읽기 중엔 제한 없음, 풀린 양·압축률은 `Guard`). 같은 감싸개가 읽을 때마다 취소·마감을 본다.
+- **잘림**: LZH에는 색인이 없고 delharc는 머리 자리의 파일 끝을 정상 끝으로 본다. 마지막 본문이 파일 끝을 넘으면(`next_start > 파일 길이`) `Corrupt`. 끝 표지(0 바이트)가 없는 파일은 정상이다.
+- 항목: 디렉터리·`-lhd-`·볼륨·SYMLINK 속성·유닉스 권한의 링크/특수 종류는 목록에서 뺀다. 이름은 바이트 그대로(수준 2·3은 경로 확장 헤더 + 파일 이름 확장 헤더를 합친다), 경로 구분자 0xFF만 `/`로 바꿔 `is_unsafe_name`이 `..`를 본다. 인코딩은 사용자 선택(`decode_names`). 지원 밖 방식(lzs·lz5·pm1·pm2·lhx·모르는 방식)은 **목록에 두고 읽을 때** `UnsupportedArchive`. 헤더 수는 디렉터리 포함으로 세어 100,000개째 다음 머리부터 `TooManyEntries`(깨진 뒤쪽을 읽지 않는다).
+- 폭탄 시험 방법: lh5는 문자·위치 트리가 기호 하나뿐이면 부호 길이가 0비트라, 손으로 쓴 7바이트 블록이 16,776,960바이트로 풀린다(블록 3개 = 21바이트 → 50 MiB). 이 스트림이 실제 디코더 경로를 지나는 것도 확인했다(공백 16 MiB 왕복).
+- 패닉 격리: 목록·읽기 모두 `contained`(catch_unwind → `Corrupt`). 머리 수준·크기·검사합을 바꿔 쓴 전수 훑기(아래 D-258)에서 **잡힌 패닉 0**이다(안전망은 허가가 아니다).
+- 알려진 한계: (1) `keep_kind`가 `\`로 이름을 잘라 확장자를 보므로 Shift_JIS의 두 번째 바이트 0x5C(표·能 등) 바로 뒤의 `.png`는 이미지로 안 본다(ZIP·7z도 같은 기존 한계, 일본 LZH에서 더 두드러짐 — 남은 일). (2) lh1·lh4·lh6·lh7은 시험 벡터(실제 압축기 산출물)가 없다. (3) 내 측정에서 lh5 16 MiB 디코드는 약 0.4 s(성능 목표 밖 형식).
+- 되돌리는 비용: 낮음(형식 모듈 하나·`Magic::Lzh`).
+
+## D-256 (2026-11-30): M16 CAB 읽기 — 솔리드 미사용·앞쪽 풀기 어림·패닉 격리 (잠정 채택)
+- 구현(`archive/cab.rs`): cab 0.6.0. 목록은 `Cabinet::new`(전체 CFFILE를 읽는다) 뒤 폴더별 파일을 훑는다. 읽기는 `Cabinet`을 새로 열고 `read_file(이름)`.
+- **`is_solid`/`read_solid`를 쓰지 않는다(이유)**: 폴더는 앞에서부터 풀어야 하지만 cab API가 항목 하나를 읽는 `read_file(이름)`뿐이라(`FileReader`는 자기 범위만 읽고, 폴더 위치·`FolderReader`는 crate 비공개) 한 번의 순차 풀기로 이웃을 함께 꺼낼 수 없다. 이웃마다 `read_file`을 부르면 폴더 앞쪽을 이웃 수만큼 되풀이해 풀어 솔리드 캐시의 이득이 없다.
+- **비용을 막는 법**: (1) 목록 단계에서 `cab`이 실제로 seek하는 **CFFILE의 폴더 안 위치(`uoffFolderStart`)**와 같은 폴더의 앞선 파일들의 선언 크기 합 중 큰 쪽(`folder_prefix`)을 적는다(cab 0.6.0은 위치를 공개하지 않아 CFFILE 표를 직접 읽는 소형 파서 `cffile_positions`가 이름→위치를 만든다. 선언 크기 합만 보면 위치만 ~2 GiB로 적은 CAB이 우회했다, 리뷰 L-1) 읽기 **전에** `ctx.charge(folder_prefix)`로 합계 상한(2 GiB)에 올린다: 앞 항목이 거대하다고 선언한 CAB은 풀지 않고 `ArchiveBomb`. (2) 입력 감싸개 `CtxRead`가 읽을 때마다 취소·마감(10초)을 본다: `cab` 안에서 폴더 앞쪽을 푸는 동안에도 멈춘다(시험은 백엔드를 직접 불러 확인). (3) 압축률은 `read_file`이 돌아온 뒤 읽은 입력으로 센다. 측정(성능 문서): 100 MiB·100개 폴더에서 첫 항목 5 ms, 50번째 118~126 ms, 마지막 228~245 ms(무압축·MSZIP·LZX 같음). 즉 넘김 한 번 = 폴더 앞쪽 전부 풀기라 큰 CAB의 뒤쪽 쪽수는 느리다(결과를 캐시하는 위층의 프리페치에 맡긴다).
+- **패닉 격리**: 목록·읽기 모두 `contained`. 알려진 패닉 두 곳이 실제로 난다: `folder.rs:134`(폴더 끝 너머 위치로 옮길 때 인덱스 초과)와 `folder.rs:232`(블록 안 오프셋 뺄셈 넘침). 훑기 시험(약 7천 건 변이)에서 171건(2.4%)이 이 두 곳이었고 전부 `Corrupt`로 끝났다. 새 cab 출시 때 재판정(D-250).
+- **지원 밖**: 헤더 플래그(오프셋 30)의 이전·다음 CAB 비트가 하나라도 있으면 `UnsupportedArchive`(cab이 폴더 이어짐을 못 푼다. 이어짐이 없는 집합 CAB도 같이 거부하는 보수적 판정), Quantum 폴더도 `UnsupportedArchive`, 알 수 없는 압축 종류는 `Corrupt`.
+- **파일 수가 최대(65,535개)일 때 비용(release, 측정 `measure_m16_cab_max_files`, 각 파일 64바이트 MSZIP, 2 MiB, 7회 중앙값)**: 열기 23.9 ms, 항목 읽기는 매번 `Cabinet::new`로 CFFILE 65,535개를 다시 파싱해 위치와 상관없이 약 9~10 ms(#0 8.9·#32767 9.7·#65534 10.5), 앞에서부터 20장 연속 175 ms. 최적화는 하지 않았다(`Cabinet`을 백엔드가 쥐면 `Sync`가 깨져 구조를 바꿔야 한다).
+- 이름: cab이 UTF-8 손실 변환해 주므로 Shift_JIS 원 바이트는 복원되지 않는다(깨진 문자 U+FFFD가 들어갈 수 있다). 이름이 겹치는 항목은 `read_file`이 첫 것만 읽으므로 **겹치는 이름 전부를 목록에서 뺀다**(엉뚱한 데이터를 읽는 것보다 낫다). 항목 수 상한: CFFILE 수 칸이 u16(최대 65,535)이라 `MAX_ENTRIES`(100,000)에 닿을 수 없다(65,535개 목록이 0.2초 안에 끝나는 시험으로 확인).
+- 되돌리는 비용: 낮음~중간(앞쪽 풀기 비용이 문제가 되면 D-250 (c): 컨테이너를 직접 파싱해 폴더를 한 번 순차로 풀며 이웃을 캐시).
+
+## D-257 (2026-11-30): M16 지원하지 않는 형식의 안내 문구 — 형식 이름을 넣는다 (잠정 채택)
+- 규약: `ErrorKind::UnsupportedArchive`의 `detail`이 `UNSUPPORTED_FORMAT_PREFIX`(`"unsupported format: "`)로 시작하면 뒤는 형식 이름이고, `ViewerError::message`가 문구 키 `ReasonUnsupportedArchiveNamed`("{name} 형식은 아직 지원하지 않습니다" / "{name} format is not supported yet")로 보인다. 이름이 없으면 기존 문구("지원하지 않는 압축 형식"). 종류(`ErrorKind`)·문구 키 표·`notice` 쪽은 바꾸지 않았다.
+- 이름 판별: 열 때 머리 바이트의 매직이 먼저(RAR `Rar!`·bz2 `BZh1~9`·ACE 오프셋 7 `**ACE**`·ARJ `60 EA`·ALZ `ALZ\x01`·EGG `EGGA`·ZPAQ `7kSt`), 없으면 파일 확장자(ISO·UDF는 머리 512바이트에 표지가 없다: rar·cbr→RAR, bz2·tbz·tbz2→bz2, iso, ace·cba, arj, egg, alz, zpaq). **확장자만으로 지원 밖이라 알면 파일을 열지 않는다**(기존 동작 유지: `.rar`가 실은 ZIP이어도 안내로 끝난다). 반대로 이름이 `.zip`인 RAR은 매직으로 이름을 안다.
+- 문구 구조는 최소로 더했다(키 1개, 규약 상수 1개). `LZH`·`CAB`는 이제 지원이라 목록에서 빠졌다(힌트 `Supported`, 파일 대화상자 확장자·중첩 압축 이름에 더함).
+- 되돌리는 비용: 낮음.
+
+## D-258 (2026-11-30): M16 시험·퍼징·측정 (잠정 채택)
+- 시험 데이터는 전부 코드로 만든다(`archive/testgen.rs`): ZIPX(방식 번호·본문·거짓 CRC를 직접 쓰는 `Z::packed`), LZH(`L`: 수준 0·1·2 머리·거짓 크기·CRC·유닉스 권한 확장·손코딩 lh5 비트열 `lh5_zero_bit_blocks`), CAB(`C`·`cab`: 무압축·MSZIP(최대 압축)·LZX(프레임마다 무압축 블록을 비트로 손코딩, 창 32 KiB), CFDATA 검사합 올바름/거짓). 저장소에 바이너리 없음, 외부 도구 없음(`docs/assets.md` 추가 없음).
+- **전수 훑기**(`tests/m16.rs`): 형식별로 앞 N바이트(ZIPX 160·LZH 200·CAB 220)를 1비트씩 전부(8×N건) + 모든 길이로 자르기 + 고정 시드 무작위 뒤집기 300건. 허용 결과는 성공 또는 `Corrupt`·`UnsupportedArchive`·`ArchiveBomb`·`EncryptedArchive`·`TooManyEntries`·`NotFound`뿐, 시간 상한 30~60초 안. `contained`가 잡은 패닉을 스레드별로 세어(`CONTAINED_PANICS`, 시험 빌드 전용) **LZH는 0건을 요구**하고 CAB은 건수를 출력만 한다(알려진 cab 패닉, D-256).
+- 퍼징 목표: `fuzz/` 디렉터리가 아직 없다(fuzzing-plan.md 3절 그대로 "없음"). 퍼저 대상 `archive_list`·`archive_read`는 `Archive::open`을 지나므로 새 형식을 **코드 변경 없이** 먹는다(매직 판별 → 형식별 목차). 시드 파일은 만들지 않았다: 시험 생성기(`mk::lzh`·`mk::cab`·`zip_ppmd`·`lzma_body`)가 시드 후보이고, `fuzz/`가 생길 때 말뭉치 생성에 그대로 쓴다.
+- 측정(`measure_m16_open_and_read_times`, `#[ignore]`): `docs/design/performance.md` M16 절.
+- 시험 수: ZIPX 14(+ `declared_memory` 단위 1) · LZH 19 · CAB 18 · 공통 1(`contained`) · 안내 이름 2 + `error` 1. 코어 전체 1,682 통과·5 무시.
+
+## D-259 (2026-11-30): M16 구현이 확인한 것 — D-249~D-252 판정과 다르거나 보태는 사실 (보고)
+- **D-250 정정(1회차 리뷰 L-2로 거부 처리함)**: "LZX 창은 최대 2 MiB"는 cab 0.6.0 실제와 다르다. `CompressionType::from_bitfield`는 창 코드 15~25(**32 KiB~32 MiB**)를 받고 `Lzxd::new`가 그 창을 할당한다. 호출당 최대 32 MiB를 `vec![0; 창]`(실패 시 abort)로 잡는다. CAB 명세의 LZX 창은 15~21이라 **창 22~25 폴더는 목록 단계에서 `UnsupportedArchive`로 거부한다**(실파일 영향 없음).
+- D-249 확인: delharc는 `chrono` 0.4.45(+ `iana-time-zone`)를 끌어온다(tech-candidates 판정에 이미 있음, Cargo.lock에 추가). `next_file()`은 쓰지 않았고(`seek_next_file`만), 머리 파서·`read`의 `unwrap`/`expect`/슬라이싱은 입력 때문에 패닉할 수 있어 `contained`가 감싼다(훑기에서 실제로는 0건).
+- D-251 확인: Cargo.lock 변경은 예상한 묶음뿐이다(cab·chrono·deflate64·delharc·deranged·iana-time-zone(-haiku)·lzxd·num-conv·powerfmt·ppmd-rust·time·time-core, 모두 추가만). `deny.toml` 변경은 ppmd-rust CC0-1.0 예외 한 줄.
+- **D-249 판정에 없던 두 가지(보고, 사용자·오케스트레이터 판단 대기)**: (a) **`cargo deny` advisories 실패**: `RUSTSEC-2026-0543`(chrono 0.4.45 unmaintained, 모든 판 영향, 안전한 업그레이드 없음)이 delharc → chrono로 걸린다. D-249 판정은 `licenses bans sources`만 돌려 놓쳤다. `deny.toml`은 D-249~D-251이 정한 변경 밖이라 **고치지 않았다**(이후 D-264로 오케스트레이터가 무시 항목을 넣음): `./verify.sh`는 다른 모든 단계(fmt·clippy·test·gpu·control·avif·policy·layers·nocontrol·build)가 통과하고 `deny` 한 단계만 이 건으로 실패한다. 임시 사본으로 `ignore`에 `{ id = "RUSTSEC-2026-0543", reason = "chrono unmaintained: delharc(LZH) 경유 전이 의존성, 취약점 아님(M16, D-249)" }` 한 줄을 더하면 `advisories ok, bans ok, licenses ok, sources ok`가 되는 것을 확인했다(기존 unmaintained 5건과 같은 방식). 대안: LZH를 안내만으로 되돌리기(delharc 제거) 또는 chrono 없는 LZH 구현. (b) **delharc `std` 기능이 `chrono/clock`을 켜서 macOS에서 `iana-time-zone` → CoreFoundation이 코어 시험 바이너리에 링크된다.** 그러면 CoreFoundation이 자식 프로세스 안에서 스스로 `__CF_USER_TEXT_ENCODING`을 설정해(부모에서 지워도 나온다) `crates/core/tests/isolate.rs`의 `env_and_cwd_are_cleaned`(자식 환경 허용 목록)가 실패했다. 이 시험의 macOS 허용 목록에 그 변수 하나만 더했다(실제 앱 자식은 이미 CoreFoundation을 링크한 UI 바이너리라 같다). 러너가 부모의 변수를 새게 하는지 보는 시험의 의미는 그대로다.
+- 남은 위험: (1) WinZip·makecab·lha가 만든 **실제 파일**로는 열어 보지 못했다(LZX·lh1·lh4~lh7·PPMd 실파일, Deflate64 실파일, device-checklist M16-01~03). (2) CAB의 뒤쪽 쪽수는 폴더 앞쪽을 매번 푼다(D-256). (3) 128 MiB 넘는 PPMd 메모리 ZIPX는 거부(D-254). (4) CAB 이름 원 바이트 복원 불가, 겹치는 이름 제외.
+
+- **이월(구현 안 함, 2회차 재평가·Rust 리뷰 지적)**: (M-4) 지원 밖 형식 이름을 `detail` 접두사 문자열로 싣는 방식(D-257)은 전용 필드·`ErrorKind` 변형이 더 견고하다. (M-1) 목록 작성 블록이 형식마다 5곳(zip·7z·tar·lzh·cab)에 비슷하게 반복된다(공통 루프로 합칠 수 있다). (M-5) cab 훑기에서 `contained`가 잡는 패닉은 기본 패닉 훅이 stderr에 위치를 찍는다(앱은 `crash.rs`가 훅을 비워 조용하나, `archive_list` 퍼저·시험 로그는 시끄럽다). `from_io`의 `Other`→`Corrupt`(D-254)는 장치 오류가 `Other`로 오는 플랫폼에서 `Corrupt`로 오분류될 수 있다(보안 영향 없음).
+## D-260 (2026-11-30): R2 Windows 썸네일 공급자 — `tailview-shell-win`(cdylib) 스트림 초기화, 격리 유지, `.reg` 등록 (잠정 채택)
+- 선택지: (a) **`IThumbnailProvider` + `IInitializeWithStream` COM DLL, `DisableProcessIsolation` 미설정, `regsvr32` 없이 `.reg` 생성물로 HKCU 등록** (b) `IInitializeWithItem`/`IInitializeWithFile`(경로 받기, 격리를 끄는 경우가 생김) (c) `DisableProcessIsolation = 1`로 탐색기 안에서 실행 (d) MSIX `desktop2:ThumbnailHandler` (e) 하지 않음(안내만).
+- 추천 (a). 상세·스케치: `docs/design/os-integration-r2.md` 1절, `docs/design/r2-sketches/shell-win-thumbnail.rs.txt`.
+- 근거(MS Learn 원문 확인): 핸들러는 기본으로 별도 프로세스에서 돈다. 스트림 초기화가 "더 안전하고 안정적"이고 `DisableProcessIsolation`은 옛 핸들러용이라 새 코드에서 피하라고 한다. `ThreadingModel`은 `Apartment` 필수. 비트맵은 32bpp DIB 섹션. `windows` 0.62.2(MIT OR Apache-2.0, 로컬 레지스트리 확인)에 `IThumbnailProvider_Impl`·`IInitializeWithStream_Impl`이 있고 이미 Cargo.lock에 있어 새 의존성은 없다.
+- 크레이트: `crates/shell-win`은 워크스페이스 lint를 상속하지 않고(D-26 방식) 자체 lint(`unsafe_op_in_unsafe_fn`·`undocumented_unsafe_blocks` deny)를 둔다. `unsafe`는 내보내기·클래스 팩터리·DIB 쓰기·`IStream::Read`에 한정(스케치 기준 약 100~150줄). `tailview-core`는 `forbid(unsafe_code)` 그대로, 코어는 shell-win을 모른다. 비 Windows 호스트에서는 `#![cfg(windows)]`로 비운다. `verify.sh` `layers`에 unsafe 허용 크레이트 목록 규칙을 추가해야 한다(R2에서는 수정하지 않음).
+- 제한: 코어 기능은 기본(`jxr`)만, **`svg`·`avif`는 DLL에서 끈다**(D-152·D-158: 취소·abort 문제인데 코어의 하위 프로세스 격리는 자기 exe를 다시 실행하는 방식이라 `dllhost.exe` 안에서는 쓸 수 없다). 입력 128 MiB 상한(스케치 값). 시스템이 이미 썸네일을 주는 확장자(.jpg·.png 등)에는 등록하지 않는다. 64비트(x64·ARM64) DLL만.
+- 미확인(실기기·후속): 미리 곱한 알파 여부, HKCU 핸들러 로드·시스템 핸들러 우선순위, DLL 교체·해제 절차, 격리 프로세스 동시 요청·메모리, 64비트 탐색기와 32비트 DLL(MS 문서 못 찾음), DLL 크기(컴파일 금지라 측정 못 함).
+- 규모: 마일스톤 2개(① 크레이트·COM·변환·시험·크기 측정 ② `.reg` 생성물·실기기). M15 이월 #N4의 Windows 절반. 사용자 승인 후 시작한다.
+- 되돌리는 비용: 중간(크레이트 하나와 `.reg` 두 개. 배포한 뒤에는 사용자 PC에 해제 안내가 필요).
+
+## D-261 (2026-11-30): R2 macOS Quick Look 썸네일 확장 — 보류 쪽 잠정 채택, 조건이 갖춰지면 `.appex` + `tailview-ffi` (잠정 채택, **사용자 판단 대상**)
+- 선택지: (a) **조건부: Swift `.appex`(Xcode 타깃) + Rust `staticlib` `tailview-ffi`(C ABI 두 함수, Swift가 바이트만 넘김)** (b) Rust만으로 `.appex`(`objc2-quick-look-thumbnailing` 0.3.2) (c) Preview 확장(`QLPreviewProvider`)까지 (d) 하지 않음.
+- 추천: **지금은 (d) 유지, 아래 조건이 모두 갖춰지면 (a).** 조건: (1) Developer ID 서명·공증 환경(현재 `package-macos.sh`는 ad-hoc 서명), (2) macOS가 못 그리는 형식 목록이 실기기로 확인됨. (c)는 (a) 뒤에 선택.
+- 근거: Apple 문서에서 `QLSupportedContentTypes`는 **정확한 UTI만**(부모 UTI 불가), 포럼 DTS 답은 "시스템 기본 UTI가 우선"이고 App Store 검증은 시스템 지원 형식을 거부한다(iOS 사례). macOS가 이미 그리는 형식(JPEG·PNG·HEIC·WebP 등)은 얻을 게 없고, 대상은 시스템이 모르는 형식으로 줄어든다. 공증은 Developer ID 인증서·하드닝된 런타임·`notarytool`·스테이플링(Apple 문서). 앱 확장 샌드박스 필요는 포럼 답으로만 확인(공식 문서 아님). App Group은 쓰지 않는 것으로 보지만 문서로 확인하지 못했다.
+- (b) 불채택: 예제를 못 찾았고 크레이트 라이선스를 원 출처로 확인하지 않았다(채택 원칙).
+- 미확인: `NSExtensionPointIdentifier` 문서 본문 확인, ad-hoc 서명 `.appex` 동작, macOS Developer ID 배포에서의 시스템 UTI 검증, 확장의 메모리·시간 한도, 연회비 금액, `swiftc` 단독 빌드 가능 여부. 시험은 `pluginkit`·`qlmanage`·LaunchServices를 쓰지 않고 실기기 수동 확인으로만 한다(포럼에 `qlmanage -t`가 불안정하다는 보고).
+- 규모: 조건 충족 시 마일스톤 2개(① `tailview-ffi`+헤더+Rust 시험 ② Xcode·Swift·서명·CI·실기기), Preview 확장은 +1개. 스케치: `docs/design/r2-sketches/quicklook-thumbnail.swift.txt`, `tailview-ffi.rs.txt`.
+- 사용자 판단 대기: Apple 개발자 계정·Developer ID 서명·공증을 이 앱에 쓸지.
+- 되돌리는 비용: 높음(D-27 그대로: Xcode 프로젝트·서명·CI가 빌드·배포 구조를 바꾼다). 그래서 조건 전에는 짓지 않는다.
+
+## D-262 (2026-11-30): R2 외부 제어(#N5) — 최소안은 명령줄 + 단일 인스턴스 전달, 전송은 기존 loopback 제어 채널 재사용 (잠정 채택)
+- 선택지: (a) 명령줄만(현재) (b) **명령줄 + loopback TCP 엔드포인트 파일(기능 `remote`, 새 의존성 없음)** (c) Unix 도메인 소켓 + Windows 이름 있는 파이프 (d) OS 서비스(URL 스킴·Apple Events·`WM_COPYDATA`).
+- 추천 (b). 열린 창에 `file.open` 한 건을 넘기는 단일 인스턴스 전달과 `tailview --remote <명령 id> [인자]`. 기본 꺼짐 설정 스위치 `remote.enabled`가 켜져야 서버가 선다. 꺼져 있으면 지금처럼 새 창.
+- 근거(저장소 읽기 전용 확인): `control` 기능이 이미 127.0.0.1 임시 포트·256비트 토큰·토큰 파일 0600·연결 1개·줄 ≤ 64 KiB·비 JSON 첫 줄 끊기·코어 `remote_allowed` 허용 목록을 갖췄다. 단일 인스턴스는 없다(`launch.rs`: 새 창 = 새 프로세스). 반디뷰의 공식 명령줄 도움말(범주: 경로 열기·클립보드/파이프 입력·명령 파일·변환기·창 제어·탐색·보기·압축 암호)에는 리모컨·IPC·단일 인스턴스가 없다. 방식은 추정하지 않고 우리 필요로 정한다.
+- 새로 만들 것: 엔드포인트 파일(설정 폴더 옆 `run/`, 0700 폴더·0600 파일, 원자 교체)과 **배포용 좁은 허용 목록**(열기·이동·확대·슬라이드쇼 시작/정지. 삭제·쓰기·변환·스크린샷·실행 불가, threat-model S1 유지), 요청 속도 상한. `control` 기능 자체는 개발·평가용으로 그대로 둔다(배포 빌드 제외, `nocontrol` 단계 유지).
+- (c) 불채택: Windows 쪽이 새 의존성 또는 platform 크레이트의 unsafe를 요구한다. `interprocess` 2.4.10은 저장소 README가 `0BSD OR Apache-2.0`이라고 하나 LICENSE 원문·전이 의존·unsafe 범위를 확인하지 못해 채택하지 않는다(`uds_windows` 1.2.1 `MIT`는 로컬 `Cargo.toml` 확인, 이미 Cargo.lock에 zbus 경유로 있으나 직접 사용은 미검토). (d)는 플랫폼별 unsafe라 보류.
+- 보안: 같은 사용자의 다른 프로세스는 이미 같은 권한이라 경계 밖. 막는 대상은 다른 사용자·웹 페이지(교차 프로토콜). 열기 경로는 기존 S3 검사를 그대로 지난다. 소켓 소유자 확인(`SO_PEERCRED`)은 unsafe라 하지 않는다. 비 UTF-8 경로는 전달하지 않고 새 창(lossy 변환 금지). 여러 파일 선택은 첫 파일만(이월).
+- 규모: 마일스톤 1개. 실기기: 파일 연결 연타·다중 모니터 포커스·Windows 방화벽 알림 여부(미확인). 스케치: `docs/design/r2-sketches/control-ipc.rs.txt`.
+- 되돌리는 비용: 낮음(기능 플래그·설정 스위치 끄기, 엔드포인트 파일은 종료 때 삭제).
+
+## D-263 (2026-11-30): R2 결과 요약 — 판정·순서·milestones 반영 (잠정 채택)
+- 판정: Windows 썸네일 = 가능(조건부, 실기기 필요), macOS Quick Look = 가능하나 조건부·보류(서명 환경·대상 형식 확인 전), 외부 제어 = 가능(최소안, 새 의존성 없음).
+- 권장 순서: ① 외부 제어 최소안(1개, 가장 싸고 의존성 없음) ② Windows 썸네일(2개) ③ macOS(조건 충족 시 2개 + Preview 1개).
+- 새 의존성 후보 중 **라이선스를 원 출처로 확인하지 못해 채택하지 않은 것**: `objc2-quick-look-thumbnailing`(0.3.2), `interprocess`(LICENSE 원문 미확인), `uds_windows`(직접 사용 미검토). `windows` 0.62.2·`windows-implement` 0.60.2는 로컬 레지스트리 소스에서 `MIT OR Apache-2.0` 확인(이미 Cargo.lock에 있음). 새 의존성은 후속 마일스톤 어디서도 필요하지 않다.
+- `docs/design/milestones.md`: R2 행 상태만 `done(조사)`로 바꾸고 결과 한 줄을 달았다. 다른 행은 수정하지 않았다. 후속 마일스톤 번호는 오케스트레이터가 정한다.
+- 실기기 항목은 `docs/checklists/device-checklist.md`의 "R2 후속 구현 실기기 확인"에 덧붙였다.
+- 되돌리는 비용: 없음(문서·스케치뿐).
+
+## D-264 (2026-11-30): M16 LZH — chrono unmaintained 경고 무시와 시험 허용 변수 (잠정 채택)
+- 사실: D-249 판정은 `cargo deny`의 `licenses bans sources`만 돌려서 놓쳤다. delharc 0.8.0은 chrono(필수 의존, `std` 기능이 `chrono/clock`)를 끌어오고 chrono는 RUSTSEC-2026-0543(unmaintained, 취약점 아님, "all versions are affected")이다. 코드 쓰임은 LZH 헤더의 시각 필드 변환뿐이다(우리는 시각을 쓰지 않는다).
+- 선택지: (a) **deny.toml 무시 목록에 사유와 함께 추가**(eframe 경유 unmaintained 4건·paste와 같은 방식) (b) LZH 보류(delharc의 다른 대안 없음) (c) delharc 포크·패치(git 의존이라 sources 규칙 위반).
+- 채택 (a). delharc·chrono를 올릴 때 다시 확인한다(chrono 후계 jiff·time으로 바뀌면 무시 항목 삭제).
+- 부수 영향: `chrono/clock`이 macOS에서 CoreFoundation을 링크해, 코어 시험 바이너리의 자식에 `__CF_USER_TEXT_ENCODING`이 생긴다. `crates/core/tests/isolate.rs`의 `env_and_cwd_are_cleaned` macOS 허용 목록에 그 변수 하나만 추가했다(운영 `WorkerCmd`는 `env_clear()` 그대로).
+- 되돌리는 비용: 낮음(LZH 기능 제거 시 deny 한 줄·허용 변수 한 줄).

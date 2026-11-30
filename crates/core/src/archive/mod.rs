@@ -1,12 +1,15 @@
 //! 압축 파일 읽기(M4a, threat-model M4 압축 행·S2·S3·S9). 목차만 `Read+Seek`로 읽고 항목은 요청 때 메모리로 푼다.
 //! 디스크에 풀지 않고, 항목 이름은 경로로 쓰지 않는다. egui와 무관하다.
 //!
-//! 지원: ZIP·CBZ, 7Z·CB7(솔리드 포함), TAR, TAR+gzip·xz·zstd(.tgz .txz .tzst), 단일 zstd.
-//! 지원하지 않음: RAR·bz2(D-09·D-19·D-20)·LZH·CAB·ISO 등은 `UnsupportedArchive`.
+//! 지원: ZIP·CBZ·ZIPX(LZMA·XZ·PPMd·Deflate64), 7Z·CB7(솔리드 포함), TAR, TAR+gzip·xz·zstd(.tgz .txz .tzst), 단일 zstd,
+//! LZH/LHA·CAB(M16, D-249·D-250).
+//! 지원하지 않음: RAR·bz2(D-09·D-19·D-20)·ISO·ACE·ARJ·ALZ·EGG·ZPAQ 등은 형식 이름을 넣은 `UnsupportedArchive`(D-252).
 //! 형식은 확장자가 아니라 매직 바이트로 판별한다(확장자는 "압축 파일처럼 보이는가"의 힌트일 뿐).
 
+mod cab;
 mod collection;
 mod guard;
+mod lzh;
 pub(crate) mod names;
 mod sevenz;
 mod solid;
@@ -59,8 +62,10 @@ pub const MAX_NEST_DEPTH: u8 = 1;
 pub const MAX_NESTED_ARCHIVES: usize = 256;
 /// 7z 솔리드 블록(풀린 크기) 상한: 헤더 선언값으로 먼저 거부한다.
 pub const SEVENZ_MAX_BLOCK: u64 = 1024 * MIB;
-/// 7z·xz 사전 상한.
+/// 7z·xz 사전 상한. ZIPX의 LZMA·XZ 사전에도 쓴다.
 pub const SEVENZ_MAX_DICT: u64 = 256 * MIB;
+/// ZIPX PPMd 메모리 상한(헤더가 1~256 MiB를 고른다. PPMd는 선언한 메모리를 데이터와 상관없이 잡는다): 넘는 선언은 거부.
+pub const ZIPX_MAX_PPMD_MEM: u64 = 128 * MIB;
 /// 7z 헤더(풀린 것)와 그 헤더를 푸는 사전의 상한. 라이브러리는 헤더가 선언한 파일 수만큼 항목 객체를 먼저 만든다
 /// (수는 풀린 헤더 바이트 수 이하): 최악 할당 ≈ 이 값 × `ArchiveEntry` 크기(약 100바이트).
 pub const SEVENZ_MAX_HEADER: u64 = 16 * MIB;
@@ -78,6 +83,10 @@ pub const SOLID_CACHE_BYTES: u64 = 64 * MIB;
 pub enum ArchiveKind {
     Zip,
     SevenZ,
+    /// LZH/LHA(M16).
+    Lzh,
+    /// Windows 캐비닛(M16): MSZIP·무압축·LZX.
+    Cab,
     Tar,
     TarGz,
     TarXz,
@@ -95,9 +104,11 @@ enum Magic {
     Xz,
     Zstd,
     Tar,
+    Lzh,
+    Cab,
 }
 
-/// 머리 바이트로 형식을 판별한다. 알 수 없거나 지원하지 않는(RAR·bz2·LZH·CAB·ISO…) 것은 `UnsupportedArchive`.
+/// 머리 바이트로 형식을 판별한다. 알 수 없거나 지원하지 않는(RAR·bz2·ISO…) 것은 `UnsupportedArchive`.
 fn detect(head: &[u8]) -> Result<Magic, ViewerError> {
     let starts = |m: &[u8]| head.starts_with(m);
     if starts(b"PK\x03\x04") || starts(b"PK\x05\x06") {
@@ -115,14 +126,89 @@ fn detect(head: &[u8]) -> Result<Magic, ViewerError> {
     if starts(&[0x28, 0xB5, 0x2F, 0xFD]) {
         return Ok(Magic::Zstd);
     }
+    if starts(b"MSCF") {
+        return Ok(Magic::Cab);
+    }
+    if is_lzh_head(head) {
+        return Ok(Magic::Lzh);
+    }
     if tarfile::looks_like_tar(head) {
         return Ok(Magic::Tar);
     }
-    // RAR(`Rar!`)·bz2(`BZh`)·LZH·CAB(`MSCF`)·ISO 등은 여기로 온다.
+    // RAR(`Rar!`)·bz2(`BZh`)·ISO 등은 여기로 온다.
     Err(ViewerError::new(
         ErrorKind::UnsupportedArchive,
         "not a supported archive",
     ))
+}
+
+/// 지원하지 않는 형식의 이름: 머리의 매직 바이트로 먼저, 없으면 확장자로(ISO·UDF는 머리 512바이트에 표지가 없다).
+fn unsupported_name(head: &[u8], file_name: Option<&str>) -> Option<&'static str> {
+    let starts = |m: &[u8]| head.starts_with(m);
+    if starts(b"Rar!") {
+        return Some("RAR");
+    }
+    if starts(b"BZh") && head.get(3).is_some_and(|d| (b'1'..=b'9').contains(d)) {
+        return Some("bz2");
+    }
+    if head.get(7..14) == Some(b"**ACE**") {
+        return Some("ACE");
+    }
+    if starts(&[0x60, 0xEA]) {
+        return Some("ARJ");
+    }
+    if starts(b"ALZ\x01") {
+        return Some("ALZ");
+    }
+    if starts(b"EGGA") {
+        return Some("EGG");
+    }
+    if starts(b"7kSt") {
+        return Some("ZPAQ");
+    }
+    let ext = file_name?.rsplit_once('.')?.1.to_ascii_lowercase();
+    unsupported_name_of_ext(&ext)
+}
+
+/// 형식 이름이 있으면 그 이름을 담은 `UnsupportedArchive`, 없으면 이름 없는 기존 안내.
+fn unsupported_error(name: Option<&str>) -> ViewerError {
+    match name {
+        Some(n) => ViewerError::new(
+            ErrorKind::UnsupportedArchive,
+            format!("{}{n}", crate::error::UNSUPPORTED_FORMAT_PREFIX),
+        ),
+        None => ViewerError::new(ErrorKind::UnsupportedArchive, "not a supported archive"),
+    }
+}
+
+/// 확장자로만 알아본 지원하지 않는 압축(파일을 열지 않는다)의 오류.
+pub(crate) fn unsupported_by_extension(path: &Path) -> ViewerError {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    unsupported_error(ext.as_deref().and_then(unsupported_name_of_ext))
+}
+
+fn unsupported_name_of_ext(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "rar" | "cbr" => "RAR",
+        "bz2" | "tbz" | "tbz2" => "bz2",
+        "iso" => "ISO",
+        "udf" => "UDF",
+        "ace" | "cba" => "ACE",
+        "arj" => "ARJ",
+        "egg" => "EGG",
+        "alz" => "ALZ",
+        "zpaq" => "ZPAQ",
+        _ => return None,
+    })
+}
+
+/// LZH/LHA: 오프셋 2에 방식 표지 `-lh?-`·`-lz?-`·`-pm?-`(예: `-lh5-`)가 있다.
+fn is_lzh_head(head: &[u8]) -> bool {
+    matches!(head.get(2..7), Some([b'-', b'l', b'h' | b'z', c, b'-']) if c.is_ascii_alphanumeric())
+        || matches!(head.get(2..7), Some([b'-', b'p', b'm', c, b'-']) if c.is_ascii_alphanumeric())
 }
 
 /// 확장자로 본 "압축 파일처럼 보이는가".
@@ -130,7 +216,7 @@ fn detect(head: &[u8]) -> Result<Magic, ViewerError> {
 pub enum ArchiveHint {
     /// 지원하는 형식이다(열어서 매직으로 확인한다).
     Supported,
-    /// 알려진 지원 밖 형식(RAR·bz2·LZH·CAB·ISO…): 열면 "지원하지 않는 압축 형식".
+    /// 알려진 지원 밖 형식(RAR·bz2·ISO…): 열면 "<이름> 형식은 아직 지원하지 않습니다".
     Unsupported,
 }
 
@@ -139,9 +225,8 @@ pub fn archive_hint(path: &Path) -> Option<ArchiveHint> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     let ext = name.rsplit_once('.')?.1;
     match ext {
-        "zip" | "cbz" | "7z" | "cb7" | "tar" | "tgz" | "txz" | "tzst" | "zst" => {
-            Some(ArchiveHint::Supported)
-        }
+        "zip" | "zipx" | "cbz" | "7z" | "cb7" | "tar" | "tgz" | "txz" | "tzst" | "zst" | "lzh"
+        | "lha" | "cab" => Some(ArchiveHint::Supported),
         "gz" | "xz"
             if name
                 .strip_suffix(&format!(".{ext}"))
@@ -149,8 +234,7 @@ pub fn archive_hint(path: &Path) -> Option<ArchiveHint> {
         {
             Some(ArchiveHint::Supported)
         }
-        "rar" | "cbr" | "tbz" | "tbz2" | "bz2" | "lzh" | "lha" | "cab" | "iso" | "ace" | "cba"
-        | "arj" | "egg" | "alz" | "zpaq" => Some(ArchiveHint::Unsupported),
+        _ if unsupported_name_of_ext(ext).is_some() => Some(ArchiveHint::Unsupported),
         _ => None,
     }
 }
@@ -160,7 +244,8 @@ fn is_nested_archive_name(display: &str) -> bool {
     let lower = display.to_ascii_lowercase();
     let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
     match ext {
-        "zip" | "cbz" | "7z" | "cb7" | "tar" | "tgz" | "txz" | "tzst" => true,
+        "zip" | "zipx" | "cbz" | "7z" | "cb7" | "tar" | "tgz" | "txz" | "tzst" | "lzh" | "lha"
+        | "cab" => true,
         "gz" | "xz" | "zst" => lower
             .strip_suffix(&format!(".{ext}"))
             .is_some_and(|s| s.ends_with(".tar")),
@@ -352,8 +437,10 @@ impl Archive {
         let n = read_up_to(&mut src, &mut head)?;
         head.truncate(n);
         src.rewind()?;
-        let magic = detect(&head)?;
         let hint = origin.name_hint();
+        let magic = detect(&head).map_err(|e| {
+            unsupported_name(&head, hint.as_deref()).map_or(e, |n| unsupported_error(Some(n)))
+        })?;
         let (listing, backend): (Listing, Arc<dyn Backend>) = match magic {
             Magic::Zip => {
                 zipfile::list(src, ctx).map(|(l, b)| (l, Arc::new(b) as Arc<dyn Backend>))?
@@ -361,6 +448,8 @@ impl Archive {
             Magic::SevenZ => {
                 sevenz::list(src, ctx).map(|(l, b)| (l, Arc::new(b) as Arc<dyn Backend>))?
             }
+            Magic::Lzh => lzh::list(src, ctx).map(|(l, b)| (l, Arc::new(b) as Arc<dyn Backend>))?,
+            Magic::Cab => cab::list(src, ctx).map(|(l, b)| (l, Arc::new(b) as Arc<dyn Backend>))?,
             Magic::Tar => {
                 tarfile::list_plain(src, ctx).map(|(l, b)| (l, Arc::new(b) as Arc<dyn Backend>))?
             }
@@ -483,6 +572,22 @@ impl Archive {
         let bytes = self.read_entry(index, None, ctx)?;
         Self::open(Origin::Memory(Arc::new(bytes)), self.depth + 1, ctx)
     }
+}
+
+/// 의존 크레이트가 입력 때문에 패닉하면(cab 0.6.0의 알려진 2건, delharc 헤더 파서의 단언 등) 그 호출 하나를 `Corrupt`로 끝낸다.
+/// 안전망일 뿐 허가가 아니다: 패닉이 나는 입력은 시험으로 박아 고치거나 선검사로 막는다.
+pub(crate) fn contained<T>(f: impl FnOnce() -> Result<T, ViewerError>) -> Result<T, ViewerError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        #[cfg(test)]
+        CONTAINED_PANICS.with(|c| c.set(c.get() + 1));
+        Err(ViewerError::new(ErrorKind::Corrupt, "decoder panic"))
+    })
+}
+
+// 시험용: 이 스레드에서 `contained`가 잡은 패닉 수(훑기 시험이 "잡힌 패닉 0"을 확인한다).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CONTAINED_PANICS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// 버퍼가 찰 때까지(또는 끝까지) 읽는다.

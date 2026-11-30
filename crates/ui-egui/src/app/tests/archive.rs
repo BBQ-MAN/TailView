@@ -133,7 +133,7 @@ fn unsupported_and_locked_archives_show_their_reason() {
     assert!(
         h.texts
             .iter()
-            .any(|t| t.contains("지원하지 않는 압축 형식")),
+            .any(|t| t.contains("RAR 형식은 아직 지원하지 않습니다")),
         "{:?}",
         h.texts
     );

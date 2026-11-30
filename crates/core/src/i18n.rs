@@ -63,6 +63,7 @@ msg_keys! {
     ReasonInternal => ("내부 오류", "Internal error"),
     ReasonIo => ("읽기 오류", "Read error"),
     ReasonUnsupportedArchive => ("지원하지 않는 압축 형식", "Unsupported archive format"),
+    ReasonUnsupportedArchiveNamed => ("{name} 형식은 아직 지원하지 않습니다", "{name} format is not supported yet"),
     ReasonEncrypted => ("암호가 걸려 있음", "Password protected"),
     ReasonTooManyEntries => ("압축 안 항목이 너무 많음", "Too many items in the archive"),
     ReasonNestedTooDeep => ("압축 안의 압축이 너무 깊음", "Archives are nested too deeply"),

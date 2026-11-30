@@ -17,6 +17,10 @@ pub struct Z {
     pub lie_size: Option<u32>,
     /// 헤더에 거짓으로 적을 압축된 크기(로컬·중앙 헤더 둘 다).
     pub lie_packed: Option<u32>,
+    /// 압축 방식 번호와 이미 압축된 본문을 그대로 쓴다(ZIPX: LZMA 14·XZ 95·PPMd 98·Deflate64 9).
+    pub packed: Option<(u16, Vec<u8>)>,
+    /// 헤더에 거짓으로 적을 CRC-32.
+    pub lie_crc: Option<u32>,
 }
 
 impl Z {
@@ -32,10 +36,17 @@ impl Z {
             mode: 0,
             lie_size: None,
             lie_packed: None,
+            packed: None,
+            lie_crc: None,
         }
     }
     pub fn stored(mut self) -> Self {
         self.stored = true;
+        self
+    }
+    /// 이미 압축된 본문을 방식 번호와 함께 쓴다.
+    pub fn packed(mut self, method: u16, body: Vec<u8>) -> Self {
+        self.packed = Some((method, body));
         self
     }
 }
@@ -64,12 +75,14 @@ pub fn zip(entries: &[Z]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for z in entries {
-        let (method, body) = if z.stored {
+        let (method, body) = if let Some((m, b)) = &z.packed {
+            (*m, b.clone())
+        } else if z.stored {
             (0u16, z.data.clone())
         } else {
             (8u16, deflate(&z.data))
         };
-        let crc = crc32(&z.data);
+        let crc = z.lie_crc.unwrap_or_else(|| crc32(&z.data));
         let usize_ = z.lie_size.unwrap_or(z.data.len() as u32);
         let csize = z.lie_packed.unwrap_or(body.len() as u32);
         let offset = out.len() as u32;
@@ -344,5 +357,499 @@ pub fn sevenz_raw_padded(
     out.extend_from_slice(&start);
     out.extend_from_slice(packed);
     out.extend_from_slice(&h);
+    out
+}
+
+// ---- M16: ZIPX(LZMA·XZ·PPMd·Deflate64) ----
+
+/// ZIP 압축 방식 번호.
+pub const ZIP_DEFLATE64: u16 = 9;
+pub const ZIP_LZMA: u16 = 14;
+pub const ZIP_XZ: u16 = 95;
+
+/// ZIP의 LZMA 본문: 버전 2바이트 + 속성 크기(5) + 속성 바이트 + 사전 u32 + 원시 LZMA 스트림(끝 표지 없음).
+pub fn lzma_body(data: &[u8], dict_header: u32) -> Vec<u8> {
+    let mut opts = lzma_rust2::LzmaOptions::with_preset(1);
+    opts.dict_size = 1 << 20;
+    let mut w = lzma_rust2::LzmaWriter::new_no_header(Vec::new(), &opts, false).unwrap();
+    w.write_all(data).unwrap();
+    let props = w.props();
+    let raw = w.finish().unwrap();
+    let mut out = vec![0x14, 0x00, 0x05, 0x00, props];
+    out.extend_from_slice(&dict_header.to_le_bytes());
+    out.extend_from_slice(&raw);
+    out
+}
+
+/// ZIP의 XZ 본문(방식 95): 보통 .xz 스트림이다.
+pub fn xz_body(data: &[u8]) -> Vec<u8> {
+    xz(data)
+}
+
+/// Deflate64 본문: 저장 블록(BTYPE=00)은 Deflate와 같은 바이트라 손으로 쓴다(65,535바이트까지, 마지막 블록).
+pub fn deflate64_stored_body(data: &[u8]) -> Vec<u8> {
+    let n = u16::try_from(data.len()).unwrap();
+    let mut out = vec![0x01];
+    out.extend_from_slice(&n.to_le_bytes());
+    out.extend_from_slice(&(!n).to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// zip 크레이트의 쓰기로 PPMd(방식 98) 항목을 담은 ZIP을 만든다. `level`은 사전·차수를 정한다(1이면 메모리 1 MiB).
+pub fn zip_ppmd(entries: &[(&str, &[u8])], level: i64) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::PPMD)
+        .compression_level(Some(level));
+    for (n, d) in entries {
+        w.start_file(*n, opts).unwrap();
+        w.write_all(d).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// 첫 항목 본문(로컬 헤더 바로 뒤)의 시작 위치.
+pub fn first_body_at(zip: &[u8]) -> usize {
+    let le = |at: usize| usize::from(u16::from_le_bytes([zip[at], zip[at + 1]]));
+    30 + le(26) + le(28)
+}
+
+/// 헤더가 `dict` 바이트 사전을 선언하는 xz 스트림 머리와 첫 블록 머리(본문은 없다). `dict_code`는 LZMA2 사전 코드.
+pub fn xz_declaring_dict(dict_code: u8) -> Vec<u8> {
+    let mut out = vec![0xFD, b'7', b'z', b'X', b'Z', 0x00, 0x00, 0x04];
+    out.extend_from_slice(&crc32(&[0x00, 0x04]).to_le_bytes());
+    // 블록 머리: 크기 바이트(12바이트 = 2), 플래그(필터 1개), 필터 LZMA2(0x21)·속성 1바이트·사전 코드, 패딩, CRC32.
+    let block = [0x02, 0x00, 0x21, 0x01, dict_code, 0x00, 0x00, 0x00];
+    out.extend_from_slice(&block);
+    out.extend_from_slice(&crc32(&block).to_le_bytes());
+    out.extend_from_slice(&[0x00]); // LZMA2 끝
+    out
+}
+
+// ---- M16: LZH/LHA ----
+
+/// LZH 항목 하나. 기본은 `-lh0-`(무압축)·헤더 수준 0.
+#[derive(Clone)]
+pub struct L {
+    /// 이름 바이트 그대로. 수준 0·1은 이 바이트를 파일 이름 칸에 쓰고(구분자도 그대로), 수준 2는 마지막 `/` 앞을 경로
+    /// 확장 헤더(구분자 0xFF)로 나눈다.
+    pub name: Vec<u8>,
+    pub data: Vec<u8>,
+    pub method: [u8; 5],
+    pub level: u8,
+    /// 이미 압축된 본문(없으면 `data` 그대로).
+    pub body: Option<Vec<u8>>,
+    pub lie_size: Option<u32>,
+    pub lie_crc: Option<u16>,
+    /// MS-DOS 속성(디렉터리 0x10).
+    pub attr: u8,
+    /// 수준 2의 유닉스 권한 확장 헤더(0x50)에 쓸 값(파일 종류 비트 포함).
+    pub perm: Option<u16>,
+}
+
+impl L {
+    pub fn new(name: &str, data: &[u8]) -> Self {
+        Self::raw(name.as_bytes(), data)
+    }
+    pub fn raw(name: &[u8], data: &[u8]) -> Self {
+        Self {
+            name: name.to_vec(),
+            data: data.to_vec(),
+            method: *b"-lh0-",
+            level: 0,
+            body: None,
+            lie_size: None,
+            lie_crc: None,
+            attr: 0x20,
+            perm: None,
+        }
+    }
+    pub fn level(mut self, level: u8) -> Self {
+        self.level = level;
+        self
+    }
+    pub fn method(mut self, m: &[u8; 5], body: Vec<u8>) -> Self {
+        self.method = *m;
+        self.body = Some(body);
+        self
+    }
+}
+
+/// LHA의 CRC-16(다항식 0xA001 반사, 초깃값 0).
+pub fn crc16(data: &[u8]) -> u16 {
+    let mut c = 0u16;
+    for b in data {
+        c ^= u16::from(*b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xA001
+            } else {
+                c >> 1
+            };
+        }
+    }
+    c
+}
+
+/// 확장 헤더 조각 하나: `[id][내용][다음 조각 길이 u16]`.
+fn ext_chunk(id: u8, data: &[u8], next: usize) -> Vec<u8> {
+    let mut c = vec![id];
+    c.extend_from_slice(data);
+    c.extend_from_slice(&(next as u16).to_le_bytes());
+    c
+}
+
+/// 항목 하나의 헤더 바이트(본문 앞).
+fn lzh_header(l: &L, body_len: usize) -> Vec<u8> {
+    let crc = l.lie_crc.unwrap_or_else(|| crc16(&l.data));
+    let orig = l.lie_size.unwrap_or(l.data.len() as u32);
+    let mut base = l.method.to_vec();
+    let packed = body_len as u32;
+    let time = 0x5A21_0000u32;
+    let tail = |h: &mut Vec<u8>, level: u8| {
+        h.extend_from_slice(&orig.to_le_bytes());
+        h.extend_from_slice(&time.to_le_bytes());
+        h.push(l.attr);
+        h.push(level);
+    };
+    match l.level {
+        0 => {
+            base.extend_from_slice(&packed.to_le_bytes());
+            tail(&mut base, 0);
+            base.push(l.name.len() as u8);
+            base.extend_from_slice(&l.name);
+            base.extend_from_slice(&crc.to_le_bytes());
+            let mut out = vec![base.len() as u8, sum8(&base)];
+            out.extend_from_slice(&base);
+            out
+        }
+        1 => {
+            base.extend_from_slice(&packed.to_le_bytes());
+            tail(&mut base, 1);
+            base.push(l.name.len() as u8);
+            base.extend_from_slice(&l.name);
+            base.extend_from_slice(&crc.to_le_bytes());
+            base.push(b'M');
+            base.extend_from_slice(&[0, 0]); // 다음 헤더 크기 0
+            let mut out = vec![base.len() as u8, sum8(&base)];
+            out.extend_from_slice(&base);
+            out
+        }
+        _ => {
+            base.extend_from_slice(&packed.to_le_bytes());
+            tail(&mut base, 2);
+            base.extend_from_slice(&crc.to_le_bytes());
+            base.push(b'U');
+            let (dir, file) = match l.name.iter().rposition(|b| *b == b'/') {
+                Some(i) => (Some(&l.name[..=i]), &l.name[i + 1..]),
+                None => (None, &l.name[..]),
+            };
+            let mut raw: Vec<(u8, Vec<u8>)> = vec![(0x01, file.to_vec())];
+            if let Some(d) = dir {
+                raw.push((
+                    0x02,
+                    d.iter()
+                        .map(|b| if *b == b'/' { 0xFF } else { *b })
+                        .collect(),
+                ));
+            }
+            if let Some(p) = l.perm {
+                raw.push((0x50, p.to_le_bytes().to_vec()));
+            }
+            let sizes: Vec<usize> = raw.iter().map(|(_, d)| d.len() + 3).collect();
+            let chunks: Vec<Vec<u8>> = raw
+                .iter()
+                .enumerate()
+                .map(|(i, (id, d))| ext_chunk(*id, d, sizes.get(i + 1).copied().unwrap_or(0)))
+                .collect();
+            base.extend_from_slice(&(sizes[0] as u16).to_le_bytes());
+            let total = 2 + base.len() + chunks.iter().map(Vec::len).sum::<usize>();
+            let mut out = (total as u16).to_le_bytes().to_vec();
+            out.extend_from_slice(&base);
+            for c in chunks {
+                out.extend_from_slice(&c);
+            }
+            out
+        }
+    }
+}
+
+fn sum8(b: &[u8]) -> u8 {
+    b.iter().fold(0u8, |a, x| a.wrapping_add(*x))
+}
+
+/// LZH 파일을 만든다(끝에 0 바이트).
+pub fn lzh(entries: &[L]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for l in entries {
+        let body = l.body.clone().unwrap_or_else(|| l.data.clone());
+        out.extend_from_slice(&lzh_header(l, body.len()));
+        out.extend_from_slice(&body);
+    }
+    out.push(0);
+    out
+}
+
+/// 비트 단위 기록기(상위 비트 먼저).
+#[derive(Default)]
+pub struct Bits {
+    bytes: Vec<u8>,
+    used: u32,
+}
+
+impl Bits {
+    pub fn put(&mut self, value: u32, n: u32) {
+        for i in (0..n).rev() {
+            if self.used.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            if (value >> i) & 1 == 1 {
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= 0x80 >> (self.used % 8);
+            }
+            self.used += 1;
+        }
+    }
+    pub fn finish(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+/// `-lh5-` 본문: 기호가 하나뿐인 트리는 부호 길이가 0비트라, 블록 하나(65,535 기호 × 길이 256 일치)가 7바이트 안에서
+/// 16,776,960바이트(공백)로 풀린다. 압축 폭탄·디코더 시험용.
+pub fn lh5_zero_bit_blocks(blocks: usize) -> Vec<u8> {
+    let mut b = Bits::default();
+    for _ in 0..blocks {
+        b.put(0xFFFF, 16); // 블록 기호 수
+        b.put(0, 5); // 코드 길이 트리: 기호 하나
+        b.put(0, 5);
+        b.put(0, 9); // 문자·길이 트리: 기호 하나(509 = 길이 256 일치)
+        b.put(509, 9);
+        b.put(0, 4); // 위치 트리: 기호 하나(0 = 거리 1)
+        b.put(0, 4);
+    }
+    b.finish()
+}
+/// `lh5_zero_bit_blocks` 블록 하나가 풀리는 바이트 수.
+pub const LH5_BLOCK_OUT: u64 = 65_535 * 256;
+
+// ---- M16: CAB ----
+
+/// CAB 폴더의 압축 방식.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CabMethod {
+    None,
+    MsZip,
+    /// LZX: 32 KiB 프레임마다 무압축 블록 하나(손으로 쓴 비트열, 창 32 KiB).
+    Lzx,
+}
+
+/// CAB 항목 하나(한 폴더 안에 이어 놓인다).
+#[derive(Clone)]
+pub struct C {
+    pub name: Vec<u8>,
+    pub data: Vec<u8>,
+    /// 몇 번째 폴더에 들어가는가(폴더 번호는 0부터 빠짐없이).
+    pub folder: u16,
+    /// 헤더에 거짓으로 적을 크기·폴더 안 위치.
+    pub lie_size: Option<u32>,
+    pub lie_offset: Option<u32>,
+}
+
+impl C {
+    pub fn new(name: &str, data: &[u8]) -> Self {
+        Self::raw(name.as_bytes(), data)
+    }
+    pub fn raw(name: &[u8], data: &[u8]) -> Self {
+        Self {
+            name: name.to_vec(),
+            data: data.to_vec(),
+            folder: 0,
+            lie_size: None,
+            lie_offset: None,
+        }
+    }
+    pub fn in_folder(mut self, folder: u16) -> Self {
+        self.folder = folder;
+        self
+    }
+}
+
+/// CAB의 CFDATA 검사합(4바이트씩 XOR, 남는 1~3바이트는 위쪽 바이트부터 채운다).
+pub fn cab_checksum(data: &[u8]) -> u32 {
+    let mut c = 0u32;
+    let (words, rest) = data.as_chunks::<4>();
+    for w in words {
+        c ^= u32::from_le_bytes(*w);
+    }
+    let mut last = 0u32;
+    match rest {
+        [a, b, d] => last = u32::from(*a) << 16 | u32::from(*b) << 8 | u32::from(*d),
+        [a, b] => last = u32::from(*a) << 8 | u32::from(*b),
+        [a] => last = u32::from(*a),
+        _ => {}
+    }
+    c ^ last
+}
+
+/// LZX 프레임 하나(무압축 블록): 첫 프레임만 E8 표지 비트가 있다.
+fn lzx_frame(raw: &[u8], first: bool) -> Vec<u8> {
+    let mut b = Bits::default();
+    if first {
+        b.put(0, 1); // E8 변환 없음
+    }
+    b.put(3, 3); // 블록 종류 3 = 무압축
+    b.put(raw.len() as u32, 24);
+    let mut bytes = b.finish();
+    // 비트열을 16비트 단어 경계까지 채운다(단어는 리틀엔디언, 단어 안은 위쪽 비트부터).
+    if bytes.len() % 2 == 1 {
+        bytes.push(0);
+    }
+    let mut out = Vec::new();
+    for w in bytes.chunks(2) {
+        out.extend_from_slice(&[w[1], w[0]]);
+    }
+    for _ in 0..3 {
+        out.extend_from_slice(&1u32.to_le_bytes()); // R0·R1·R2
+    }
+    out.extend_from_slice(raw);
+    if raw.len() % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+/// 폴더 안 풀린 바이트를 방식에 맞게 CFDATA 블록(압축 본문, 풀린 크기)들로 만든다.
+fn cab_blocks(folder: &[u8], method: CabMethod) -> Vec<(Vec<u8>, u16)> {
+    let step = if method == CabMethod::None {
+        60_000
+    } else {
+        32_768
+    };
+    let mut out = Vec::new();
+    for (i, raw) in folder.chunks(step).enumerate() {
+        let body = match method {
+            CabMethod::None => raw.to_vec(),
+            CabMethod::MsZip => {
+                // 최대 압축: 폭탄 시험이 1:200을 확실히 넘도록(공격자는 가장 작게 만든다).
+                let mut e =
+                    flate2::write::DeflateEncoder::new(b"CK".to_vec(), flate2::Compression::best());
+                e.write_all(raw).unwrap();
+                e.finish().unwrap()
+            }
+            CabMethod::Lzx => lzx_frame(raw, i == 0),
+        };
+        out.push((body, raw.len() as u16));
+    }
+    out
+}
+
+/// 폴더마다 파일을 이어 담은 CAB을 만든다. `csum`이 `Some`이면 모든 CFDATA 검사합 칸에 그 값을 쓴다(`Some(0)` = 검사 안 함,
+/// `None` = 올바른 값).
+pub fn cab(entries: &[C], method: CabMethod, csum: Option<u32>) -> Vec<u8> {
+    let nfolders = entries.iter().map(|c| c.folder).max().map_or(1, |m| m + 1);
+    let ctype: u16 = match method {
+        CabMethod::None => 0,
+        CabMethod::MsZip => 1,
+        CabMethod::Lzx => 3 | (15 << 8),
+    };
+    // 폴더별 풀린 바이트와 파일의 폴더 안 위치.
+    let mut folders: Vec<Vec<u8>> = vec![Vec::new(); usize::from(nfolders)];
+    let mut offsets = Vec::new();
+    for c in entries {
+        let f = &mut folders[usize::from(c.folder)];
+        offsets.push(f.len() as u32);
+        f.extend_from_slice(&c.data);
+    }
+    let files_len: usize = entries.iter().map(|c| 16 + c.name.len() + 1).sum();
+    let coff_files = 36 + 8 * usize::from(nfolders);
+    let data_at = coff_files + files_len;
+    let mut folder_recs = Vec::new();
+    let mut data = Vec::new();
+    for f in &folders {
+        let blocks = cab_blocks(f, method);
+        le32(&mut folder_recs, data_at as u32 + data.len() as u32);
+        le16(&mut folder_recs, blocks.len() as u16);
+        le16(&mut folder_recs, ctype);
+        for (body, unc) in blocks {
+            let sum = csum.unwrap_or_else(|| {
+                cab_checksum(&body) ^ (body.len() as u32 | u32::from(unc) << 16)
+            });
+            le32(&mut data, sum);
+            le16(&mut data, body.len() as u16);
+            le16(&mut data, unc);
+            data.extend_from_slice(&body);
+        }
+    }
+    let total = data_at + data.len();
+    let mut out = b"MSCF".to_vec();
+    le32(&mut out, 0);
+    le32(&mut out, total as u32);
+    le32(&mut out, 0);
+    le32(&mut out, coff_files as u32);
+    le32(&mut out, 0);
+    out.extend_from_slice(&[3, 1]); // 버전 1.3
+    le16(&mut out, nfolders);
+    le16(&mut out, entries.len() as u16);
+    le16(&mut out, 0); // 플래그
+    le16(&mut out, 0x1234);
+    le16(&mut out, 0);
+    out.extend_from_slice(&folder_recs);
+    for (c, off) in entries.iter().zip(&offsets) {
+        le32(&mut out, c.lie_size.unwrap_or(c.data.len() as u32));
+        le32(&mut out, c.lie_offset.unwrap_or(*off));
+        le16(&mut out, c.folder);
+        le16(&mut out, 0x5A21); // 날짜
+        le16(&mut out, 0x6000); // 시각
+        le16(&mut out, 0x20); // 속성(UTF-8 이름 표지 없음)
+        out.extend_from_slice(&c.name);
+        out.push(0);
+    }
+    out.extend_from_slice(&data);
+    out
+}
+
+/// 폴더 하나에 32 KiB 0 블록(MSZIP, 최대 압축) `blocks`개를 담고 `files`(이름, 선언 크기, 선언 폴더 안 위치)를 적은 CAB.
+/// 풀린 크기를 메모리에 만들지 않고도 폴더 앞쪽을 많이 풀게 하는 입력이다(블록 65,535개 = 풀면 약 2 GiB). CFDATA 검사합은 0.
+pub fn cab_zero_folder(blocks: u16, files: &[(&str, u32, u32)]) -> Vec<u8> {
+    let zeros = vec![0u8; 32_768];
+    let body = cab_blocks(&zeros, CabMethod::MsZip).pop().unwrap().0;
+    let files_len: usize = files.iter().map(|(n, _, _)| 16 + n.len() + 1).sum();
+    let coff_files = 36 + 8;
+    let data_at = coff_files + files_len;
+    let block_len = 8 + body.len();
+    let total = data_at + block_len * usize::from(blocks);
+    let mut out = b"MSCF".to_vec();
+    le32(&mut out, 0);
+    le32(&mut out, total as u32);
+    le32(&mut out, 0);
+    le32(&mut out, coff_files as u32);
+    le32(&mut out, 0);
+    out.extend_from_slice(&[3, 1]);
+    le16(&mut out, 1);
+    le16(&mut out, files.len() as u16);
+    le16(&mut out, 0);
+    le16(&mut out, 0x1234);
+    le16(&mut out, 0);
+    le32(&mut out, data_at as u32);
+    le16(&mut out, blocks);
+    le16(&mut out, 1);
+    for (name, size, off) in files {
+        le32(&mut out, *size);
+        le32(&mut out, *off);
+        le16(&mut out, 0);
+        le16(&mut out, 0x5A21);
+        le16(&mut out, 0x6000);
+        le16(&mut out, 0x20);
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+    }
+    for _ in 0..blocks {
+        le32(&mut out, 0);
+        le16(&mut out, body.len() as u16);
+        le16(&mut out, 32_768);
+        out.extend_from_slice(&body);
+    }
     out
 }

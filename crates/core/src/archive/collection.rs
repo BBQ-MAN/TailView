@@ -73,10 +73,7 @@ impl ArchiveCollection {
     /// `UnsupportedArchive`. 이미지가 하나도 없으면 `NotFound`(2단계 중첩만 있으면 `NestedTooDeep`).
     pub fn open(path: &Path, enc: NameEncoding, cancel: &CancelToken) -> Result<Self, ViewerError> {
         if archive_hint(path) == Some(ArchiveHint::Unsupported) {
-            return Err(ViewerError::new(
-                ErrorKind::UnsupportedArchive,
-                "unsupported archive type",
-            ));
+            return Err(super::unsupported_by_extension(path));
         }
         if is_rejected_path(path) {
             return Err(ViewerError::new(ErrorKind::BadPath, "path not allowed"));

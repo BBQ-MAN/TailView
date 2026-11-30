@@ -32,6 +32,9 @@ fn limits_match_the_threat_model_table() {
     assert_eq!(MAX_NEST_DEPTH, 1);
     assert_eq!(SEVENZ_MAX_DICT, 256 * 1024 * 1024);
     assert_eq!(SEVENZ_MAX_BLOCK, 1024 * 1024 * 1024);
+    // M16: ZIPX PPMd 메모리 상한(헤더 최대 256 MiB의 절반), LZH 머리 하나를 읽는 예산.
+    assert_eq!(ZIPX_MAX_PPMD_MEM, 128 * 1024 * 1024);
+    assert_eq!(super::super::lzh::LZH_HEADER_MAX, 1024 * 1024);
     assert_eq!(WORK_TIME, Duration::from_secs(10));
     assert_eq!(PREFETCH_MAX_BYTES, 256 * 1024 * 1024);
 }
@@ -686,27 +689,14 @@ fn cancelling_while_the_7z_header_is_read_stops_before_the_entry_loop_builds_the
 
 // ---- xz 사전·zstd 창 한도 ----
 
-/// 사전 코드 `dict_code`(LZMA2 속성)를 선언하는 xz 스트림 머리와 첫 블록 머리(본문은 없다).
-fn xz_declaring_dict(dict_code: u8) -> Vec<u8> {
-    let crc = |b: &[u8]| {
-        let mut c = flate2::Crc::new();
-        c.update(b);
-        c.sum().to_le_bytes()
-    };
-    let mut out = vec![0xFD, b'7', b'z', b'X', b'Z', 0x00, 0x00, 0x04];
-    out.extend_from_slice(&crc(&[0x00, 0x04]));
-    // 블록 머리: 크기 바이트(12바이트 = 2), 플래그(필터 1개), 필터 LZMA2(0x21)·속성 1바이트·사전 코드, 패딩, CRC32.
-    let block = [0x02, 0x00, 0x21, 0x01, dict_code, 0x00, 0x00, 0x00];
-    out.extend_from_slice(&block);
-    out.extend_from_slice(&crc(&block));
-    out.extend_from_slice(&[0x00]); // LZMA2 끝
-    out
-}
-
 #[test]
 fn an_xz_declaring_a_dictionary_over_256_mib_is_refused_but_a_small_one_is_not() {
     // 코드 24 = 16 MiB(통과: 본문이 없어 잘림 오류일 뿐 폭탄이 아니다), 32 = 256 MiB(상한 정확히), 33 = 384 MiB(거부).
-    let kind = |code: u8| archive_list(&xz_declaring_dict(code)).err().map(|e| e.kind);
+    let kind = |code: u8| {
+        archive_list(&mk::xz_declaring_dict(code))
+            .err()
+            .map(|e| e.kind)
+    };
     assert_ne!(kind(24), Some(ErrorKind::ArchiveBomb));
     assert_eq!(kind(33), Some(ErrorKind::ArchiveBomb));
     assert_eq!(kind(40), Some(ErrorKind::ArchiveBomb));

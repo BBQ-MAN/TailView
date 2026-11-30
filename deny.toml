@@ -17,6 +17,8 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: 위와 같음" },
     # M9c(D-119·D-152): AVIF(기능 `avif`, rav1d 경유).
     { id = "RUSTSEC-2024-0436", reason = "paste unmaintained: rav1d 경유 빌드 시간 proc-macro, 취약점 아님(AVIF 기능, D-119)" },
+    # M16(D-249·D-264): LZH(delharc) 경유.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained: delharc(LZH) 경유 전이 의존성(헤더 시각 변환), 취약점 아님(M16, D-264)" },
 ]
 
 [licenses]
@@ -33,6 +35,8 @@ exceptions = [
     { crate = "avif-parse", allow = ["MPL-2.0"] },
     # rav1d 경유. 퍼블릭 도메인 헌정이라 제약 없음.
     { crate = "to_method", allow = ["CC0-1.0"] },
+    # M16(D-251): ZIPX의 PPMd(zip 기능 `ppmd`). 7-Zip PPMd 포팅, CC0-1.0 OR MIT-0(퍼블릭 도메인 헌정이라 제약 없음).
+    { crate = "ppmd-rust", allow = ["CC0-1.0"] },
 ]
 
 [licenses.private]

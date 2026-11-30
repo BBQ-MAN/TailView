@@ -5,9 +5,13 @@ use super::*;
 use crate::collection::Collection;
 use crate::error::ErrorKind;
 
+mod cab;
 mod concurrency;
 mod hostile;
+mod lzh;
+mod m16;
 mod opened;
+mod zipx;
 
 /// 항목 `i`의 내용: 서로 다르고 길이도 다르다(바뀌어 읽히면 잡힌다).
 fn body(i: usize) -> Vec<u8> {
@@ -148,12 +152,12 @@ fn unsupported_formats_end_with_the_unsupported_archive_error() {
     rar.resize(600, 0);
     let mut bz2 = b"BZh91AY&SY".to_vec();
     bz2.resize(600, 1);
-    let mut cab = b"MSCF\0\0\0\0".to_vec();
-    cab.resize(600, 2);
+    let mut iso = vec![0u8; 600];
+    iso[..5].copy_from_slice(b"CD001");
     for (what, data) in [
         ("rar", rar),
         ("bz2", bz2),
-        ("cab", cab),
+        ("iso", iso),
         ("empty", Vec::new()),
         ("text", b"hello world".to_vec()),
         ("png", crate::testutil::png(2, 2)),
@@ -178,7 +182,7 @@ fn extension_hints_know_supported_unsupported_and_plain_images() {
     use std::path::Path;
     for ok in [
         "a.zip", "a.CBZ", "a.7z", "a.cb7", "a.tar", "a.tgz", "a.txz", "a.tzst", "a.zst",
-        "a.tar.gz", "a.tar.xz",
+        "a.tar.gz", "a.tar.xz", "a.zipx", "a.lzh", "a.LHA", "a.cab",
     ] {
         assert_eq!(
             archive_hint(Path::new(ok)),
@@ -186,16 +190,7 @@ fn extension_hints_know_supported_unsupported_and_plain_images() {
             "{ok}"
         );
     }
-    for bad in [
-        "a.rar",
-        "a.cbr",
-        "a.tbz",
-        "a.tar.bz2",
-        "a.lzh",
-        "a.cab",
-        "a.iso",
-        "a.egg",
-    ] {
+    for bad in ["a.rar", "a.cbr", "a.tbz", "a.tar.bz2", "a.iso", "a.egg"] {
         assert_eq!(
             archive_hint(Path::new(bad)),
             Some(ArchiveHint::Unsupported),
@@ -205,4 +200,90 @@ fn extension_hints_know_supported_unsupported_and_plain_images() {
     for other in ["a.png", "a.gz", "a.xz", "a", "", "dir/"] {
         assert_eq!(archive_hint(Path::new(other)), None, "{other}");
     }
+}
+
+/// 지원하지 않는 형식은 그 이름을 안내에 넣는다("RAR 형식은 아직 지원하지 않습니다").
+fn unsupported_name_of(data: &[u8]) -> Option<String> {
+    let e = archive_list(data).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::UnsupportedArchive);
+    e.detail
+        .strip_prefix(crate::error::UNSUPPORTED_FORMAT_PREFIX)
+        .map(str::to_owned)
+}
+
+#[test]
+fn unsupported_formats_are_named_by_their_magic_bytes() {
+    let pad = |mut v: Vec<u8>| {
+        v.resize(600, 0x11);
+        v
+    };
+    let mut ace = vec![0u8; 7];
+    ace.extend_from_slice(b"**ACE**");
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("RAR", pad(b"Rar!\x1a\x07\x00".to_vec())),
+        ("RAR", pad(b"Rar!\x1a\x07\x01\x00".to_vec())),
+        ("bz2", pad(b"BZh91AY&SY".to_vec())),
+        ("ACE", pad(ace)),
+        ("ARJ", pad(vec![0x60, 0xEA, 0x2C, 0x00])),
+        ("ALZ", pad(b"ALZ\x01".to_vec())),
+        ("EGG", pad(b"EGGA".to_vec())),
+        ("ZPAQ", pad(b"7kSt".to_vec())),
+    ];
+    for (name, data) in cases {
+        assert_eq!(unsupported_name_of(&data).as_deref(), Some(name), "{name}");
+    }
+    // 이름을 모르는 형식은 이름 없는 안내(기존 문구)다.
+    assert_eq!(unsupported_name_of(b"hello world, plain text"), None);
+    assert_eq!(unsupported_name_of(&crate::testutil::png(2, 2)), None);
+}
+
+#[test]
+fn unsupported_formats_without_a_magic_are_named_by_the_file_extension() {
+    // ISO·UDF는 머리 512바이트에 표지가 없다(표지가 0x8001). 확장자로 이름을 안다.
+    let d = crate::testutil::TempDir::new();
+    for (file, name) in [
+        ("disc.iso", "ISO"),
+        ("disc.udf", "UDF"),
+        ("book.cbr", "RAR"),
+        ("x.tbz2", "bz2"),
+        ("x.cba", "ACE"),
+        ("old.arj", "ARJ"),
+        ("a.egg", "EGG"),
+        ("a.alz", "ALZ"),
+        ("a.zpaq", "ZPAQ"),
+    ] {
+        let p = d.write(file, &[0x42; 700]);
+        let e = ArchiveCollection::open(&p, NameEncoding::Auto, &crate::CancelToken::default())
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::UnsupportedArchive, "{file}");
+        assert_eq!(
+            e.detail,
+            format!("{}{name}", crate::error::UNSUPPORTED_FORMAT_PREFIX),
+            "{file}"
+        );
+    }
+    // 확장자가 압축이 아니거나 모르면 이름이 없다.
+    let p = d.write("notes.zip", &[0x42; 700]);
+    let e = ArchiveCollection::open(&p, NameEncoding::Auto, &crate::CancelToken::default())
+        .unwrap_err();
+    assert!(
+        !e.detail
+            .starts_with(crate::error::UNSUPPORTED_FORMAT_PREFIX)
+    );
+    // 확장자만으로 지원 밖이라 알면 파일을 열지 않는다(.rar인데 ZIP이어도 안내로 끝난다).
+    let z = d.write("really.rar", &mk::zip(&[Z::new("a.png", b"AAA")]));
+    let e = ArchiveCollection::open(&z, NameEncoding::Auto, &crate::CancelToken::default())
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::UnsupportedArchive);
+    // 반대로 이름이 .zip인 RAR은 내용(매직)으로 이름을 안다.
+    let r = d.write(
+        "fake.zip",
+        &[b"Rar!\x1a\x07\x00".as_slice(), &[0u8; 100]].concat(),
+    );
+    let e = ArchiveCollection::open(&r, NameEncoding::Auto, &crate::CancelToken::default())
+        .unwrap_err();
+    assert_eq!(
+        e.detail,
+        format!("{}RAR", crate::error::UNSUPPORTED_FORMAT_PREFIX)
+    );
 }
