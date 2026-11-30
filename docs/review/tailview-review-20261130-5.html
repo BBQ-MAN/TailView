@@ -1,0 +1,65 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>꼬리뷰(tailview) 검토 보고서 2026-11-30(7회차)</title><style>body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:980px;margin:24px auto;padding:0 16px;line-height:1.6;color:#222}
+h1{font-size:26px}h2{border-bottom:2px solid #2f4a7a;padding-bottom:4px;margin-top:40px}h3{margin-top:24px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background:#fff}th,td{border:1px solid #ddd;padding:6px;vertical-align:top;text-align:left}th{background:#eef1f8}
+.lead{font-size:17px;font-weight:600}.ok{color:#1b6b3a;font-weight:700}.warn{color:#9a4b00;font-weight:700}code{background:#eee;padding:0 3px;border-radius:3px}nav a{margin-right:12px}</style></head><body>
+<h1>꼬리뷰(tailview) — 사용자 검토 보고서 (2026-11-30, 7회차)</h1>
+<p>대상: 황일현 님. 범위: <b>M13(일괄 변환·명령줄 도구) → M14(슬라이드쇼·키오스크) → M15(설정·단축키 사용자 지정·OS 통합)</b>. 마일스톤마다 <b>재평가 PASS 뒤에만 로컬 커밋</b>했다(push는 하지 않았다). M12(HDR 출력)·M10(HEIC·CLIP)은 지시대로 하지 않았다. 사용자 판단 대기 항목은 잠정안 그대로 두었고 AVIF·SVG는 기본 꺼짐이다.</p>
+<nav><a href="#s1">1 요약</a><a href="#s2">2 결정 대기</a><a href="#s3">3 만든 것</a><a href="#s4">4 검증</a><a href="#s5">5 실기기</a><a href="#s6">6 다음 단계</a></nav>
+
+<h2 id="s1">1. 요약</h2>
+<p class="lead">시작 때 <span class="ok">./verify.sh 통과</span>, 마일스톤마다 <code>./verify.sh --windows</code> 통과 확인 뒤 커밋. M13 <span class="ok">PASS 8.35 → 재평가 8.78</span>, M14 <span class="ok">PASS 7.85 → 8.58</span>, M15 <span class="ok">PASS 7.5 → 8.1</span>.</p>
+<ul>
+<li><b>M13 일괄 변환:</b> 코어 <code>convert</code>(egui 무관) + 새 크레이트 <code>tailview-cli</code> + 대화상자(Cmd/Ctrl+Shift+E). 출력=입력은 모든 정책에서 거부(같은 경로·심볼릭·하드 링크·대소문자·<code>a/../b</code>), 충돌 기본 건너뜀, 원자 쓰기, 디스크 부족·권한 오류는 그 항목만 실패하고 같은 오류 5연속이면 중단, 취소 뒤 임시 파일 0, 병렬 1·N 결과가 바이트 단위로 같음. 원본 삭제는 기본 꺼짐이고 쓰기·재읽기·크기 검증을 통과하고 <b>정보 손실 노트(첫 프레임만·첫 쪽만·투명 합성 등)가 없을 때만</b> 휴지통. 변이 시험 8/8을 평가자가 잡음. P11(24 MP JPEG 20장, N=9): JPEG 9.3·PNG 8.1·WebP(무손실) 13.2 장/초(바쁜 기계 1회, 잠정 목표 충족).</li>
+<li><b>M14 슬라이드쇼·키오스크:</b> 주입 시계 타이머(디코드 중 정지, 사용자 이동 시 재시작, 큰 시간 점프에서 한 번만 넘김), 간격 0.1~600초·숫자 1~9 단축·반복·무작위·애니메이션 한 바퀴 대기, 진행 막대, 명령줄 <code>--slideshow --interval --kiosk --random --no-loop</code>. 키오스크는 <b>허용 목록 하나(<code>kiosk::allows</code>)</b>가 키·메뉴·제어 채널·끌어 놓기·열기 입구를 모두 거르고(거부 기본, 허용은 정확히 6개, 표 전체 순회 시험), 설정·북마크·섬네일 캐시를 쓰지 않는다. 화면 보호기·디스플레이 잠자기는 macOS <code>caffeinate -d -i</code>로 막고 실제 앱에서 <code>pmset</code>으로 확인.</li>
+<li><b>M15 설정·단축키·OS 통합:</b> 키맵(충돌·예약 키 검사, 끄기·초기화, 환경 설정 "단축키" 탭), 설정 내보내기·가져오기(검증 먼저·한 번에 적용·디스크 원본 바이트 백업, 위험·개인정보 값은 가져와도 켜지지 않음), OS 통합 <b>생성물만</b>(Windows HKCU <code>.reg</code> 설치·제거, macOS Info.plist·"변환…" Quick Action — 실제 레지스트리·LaunchServices는 건드리지 않음), #A9 확장자 목록, <code>--pos/--size/--renderer</code>·창 위치 복원, <code>--옵션=값</code> 꼴.</li>
+<li><span class="warn">알려야 할 사고·부작용(정직하게):</span>
+  <ol>
+  <li>M13 UI 시험 하나가 <b>실제 사용자 휴지통</b>을 썼다(평가자가 발견). 고치기 전 verify를 돌릴 때마다 <code>a.png</code>가 휴지통에 쌓였을 수 있고, 평가자도 픽스처 몇 개(<code>tv-eval-*</code>)를 일부러 휴지통에 보냈다 → <b>휴지통을 열어 해당 파일을 비워도 된다.</b> 수정: 시험 빌드에서 실제 휴지통을 부르면 실패하는 <code>ForbiddenTrash</code>.</li>
+  <li>M15 보안 리뷰어가 <code>tailview --pos=…</code>를 <code>TAILVIEW_SETTINGS_DIR</code> 없이 돌려(당시 <code>--옵션=값</code> 미지원이라 창이 열림) <b>실제 설정 파일 <code>~/Library/Application Support/tailview/settings.txt</code>가 16:11에 다시 써졌다</b>(창 위치 <code>417,93</code>·M15 키가 추가됨, 기존 줄은 남은 것으로 보임, 백업 없음). 설정이 이상하면 이 파일을 확인하라. 원인(<code>--옵션=값</code> 미지원)은 D-243에서 고쳤고 시험이 실제 설정 폴더를 쓰면 실패하는 방어가 있다.</li>
+  <li>생성자가 <code>pkill -f verify.sh</code>를 한 번 써서 <b>다른 프로젝트의 verify가 돌고 있었다면 같이 끊겼을 수 있다</b>. 이후 프롬프트에 금지를 넣었다. 생성자가 <code>/tmp/null</code>, 제가 <code>/tmp/null_unused</code>(둘 다 0바이트, 리다이렉트 실수)를 만들었다가 지웠다.</li>
+  <li>임시 폴더는 <code>target/eval-tmp/</code>에만 만들고 이번 회차 것은 지웠다. 출처가 불확실한 <code>target/eval-tmp/svg-ext</code>(4 KB)와 <code>target/bench-tmp</code>(144 KB)는 그대로 두었다.</li>
+  </ol></li>
+<li>리뷰 구성(예산 때문): M13은 보안(sonnet)+Rust 리뷰, M14는 Rust 리뷰(키오스크 우회 점검 포함, 별도 보안 리뷰 없음), M15는 보안·Rust 합동 리뷰 한 번. 재평가는 수정한 항목 중심(전 범위 아님), M14·M15 재평가에서는 평가자가 verify를 돌리지 않고 제가 직접 돌렸다.</li>
+</ul>
+
+<h2 id="s2">2. 결정 대기 (추천안은 잠정 채택해 진행함, 전부 <code>docs/decisions.md</code>)</h2>
+<table><tr><th>ID</th><th>항목</th><th>채택안 / 추천</th><th>되돌리는 비용</th></tr>
+<tr><td>D-199</td><td><b>AVIF·손실 WebP·"WebP 선명한 YUV" 출력</b></td><td>미도입(rav1e 또는 libwebp 같은 새 의존성이 필요). 추천: 필요하면 <code>codec-license-analyst</code> 판정 뒤 AVIF 인코더부터. TIFF 여러 쪽 분리·HDR→HDR AVIF·HEIC·CLIP 변환은 디코더·M10 의존이라 함께 이월.</td><td>낮음(출력 포맷 목록 한 곳)</td></tr>
+<tr><td>D-206·D-209</td><td>변환 대화상자 기본값, 제어 채널의 변환</td><td>기본 형식 PNG(JPEG 기본이면 "원본 옆"이 전부 같은 파일로 거부됨), 입력은 현재 목록. 제어 채널(<code>control</code> 빌드만)이 파일 쓰기를 시킬 수 있게 됐으나 원본 삭제·덮어쓰기는 원격 불가. <b>이는 오케스트레이터 지시이지 사용자 확정이 아니다</b>(D-43 방침과 다름).</td><td>낮음</td></tr>
+<tr><td>D-204</td><td>CLI Ctrl+C 취소</td><td>새 의존성·unsafe 없이 불가해 대체: 시작 시 10분 지난 <code>.tailview-tmp-*</code> 청소. 중단하면 임시 파일이 남을 수 있다(재현됨).</td><td>낮음</td></tr>
+<tr><td>D-225~D-235</td><td>키오스크 종료·일시정지 키, 키 선점</td><td>종료 = Esc 2초 길게 또는 Ctrl+Shift+Q(macOS는 Cmd+Shift+Q가 OS 로그아웃이라 <b>Alt+Shift+Q</b> 추가 — Option+Shift+Q가 앱에 오는지 미확인), 일시정지 = Space. 재생 중 숫자 1~9·Space가 보기 처리 단계 키보다 먼저 걸린다. 키오스크 일시정지는 영원히 이어진다(이월). OS 수준 키(Cmd+Q·Cmd+Tab·Win)는 못 막는다.</td><td>낮음</td></tr>
+<tr><td>D-236~D-246</td><td>설정 가져오기 정책·OS 통합</td><td>개인정보·안전 영향 값(최근 기록·디스크 섬네일 캐시·EXIF 복사 켜기)은 가져와도 현재 값 유지, 편집기·보관함 경로는 아예 안 가져옴, 미리보기 대화상자는 없음. <code>.reg</code>는 "열기 방법 후보 등록"만(기본 앱 지정은 Windows가 사용자 선택 요구). 이월: 마우스 단축키·Windows <code>.lnk</code>·#D2 컨트롤 바 자동 숨김·#D10 효과음·#K9·#K10·#N4·#N5(R2).</td><td>낮음</td></tr>
+<tr><td>D-152·D-158·D-178·D-179·D-195</td><td>AVIF·SVG 켜기(6회차에서 이어짐)</td><td>기본 꺼짐 유지. 변환 경로도 기능을 켠 빌드에서 SVG·AVIF 입력은 CLI에서 거부, UI는 격리 경로(<code>default_isolation()</code>)를 쓴다(M13 보안 지적 반영).</td><td>-</td></tr>
+<tr><td>이전 보고서에서 이어짐</td><td>D-60·D-82·D-09(RAR)·D-39·D-40·D-31·D-07·D-114·D-95·D-84·D-113·D-123·D-116·D-143·D-165·D-168·D-170·D-21·D-20 + D-198 MEDIUM 6건</td><td>그대로 대기(이번에 건드리지 않음)</td><td>-</td></tr></table>
+
+<h2 id="s3">3. 만든 것 (커밋 3개 + 이 보고서)</h2>
+<table><tr><th>커밋</th><th>내용</th></tr>
+<tr><td>ee309a1</td><td><b>M13</b>(D-199~D-218): <code>crates/core/src/convert/</code>(plan·item·run·encode·exif·task…), <code>crates/cli/</code>(<code>tailview-cli convert</code>, <code>--dry-run</code>·<code>--json</code>·종료 코드 0/1/2/3), UI 대화상자(<code>app/convert_*.rs</code>), 제어 채널 <code>convert.*</code>, 설정(<code>convert_presets</code>·마지막 옵션), 벤치 <code>bench_convert</code>(P11), 스크린샷 3장, 실기기 M13-01~13. 리뷰 수정 13건(원본 삭제 관문·임시 파일 청소 엄격 판정·Rename O(n²)·쓰기 권한 문구·제어 문자 이스케이프 등).</td></tr>
+<tr><td>c975f3f</td><td><b>M14</b>(D-219~D-235): <code>slideshow/</code>(타이머·설정·키오스크 허용 목록), <code>view/show.rs</code>, UI 진행 막대·상태 문구, 명령줄 플래그, 시험 약 100개, 스크린샷 2장, 실기기 M14-01~11. 수정 9건(재그리기 예약·<code>caffeinate -d</code>·키오스크 입구 일원화·설정 저장 필드 단위·허용 목록 전수 시험 등).</td></tr>
+<tr><td>692e9c0</td><td><b>M15</b>(D-236~D-246): <code>command/keybind.rs</code>, <code>settings/transfer.rs</code>, <code>os_integration.rs</code>(+골든), <code>collection/ext_rules.rs</code>, <code>placement.rs</code>, <code>tailview-cli os-integration</code>, 단축키 탭(<code>prefs_ui.rs</code>), <code>package-macos.sh</code>가 plist를 생성기로 만든다, 스크린샷 3장, 실기기 M15-01~10. 수정 8건 + FIFO 설정 파일 정지 1건.</td></tr>
+<tr><td>(이 보고서)</td><td><code>docs/review/tailview-review-20261130-5.html</code>, <code>docs/progress.md</code> 30행.</td></tr></table>
+
+<h2 id="s4">4. 검증</h2>
+<table><tr><th>항목</th><th>명령·결과</th></tr>
+<tr><td>시작 기준</td><td><code>./verify.sh</code> 통과(트리 깨끗, 3faead2)</td></tr>
+<tr><td>M13</td><td>평가 1회차 8.35 → 보안 HIGH 1·MED 3, Rust HIGH 1 → 수정 → 재평가 8.78. 변이 8/8 포착, 실제 디스크 가득(hdiutil 3 MB 볼륨) 시험, 퍼징 200,000건 패닉 0. 기본 빌드 코어 1,495·UI 348·CLI 45+8.</td></tr>
+<tr><td>M14</td><td>평가 1회차 7.85 → Rust HIGH 2 → 수정 → 재평가 8.58. 허용 목록 변이(<code>MetaOpenMap</code>·<code>Delete</code> 추가) 포착, 실제 앱에서 진행 막대 끈 폴더 4바퀴 연속 넘김·유휴 CPU 0.4~0.9%. verify 전체 4,192건.</td></tr>
+<tr><td>M15</td><td>평가 1회차 7.5 → 보안·Rust MED 4 → 수정 → 재평가 8.1(+ 직접 수정 1건). 위조 검사값 가져오기 파일 300,000개 패닉 1종(<code>i32::MIN</code>, 수정), 적대 파일 14종·주입 9종·잘못된 인자 11종 실제 CLI 확인. 최종 <code>./verify.sh --windows</code> 통과, 전체 <b>4,383건</b>(코어 1,627·UI 413).</td></tr>
+<tr><td>한계</td><td><span class="warn">ARM64:</span> <code>verify.sh --windows</code>의 <code>winarm</code> 단계는 이 Mac에 <code>aarch64-pc-windows-msvc</code> 타깃이 없으면 건너뛰고 "ok"를 낸다 — 실제 컴파일은 확인되지 않았다. Windows는 전부 컴파일 확인뿐. 실제 키 입력(Space·숫자·Esc 2초·Ctrl+Shift+Q)과 화면 낭독기는 헤드리스 시험으로만 확인했다.</td></tr></table>
+
+<h2 id="s5">5. 실기기 확인 (개발 끝난 뒤 한 번에, <code>docs/checklists/device-checklist.md</code>)</h2>
+<ul>
+<li><b>M13-01~13:</b> 큰 실제 폴더 변환, Windows 긴 경로·휴지통·8.3 이름, 화면 보호기(Windows는 미구현), 읽기 전용·네트워크 폴더, 대화상자 폴더 선택·낭독기.</li>
+<li><b>M14-01~11:</b> 실제 전시 화면, <code>pmset -g assertions</code>(디스플레이 잠자기 막기), 다중 모니터, 장시간, Windows 절전, OS 키, Alt+Shift+Q 전달, 키오스크 Alt+F4 무시.</li>
+<li><b>M15-01~10:</b> <code>.reg</code> 등록·해제·되돌리기, Quick Action(<code>document.wflow</code> 형식), 서명된 번들 plist 변경, 단축키 IME·낭독기, 설정 가져오기, 창 복원 다중 모니터, 렌더러 전환.</li>
+</ul>
+
+<h2 id="s6">6. 다음 단계 (추천 순서)</h2>
+<ol>
+<li><b>휴지통과 설정 파일 확인</b>(1절 사고 1·2). 설정이 이상하면 알려 주세요.</li>
+<li>실기기 체크리스트(M1~M15) 확인 — 지금까지 awaiting-device가 쌓였다.</li>
+<li>사용자 판단: D-199(AVIF 인코더 도입 여부), D-206·D-209, 키오스크 종료 키(D-225), 이전 대기 항목 + D-195(AVIF·SVG 켜기 조건).</li>
+<li>다음 개발: R1 조사 → M12(HDR 출력, HDR 모니터 필요), D-21·D-123 결정 뒤 M10(HEIC·CLIP), R2(OS 썸네일 공급자·리모컨) → #N4·#N5, M16(압축 확장·플러그인). 이월 소소한 항목: #D2 컨트롤 바 자동 숨김, 마우스 단축키, ZWJ/ZWNJ 폴더 이름 허용(D-246 a), ARM64 실제 컴파일.</li>
+<li>push는 요청이 있을 때만 한다(지금 로컬 커밋만 있음).</li>
+</ol>
+</body></html>
