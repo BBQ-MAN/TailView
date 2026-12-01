@@ -46,7 +46,7 @@ getrandom = "0.4"
 libc = "0.2"
 # M4a 압축 읽기(D-46, tech-candidates 6절). 전부 순수 Rust 코덱만 켠다: zip의 기본 기능(zstd-sys·bzip2·aes)과
 # sevenz-rust2의 기본 기능(bzip2·ppmd·aes256·compress)은 끈다.
-zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = { version = "0.25", default-features = false }
 tar = { version = "0.4.46", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
