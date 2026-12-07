@@ -1,7 +1,7 @@
 """전수 목록(feature-inventory.md)의 항목 ID(#A1…)가 milestones.md에 모두 있는지 본다. 빠진 ID를 출력한다."""
 import re
 
-inv = open("docs/benchmark/feature-inventory.md", encoding="utf-8").read()
+inv = open("docs/feature-notes/feature-inventory.md", encoding="utf-8").read()
 ms = open("docs/design/milestones.md", encoding="utf-8").read()
 area, ids = None, []
 for line in inv.splitlines():

@@ -1,6 +1,6 @@
 ---
 name: imageviewer-orchestrator
-description: "이미지 뷰어 앱(Rust + egui/eframe wgpu, Windows·macOS, 한국어 UI 우선, 이름 꼬리보기(tailview))의 개발을 조율한다. ECC orch-* 파이프라인과 gan-style-harness(생성자-평가자 루프)를 이 앱에 맞게 감싼다. 단계: 명세(벤치마킹 조사) → 설계 → ECC 설계 검증 → 마일스톤 구현(TDD) → ECC 리뷰 → 검증 → 사용자 검토 보고. '개발 시작', '다음 마일스톤', 'M2 구현', '기능 추가', '버그 수정', '동작 변경', '리팩터링', '벤치마킹 다시', '포맷 추가', '라이브러리 재검토', '성능 측정', '검토 보고서', 앱 코드·docs 산출물의 '이어서', '수정', '보완' 요청에 쓴다. 단순 질문이나 한두 줄 수정은 직접 처리한다. .claude/ 하네스 파일 자체를 바꾸는 요청은 이 스킬이 아니라 직접 수정 후 CLAUDE.md 변경 이력에 적는다."
+description: "이미지 뷰어 앱(Rust + egui/eframe wgpu, Windows·macOS, 한국어 UI 우선, 이름 꼬리보기(tailview))의 개발을 조율한다. ECC orch-* 파이프라인과 gan-style-harness(생성자-평가자 루프)를 이 앱에 맞게 감싼다. 단계: 명세(기능 조사) → 설계 → ECC 설계 검증 → 마일스톤 구현(TDD) → ECC 리뷰 → 검증 → 사용자 검토 보고. '개발 시작', '다음 마일스톤', 'M2 구현', '기능 추가', '버그 수정', '동작 변경', '리팩터링', '포맷 추가', '라이브러리 재검토', '성능 측정', '검토 보고서', 앱 코드·docs 산출물의 '이어서', '수정', '보완' 요청에 쓴다. 단순 질문이나 한두 줄 수정은 직접 처리한다. .claude/ 하네스 파일 자체를 바꾸는 요청은 이 스킬이 아니라 직접 수정 후 CLAUDE.md 변경 이력에 적는다."
 ---
 
 # 이미지 뷰어 오케스트레이터
@@ -36,7 +36,7 @@ ECC 경로: `~/.claude/plugins/cache/ecc/ecc/2.2.3/` (사용자 범위 플러그
 
 | 역할 | 에이전트 | 비고 |
 |------|----------|------|
-| 벤치마킹 조사 | `benchmark-researcher` (프로젝트) | 클린룸 |
+| 기능 조사 | `feature-researcher` (프로젝트) | 기능 이름 수준 |
 | 코덱·라이선스 비교 | `codec-license-analyst` (프로젝트) | 결정 항목 기록 |
 | 계획·마일스톤 쪼개기 | `ecc:planner` | 얇은 수직 조각 |
 | 구조 설계 | `ecc:architect`, `ecc:code-architect` | 계층·데이터 흐름 |
@@ -60,7 +60,7 @@ ECC 에이전트에는 Skill 도구가 없을 수 있다. 프롬프트에 스킬
 
 1. 읽는다: `docs/plan.md`, `docs/design/milestones.md`(상태 열), `docs/decisions.md`, `_workspace/gan/`, 최신 `docs/review/*.html`.
 2. 시작 단계를 고른다.
-   - 벤치마킹 문서가 없거나 "벤치마킹 다시" → 1단계
+   - 기능 목록이 없거나 "기능 조사 다시" → 1단계
    - 설계 문서(`docs/design/architecture.md`) 갱신이 필요한 기능 추가 → 2단계
    - `docs/design/architecture.md` 머리의 `ECC 설계 검증:` 줄이 `미실시`거나 설계가 그 뒤 바뀜 → 3단계 먼저(끝나면 그 줄에 날짜·리뷰어를 적는다)
    - `todo` 마일스톤이 있고 선행이 `done`/`awaiting-device` → 4단계
@@ -73,9 +73,9 @@ ECC 에이전트에는 Skill 도구가 없을 수 있다. 프롬프트에 스킬
 | 2+3 설계·검증 | 1 + 리뷰 2 |
 | 4~6 마일스톤 하나 | 생성 1 + 평가 1 per 반복(최대 3회) + 리뷰 1~2 |
 
-## 1단계: 명세(벤치마킹 조사 포함)
+## 1단계: 명세(기능 조사 포함)
 
-- `benchmark-researcher`로 `docs/benchmark/` 갱신. 새 포맷·라이브러리가 걸리면 `codec-license-analyst`로 `docs/design/tech-candidates.md` 갱신. 둘은 한 메시지에서 병렬(2개 한도).
+- `feature-researcher`로 내부 기능 목록 갱신. 새 포맷·라이브러리가 걸리면 `codec-license-analyst`로 `docs/design/tech-candidates.md` 갱신. 둘은 한 메시지에서 병렬(2개 한도).
 - 결과로 `docs/plan.md`의 MVP·마일스톤 범위를 고친다. 바뀐 범위는 `docs/decisions.md`에 기록.
 
 ## 2단계: 설계
@@ -109,7 +109,7 @@ ECC 에이전트에는 Skill 도구가 없을 수 있다. 프롬프트에 스킬
 
 ## 자산(이미지)
 
-- 앱 아이콘 등: `codex exec --skip-git-repo-check -s workspace-write -C . "<영어 프롬프트>. Save ... as <name>.png"`. 글자·타사 로고 금지. 경쟁 앱 아이콘을 닮게 하지 않는다.
+- 앱 아이콘 등: `codex exec --skip-git-repo-check -s workspace-write -C . "<영어 프롬프트>. Save ... as <name>.png"`. 글자·타사 로고 금지.
 - 테스트 샘플 이미지: 코드로 생성(테스트 안에서 만들거나 스크립트). Codex 생성은 사진 같은 샘플이 꼭 필요할 때만.
 - 모든 자산은 `docs/assets.md`에 파일·방법(코드/Codex)·프롬프트·날짜를 적는다.
 

@@ -34,9 +34,9 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background
 <h3>하네스 (ECC 기반)</h3>
 <table><tr><th>종류</th><th>이름</th><th>역할</th></tr>
 <tr><td>스킬</td><td><code>imageviewer-orchestrator</code></td><td>ECC orch-*(build-mvp·add-feature·fix-defect·change-feature·refine-code)와 gan-style-harness를 감싼 7단계 조율. 사용자 상시 방침 반영</td></tr>
-<tr><td>스킬</td><td><code>viewer-engineering-rules</code></td><td>계층, Never crash, 입력 상한 표, 캐시·프리페치, i18n, 라이선스·클린룸</td></tr>
+<tr><td>스킬</td><td><code>viewer-engineering-rules</code></td><td>계층, Never crash, 입력 상한 표, 캐시·프리페치, i18n, 라이선스·자산</td></tr>
 <tr><td>스킬</td><td><code>viewer-verify</code></td><td>verify.sh, 헤드리스 스모크, 벤치, 실기기 체크리스트</td></tr>
-<tr><td>에이전트</td><td><code>benchmark-researcher</code>, <code>codec-license-analyst</code>, <code>viewer-evaluator</code></td><td>벤치마킹(클린룸), 라이브러리·라이선스 판정, 네이티브 앱 GAN 평가자</td></tr>
+<tr><td>에이전트</td><td><code>feature-researcher</code>, <code>codec-license-analyst</code>, <code>viewer-evaluator</code></td><td>기능 조사, 라이브러리·라이선스 판정, 네이티브 앱 GAN 평가자</td></tr>
 <tr><td>훅</td><td>PreToolUse <code>guard-readonly-refs.sh</code></td><td>deckcraft·Timemore·JLPT·ECC 캐시 쓰기 차단(시험: 차단 exit 2, 허용 exit 0)</td></tr>
 <tr><td>ECC 연결</td><td colspan="2">에이전트: planner, architect, code-architect, code-explorer, tdd-guide, rust-build-resolver, rust-reviewer, security-reviewer, silent-failure-hunter, performance-optimizer, a11y-architect, doc-updater, e2e-runner(기본 미사용). 스킬: orch-pipeline·orch-* 5종, gan-style-harness, rust-patterns, rust-testing, tdd-workflow, benchmark, benchmark-methodology, verification-loop, security-review, accessibility, windows-desktop-e2e, architecture-decision-records. 모두 존재 확인함</td></tr>
 </table>
@@ -46,7 +46,7 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background
 <li>헤드리스 스모크 테스트(창·GPU 없이 egui 프레임 3회).</li>
 <li>CI 초안(macOS·Windows), dependabot, SECURITY.md, PR·이슈 템플릿.</li></ul>
 <h3>문서</h3>
-<ul><li><code>docs/benchmark/bandiview.md</code>: 반디뷰 기능 비교표(출처 11개, v8.03 기준). 반디뷰는 Windows 전용, 웹툰 모드는 PRO 전용.</li>
+<ul>
 <li><code>docs/design/tech-candidates.md</code>: 영역별 후보·라이선스·순수 Rust·판정.</li>
 <li><code>docs/plan.md</code>, <code>design/architecture.md</code>, <code>design/milestones.md</code>, <code>design/performance.md</code>, <code>design/fuzzing-plan.md</code>, <code>decisions.md</code>, <code>assets.md</code>, <code>harness-audit.md</code>.</li></ul>
 <h3>성능 목표 (요약)</h3>

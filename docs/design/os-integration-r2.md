@@ -127,13 +127,7 @@
 
 ## 3. 외부 제어 (#N5, "리모컨")
 
-### 3.1 반디뷰의 방식 (클린룸, 기능 이름 수준)
-
-- 공식 명령줄 도움말 페이지에 나오는 **범주**는 경로 열기, 클립보드·파이프 입력, 명령 파일 실행, 이미지 변환기, 창 제어(앞으로·최대화·전체 화면·위치), 탐색(하위 폴더·페이지 이동·파일 선택), 보기(모드·슬라이드쇼), 압축 암호다. (출처 T)
-- 같은 페이지에 **리모컨·IPC·단일 인스턴스 언급은 없다.** 벤치마킹 목록의 "#N5 외부 제어(리모컨)"은 내부 전수 목록의 항목 이름이고, 방식은 공개 자료로 확인하지 못했다. 방식은 추정하지 않는다.
-- 우리는 반디뷰 방식을 모방하지 않는다. 우리 쪽 필요(서버·스크립트가 열린 창을 조종)로 정한다.
-
-### 3.2 우리 쪽 현재 구현 (읽기 전용 확인)
+### 3.1 현재 구현 (읽기 전용 확인)
 
 - `control` 기능(`crates/ui-egui/Cargo.toml`, 기본 꺼짐): `127.0.0.1:0` 임시 포트, 실행마다 256비트 토큰, 토큰 파일 `create_new` + 유닉스 0600(`temp_dir`), 연결 1개, 줄 ≤ 64 KiB, 인증 5초·유휴 시한, `GET `·`POST ` 같은 비 JSON 첫 줄은 끊기.
 - 요청: `execute`(코어 `remote_allowed` 허용 목록의 명령, `file.open`만 경로 인자), `state`, `screenshot`, `convert.set/start/cancel`. 포트·토큰 파일 위치는 **stderr로만** 알린다(발견 수단 없음).
@@ -194,7 +188,6 @@ P. https://developer.apple.com/documentation/xcode/configuring-the-macos-app-san
 Q. 포럼 검색 결과: "앱 확장은 샌드박스가 필요하다"는 답(공식 문서 아님, 확인 필요)
 R. https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution
 S. https://developer.apple.com/forums/thread/784488 (`qlmanage -t`·`pluginkit` 시험이 불안정, 재부팅 뒤 Finder에서 동작)
-T. https://it.bandisoft.com/bandiview/help/command-line-parameter/ (명령줄 범주만 확인)
 U. `windows` 0.62.2·`windows-implement` 0.60.2·`uds_windows` 1.2.1: 로컬 `~/.cargo/registry` 소스의 `Cargo.toml`·라이선스 파일. `interprocess`: https://github.com/kotauskas/interprocess (README 라이선스 문구) 와 crates.io 필드.
 
 ## 확인하지 못한 것 (후속에서 실기기·추가 조사)

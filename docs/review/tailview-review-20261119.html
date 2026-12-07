@@ -24,7 +24,7 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background
 <tr><td>D-09</td><td>RAR/CBR (2026-11-18 갱신)</td><td>M4 미지원·안내. M16에서 사용자 결정: unrar(C++, UnRAR 라이선스) 또는 계속 미지원. rars·omnizip-rar는 출처 검토 전 미채택</td><td>중간</td></tr>
 <tr><td>D-14</td><td>하네스 기반</td><td>ECC orch-* + gan-style-harness를 감싼 프로젝트 오케스트레이터</td><td>-</td></tr>
 <tr><td>D-20</td><td>bzip2-1.0.6 라이선스</td><td>허용 목록에 추가(BSD형). 확정 전엔 bz2 기능 끔</td><td>낮음</td></tr>
-<tr><td>D-21</td><td>CLIP(.clip)</td><td>M10에 내장 미리보기만. 자체 CSFCHUNK + 읽기 전용 SQLite 리더. CSP 분석 금지(클린룸)</td><td>낮음</td></tr>
+<tr><td>D-21</td><td>CLIP(.clip)</td><td>M10에 내장 미리보기만. 자체 CSFCHUNK + 읽기 전용 SQLite 리더. CSP 분석 금지(EULA)</td><td>낮음</td></tr>
 <tr><td>D-31</td><td>cargo-deny 예외</td><td>허용 목록(MIT·Apache-2.0·BSD-2·BSD-3·ISC·Zlib·Unicode-3.0) 밖 라이선스는 전부 eframe 경유(UI 크레이트): `epaint_default_fonts`(OFL-1.1·Ubuntu-font-1.0, 글꼴 데이터), `clipboard-win`·`error-code`(BSL-1.0, Windows 전용). 이 3개 크레이트에만 `deny.toml` `exceptions`…</td><td>낮음</td></tr>
 <tr><td>D-33</td><td>M1b UI 해석</td><td>(1) `Level::Screen` 한 변 상한 = min(장치 텍스처 한도, 6144). 한도 16384를 그대로 넘기면 100 MP JPEG가 결과 256 MiB + 원본 300 MB로 진행 중 상한 512 MiB를 넘어 &quot;메모리 부족&quot;이 된다. 6144는 24 MP(6000 px)를 원본 그대로 두고 100 MP를 6144²(151 MiB)로 연다. 대가: 큰 이미지의 100%는 축소본이라 흐리다(M3 …</td><td>낮음</td></tr>
 <tr><td>D-35</td><td>M1 2회차 보안 해석</td><td>(1) PNG iCCP: 압축 길이 × 1032(deflate 최대 압축비)가 ICC 상한(4 MiB)을 넘으면 풀어 보지 않고 그 청크를 건너뛴다(복사 없이 `Spliced` 읽기 도구). 수정 목록의 &quot;압축 1 MiB 초과&quot;는 200 KB가 200 MiB로 풀리는 폭탄을 못 잡아 더 엄격히 했다: 압축 4 KiB 초과 프로파일은 무시되고 sRGB로 열린다(일반 sRGB·P3·AdobeRGB는 3 KB 이하…</td><td>낮음</td></tr>
@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background
 <h2 id="s3">3. 만든 것</h2>
 <ul>
 <li><b>이름·하네스</b>: 꼬리뷰/tailview, 크레이트 <code>tailview-core</code>·<code>tailview-ui</code>, 바이너리 <code>tailview</code>. <code>.claude/rules/model-routing.md</code>(opus: 설계·라이선스·위협 모델 / sonnet: 구현·평가·리뷰 / haiku: 문서). 같은 지점 sonnet 2회 실패는 없어 opus 승격 없음.</li>
-<li><b>재계획</b>: 반디뷰 v8.05 벤치마킹 갱신, 마일스톤 M0~M16(+R1·R2 조사) 재작성, 기술 후보·라이선스(D-19~D-28), 설계 검증(architect + security-reviewer), 위협 모델 <code>docs/design/threat-model.md</code>(S1~S10).</li>
+<li><b>재계획</b>: 기능 목록 갱신, 마일스톤 M0~M16(+R1·R2 조사) 재작성, 기술 후보·라이선스(D-19~D-28), 설계 검증(architect + security-reviewer), 위협 모델 <code>docs/design/threat-model.md</code>(S1~S10).</li>
 <li><b>M1</b> 한 장 보기: JPG·PNG·BMP·WebP·GIF 첫 프레임, 자체 wgpu 렌더러, 맞춤·100%·휠 확대·이동·회전·뒤집기·EXIF 방향, 오류 배너, 한글 글꼴, 문구 표(ko·en), 입력 상한, 제어 채널(<code>control</code> 기능, 토큰 인증).</li>
 <li><b>M2</b> 폴더 탐색: 이전·다음·처음·끝·±10, 자연순·날짜·크기 정렬, 하위 폴더, 프리페치·바이트 상한 캐시, 전체 화면, 휴지통 삭제(확인·재확인), 새 창, 드롭·Shift 드롭.</li>
 <li><b>M3</b> MVP 마감: GIF·WebP·APNG 애니메이션, TileGrid(큰 이미지 100%), 설정 저장, 도움말(F1), 보기 옵션(늘리기·미세 확대·다크 모드·배경·격자·제목줄 정보 등), 접근성 점검, macOS <code>.app</code> 패키징, 앱 아이콘(Codex 생성, .icns·.ico·창 아이콘), Windows exe 아이콘 연결(컴파일 확인만).</li>
@@ -80,7 +80,7 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0;background
 <li>Windows: <code>cargo build --release</code>, exe 아이콘, UNC 거부, 휴지통, 탐색기에서 보기(WIN-05·06, M2B).</li>
 <li>VoiceOver·한글 낭독(M3A-01~04).</li></ol>
 
-<h2 id="s6">6. 기능 전수 목록(반디뷰 v8.05, 91항목) 대비 진척</h2>
+<h2 id="s6">6. 기능 전수 목록(91항목) 대비 진척</h2>
 <p>"M1~M3 안"은 계획상 M1~M3에 속한 항목 수다. 구현됨 = 코드·자동 테스트 완료, 실기기 확인 대기. 나머지 마일스톤의 상태는 모두 <code>todo</code>다. #D2 컨트롤 바 자동 숨김은 M15로 이월했다. 영역 O(에디션)는 비 목표(모두 무료·광고 없음).</p>
 <table><tr><th>영역</th><th>이름</th><th>항목 수</th><th>M1~M3 안(구현됨)</th><th>남은 마일스톤</th></tr>
 <tr><td>A</td><td>열기·입력</td><td>11</td><td>M1~M3 안: 전부 3개, 일부 1개 / 전체 11개</td><td>M4, M6, M8, M15, M16</td></tr>

@@ -1,15 +1,15 @@
 # 꼬리보기 (TailView)
 
-Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu). 한국어 UI 우선. 벤치마킹: 반디뷰(클린룸).
+Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu). 한국어 UI 우선.
 
 ## 하네스: 이미지 뷰어 개발 (ECC 기반)
 
-**목표:** 벤치마킹 명세 → 설계 → ECC 설계 검증 → 마일스톤 구현(GAN 루프 + TDD) → ECC 리뷰 → 검증 → 사용자 검토 보고 순서로, 죽지 않고 빠른 뷰어를 만든다.
+**목표:** 기능 명세 → 설계 → ECC 설계 검증 → 마일스톤 구현(GAN 루프 + TDD) → ECC 리뷰 → 검증 → 사용자 검토 보고 순서로, 죽지 않고 빠른 뷰어를 만든다.
 
-**호출 조건:** 이 앱의 개발 작업(벤치마킹 조사, 라이브러리·라이선스 검토, 설계, 기능 추가, 버그 수정, 동작 변경, 리팩터링, 성능 측정, 검토 보고서, 앱 산출물의 재실행·수정·보완)을 요청받으면 `imageviewer-orchestrator` 스킬을 사용한다. `.claude/` 하네스 파일 자체를 바꿀 때는 직접 고치고 아래 변경 이력에 적는다(harness:harness로 다시 만들지 않는다). 단순 질문에는 직접 답해도 된다.
+**호출 조건:** 이 앱의 개발 작업(기능 조사, 라이브러리·라이선스 검토, 설계, 기능 추가, 버그 수정, 동작 변경, 리팩터링, 성능 측정, 검토 보고서, 앱 산출물의 재실행·수정·보완)을 요청받으면 `imageviewer-orchestrator` 스킬을 사용한다. `.claude/` 하네스 파일 자체를 바꿀 때는 직접 고치고 아래 변경 이력에 적는다(harness:harness로 다시 만들지 않는다). 단순 질문에는 직접 답해도 된다.
 
 **구성:** ECC(`ecc@ecc` 2.2.3, 사용자 범위)의 orch-* 파이프라인·gan-style-harness·리뷰어에 연결한다. 프로젝트에는 도메인 지식만 둔다.
-- 에이전트: `benchmark-researcher`, `codec-license-analyst`, `viewer-evaluator`
+- 에이전트: `feature-researcher`, `codec-license-analyst`, `viewer-evaluator`
 - 스킬: `imageviewer-orchestrator`, `viewer-engineering-rules`, `viewer-verify`
 - 훅: 참고 저장소(deckcraft·Timemore·JLPT·ECC 캐시) 쓰기 차단
 

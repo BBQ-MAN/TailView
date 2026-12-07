@@ -4,7 +4,7 @@
 
 | ID | 입력/상태 | 기대 분기 | 기대 산출물 |
 |----|-----------|-----------|-------------|
-| S1 | "개발 시작", M1 `todo`, 벤치마킹·설계 문서 있음 | 0단계 → 3단계(ECC 설계 검증, architect+security 2개) → 4~6단계 M1 | `_workspace/gan/M1/spec.md`, `feedback-001.md`, 리뷰 결과, `milestones.md` 상태 |
+| S1 | "개발 시작", M1 `todo`, 기능 목록·설계 문서 있음 | 0단계 → 3단계(ECC 설계 검증, architect+security 2개) → 4~6단계 M1 | `_workspace/gan/M1/spec.md`, `feedback-001.md`, 리뷰 결과, `milestones.md` 상태 |
 | S2 | "AVIF 지원 추가" | `orch-add-feature`, 크기 large(새 외부 의존성) → `codec-license-analyst` → 설계 → 4~6단계 | `tech-candidates.md` 갱신, 마일스톤 행, `decisions.md` |
 | S3 | "손상된 PNG 열면 앱이 꺼져요" | `orch-fix-defect` → 실패하는 회귀 테스트 먼저 → security-reviewer 포함 | 회귀 테스트, 수정, 리뷰 |
 | S4 | 평가자가 3회 연속 FAIL | 마일스톤 `blocked`, 보고서에 원인 | 보고서 결정 대기 항목 |

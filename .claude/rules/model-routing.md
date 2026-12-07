@@ -6,7 +6,7 @@ Agent 호출에서 `model`을 생략하면 에이전트 frontmatter 값, 그것�
 | 등급 | 모델 | 작업 | 에이전트 |
 |------|------|------|----------|
 | 판단 | opus | 구조 설계(계층·데이터 흐름), 코덱·의존성 라이선스·특허 판단, 보안 위협 모델 | `ecc:architect`, `ecc:code-architect`, `codec-license-analyst`, `ecc:security-reviewer`(위협 모델 작성 때만) |
-| 구현·평가·리뷰 | sonnet | 기능 구현(TDD), 마일스톤 평가, Rust 리뷰, 보안 코드 리뷰, 빌드 오류 수정, 벤치마킹 조사 | `ecc:tdd-guide`, `viewer-evaluator`, `ecc:rust-reviewer`, `ecc:security-reviewer`(코드 리뷰), `ecc:rust-build-resolver`, `benchmark-researcher` |
+| 구현·평가·리뷰 | sonnet | 기능 구현(TDD), 마일스톤 평가, Rust 리뷰, 보안 코드 리뷰, 빌드 오류 수정, 기능 조사 | `ecc:tdd-guide`, `viewer-evaluator`, `ecc:rust-reviewer`, `ecc:security-reviewer`(코드 리뷰), `ecc:rust-build-resolver`, `feature-researcher` |
 | 기계적 | haiku | 진행 표·문서 갱신, 로그·테스트 결과 요약, 파일 목록 정리 | `ecc:doc-updater` 또는 `model: "haiku"`를 준 일반 하위 에이전트 |
 
 규칙

@@ -24,7 +24,7 @@
 
 | 지적 | 처리 |
 |------|------|
-| PR 템플릿 없음 | 고침: `.github/PULL_REQUEST_TEMPLATE.md`(verify·적대적 입력·라이선스·클린룸 확인 항목) |
+| PR 템플릿 없음 | 고침: `.github/PULL_REQUEST_TEMPLATE.md`(verify·적대적 입력·라이선스·자산 확인 항목) |
 | 이슈 템플릿 없음 | 고침: `.github/ISSUE_TEMPLATE/bug.md`(크래시 재현용) |
 | 테스트 진입점 없음(4점) | **고치지 않음.** 감사 스크립트는 `package.json`의 test, `tests/*.test.js`, Python 테스트만 인식한다. 이 저장소는 `cargo test`(verify.sh)가 진입점이고 테스트 3개가 통과한다. 점수를 위해 가짜 `package.json`을 두지 않는다 |
 | CODEOWNERS 없음(1점) | **고치지 않음.** 개발자가 한 명이고, GitHub 계정 이름을 확인하지 않았다(잘못 쓰면 다른 사람에게 알림이 간다). 원격 저장소를 만들 때 정한다 |

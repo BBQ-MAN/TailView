@@ -6,14 +6,13 @@
 
 - Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더러).
 - 한국어 UI 우선, 영어를 같은 구조로 지원.
-- 벤치마킹 대상: 반디뷰. 조사 결과는 [benchmark/bandiview.md](benchmark/bandiview.md). 클린룸(기능 이름 수준).
 - 이름은 꼬리뷰(영어·식별자 tailview)로 확정([decisions.md](decisions.md) D-01).
 
 ## 핵심 가치
 
 1. **빠르다.** 열기·넘김 지연을 숫자로 정하고 잰다([design/performance.md](design/performance.md)).
 2. **죽지 않는다.** 손상·거대·악성 파일에도 오류로 끝난다([design/fuzzing-plan.md](design/fuzzing-plan.md)).
-3. **두 OS에서 같다.** macOS도 1급 지원(반디뷰는 Windows 전용).
+3. **두 OS에서 같다.** macOS도 1급 지원.
 4. **깨끗하다.** 퍼미시브 라이선스 의존성, 광고 없음.
 
 ## MVP 범위 (M1~M3)

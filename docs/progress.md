@@ -6,7 +6,7 @@
 |---|------|-----------|------|------|
 | 0 | model-routing.md, progress.md | 직접 | done | |
 | 1 | 이름 바꾸기(D-01) + verify | 직접 | done | verify 통과(2026-11-18) |
-| 2a | bandiview.md v8.05 갱신 | benchmark-researcher(sonnet) | done | 단계 열은 제안(M1~M15 기준). milestones.md가 기준. R-01~R-07 조사 항목 신설 |
+| 2a | 기능 목록 갱신 | feature-researcher(sonnet) | done | 단계 열은 제안(M1~M15 기준). milestones.md가 기준. R-01~R-07 조사 항목 신설 |
 | 2b | tech-candidates.md 갱신(HEIC·RAR·CLIP·HDR) | codec-license-analyst(opus) | done | D-19~D-28 추가. 사용자 결정 대기: D-09 RAR, D-20 bzip2 라이선스, D-21 CLIP |
 | 2c | milestones.md 재작성(inventory 전 항목 추적) | 직접 | done | inventory 91항목 전부 추적(check_inventory.py) |
 | 3 | 설계 검증(architect + security-reviewer) | opus + sonnet | done | 반영: architecture.md 설계 계약, threat-model.md(S1~S10), SKILL 상한, D-29 |

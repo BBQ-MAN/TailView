@@ -18,7 +18,6 @@ Windows·macOS용 이미지 뷰어. Rust 네이티브 + egui/eframe(wgpu 렌더�
 ## 계획
 
 - 제품 계획·MVP: [docs/plan.md](docs/plan.md)
-- 벤치마킹(반디뷰, 공개 자료·클린룸): [docs/benchmark/bandiview.md](docs/benchmark/bandiview.md)
 - 마일스톤: [docs/design/milestones.md](docs/design/milestones.md) — M1 한 장 보기 → M2 폴더 탐색 → M3 MVP 마감 → M4 압축·만화 → …
 - 성능 목표(숫자)와 측정법: [docs/design/performance.md](docs/design/performance.md)
 - 결정 기록: [docs/decisions.md](docs/decisions.md)
@@ -56,7 +55,7 @@ CI 초안: `.github/workflows/ci.yml`(macOS·Windows에서 `./verify.sh`). 아�
 ```
 crates/core/        tailview-core: 디코딩·캐시·탐색·명령. egui에 의존하지 않는다
 crates/ui-egui/     tailview-ui: eframe 창, 바이너리 tailview, 헤드리스 스모크 테스트
-docs/               계획·설계·벤치마킹·결정·체크리스트·검토 보고서
+docs/               계획·설계·결정·체크리스트·검토 보고서
 evals/              하네스 시나리오
 .claude/            개발 하네스(ECC 기반)
 verify.sh           품질 관문
@@ -68,7 +67,7 @@ verify.sh           품질 관문
 
 | 단계 | 내용 | 담당 |
 |------|------|------|
-| 1 명세 | 벤치마킹·라이브러리 조사 | `benchmark-researcher`, `codec-license-analyst` |
+| 1 명세 | 기능·라이브러리 조사 | `feature-researcher`, `codec-license-analyst` |
 | 2 설계 | 구조·마일스톤 | `ecc:architect`, `ecc:planner` |
 | 3 설계 검증 | 계층·입력 보안·접근성 | `ecc:architect`, `ecc:security-reviewer`, `ecc:a11y-architect` |
 | 4 구현 | TDD, 생성자 | `ecc:tdd-guide`, `ecc:rust-build-resolver` |
@@ -82,4 +81,4 @@ verify.sh           품질 관문
 
 - **Never crash:** 비테스트 코드에 `unwrap`·`expect`·`panic`·직접 인덱싱·`unsafe` 금지(워크스페이스 lint). 입력 파일은 적대적으로 다룬다([SECURITY.md](SECURITY.md)).
 - **라이선스:** 퍼미시브 우선. GPL/LGPL 코드 복사 금지. 원 출처로 확인 못 한 라이브러리는 쓰지 않는다.
-- **클린룸:** 경쟁 앱의 아이콘·화면·문구를 복제하지 않는다. 자산은 직접 만든 것만([docs/assets.md](docs/assets.md)).
+- **자산:** 아이콘·화면·문구는 직접 만든 것만 쓴다([docs/assets.md](docs/assets.md)).

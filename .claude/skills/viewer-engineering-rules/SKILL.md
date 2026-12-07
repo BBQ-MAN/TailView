@@ -1,6 +1,6 @@
 ---
 name: viewer-engineering-rules
-description: 이미지 뷰어 코드의 도메인 규칙. 크레이트 계층(코어는 egui 무관), Never crash, 적대적 파일 입력 상한, 디코딩·캐시·프리페치 구조, 압축 파일 안전, 한국어 UI·i18n, 라이선스·클린룸. 이 저장소의 Rust 코드를 쓰거나 리뷰할 때 읽는다. 일반 Rust 관례는 ecc:rust-patterns, 테스트는 ecc:rust-testing을 따른다.
+description: 이미지 뷰어 코드의 도메인 규칙. 크레이트 계층(코어는 egui 무관), Never crash, 적대적 파일 입력 상한, 디코딩·캐시·프리페치 구조, 압축 파일 안전, 한국어 UI·i18n, 라이선스·자산. 이 저장소의 Rust 코드를 쓰거나 리뷰할 때 읽는다. 일반 Rust 관례는 ecc:rust-patterns, 테스트는 ecc:rust-testing을 따른다.
 ---
 
 # 뷰어 코드 규칙
@@ -61,10 +61,10 @@ description: 이미지 뷰어 코드의 도메인 규칙. 크레이트 계층(�
 - egui 기본 글꼴에는 한글이 없다. 글꼴 경로는 `docs/decisions.md`의 결정을 따른다.
 - 단축키는 표 하나에서 정의하고 도움말 화면이 같은 표를 보여 준다. 키보드만으로 모든 기능에 닿는다.
 
-## 6. 라이선스·클린룸
+## 6. 라이선스·자산
 
 - 새 의존성은 `codec-license-analyst` 판정(`docs/design/tech-candidates.md`)에 있어야 한다. GPL/LGPL 코드 복사 금지.
-- 경쟁 앱의 아이콘·화면·문구·단축키 표를 복제하지 않는다. 기능 이름 수준만.
+- 아이콘·화면·문구·단축키 표는 직접 만든 것만 쓴다.
 - 참고 저장소(deckcraft 등)는 구조·규칙만 참고하고 코드를 복사하지 않는다.
 - 테스트 이미지는 코드로 만들거나 Codex로 만들고 `docs/assets.md`에 출처를 적는다.
 
