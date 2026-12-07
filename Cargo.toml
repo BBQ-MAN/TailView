@@ -47,7 +47,7 @@ libc = "0.2"
 # M4a 압축 읽기(D-46, tech-candidates 6절). 전부 순수 Rust 코덱만 켠다: zip의 기본 기능(zstd-sys·bzip2·aes)과
 # sevenz-rust2의 기본 기능(bzip2·ppmd·aes256·compress)은 끈다.
 # M16(D-251): ZIPX용 `lzma`·`xz`·`ppmd`·`deflate64`을 켠다(bzip2·zstd·aes-crypto·legacy-zip은 끈 채로).
-zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2", "lzma", "xz", "ppmd", "deflate64"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2", "lzma", "xz", "ppmd", "deflate64"] }
 # M16(D-249): LZH/LHA. `next_file()`은 쓰지 않고 `seek_next_file()`만 쓴다. `no-unsafe-assertions`로 릴리스의 assert_unchecked를 끈다.
 delharc = { version = "=0.8.0", default-features = false, features = ["std", "lh1", "no-unsafe-assertions"] }
 # M16(D-250): CAB(MSZIP·무압축·LZX). 0.6.0에 알려진 패닉 2건이 있어 모든 호출을 catch_unwind 안에서 한다.
